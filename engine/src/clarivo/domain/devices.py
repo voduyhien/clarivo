@@ -15,7 +15,7 @@ from uuid import UUID
 from clarivo.domain.errors import InvalidAngleError, InvalidLayoutError
 from clarivo.domain.floor import FloorPlan
 from clarivo.domain.geometry import Angle, Direction3D, Point3D
-from clarivo.domain.heights import SEATED_MOUTH_HEIGHT
+from clarivo.domain.heights import SEATED_MOUTH_HEIGHT, require_above_floor
 from clarivo.domain.plan import Point2D
 from clarivo.domain.units import Length
 
@@ -75,6 +75,7 @@ class Lobe:
         if not (math.isfinite(width) and 0.0 < width < MAX_BEAM_WIDTH_DEG):
             msg = f"beam_width_deg must be in (0, {MAX_BEAM_WIDTH_DEG}), got {width!r}"
             raise InvalidAngleError(msg)
+        require_above_floor(self.aim_height_above_floor, "aim_height_above_floor")
 
     def aim_point_3d(self, floor: FloorPlan) -> Point3D:
         """Return the absolute aim point, on top of the floor at the aim position."""

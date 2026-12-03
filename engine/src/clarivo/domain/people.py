@@ -23,6 +23,7 @@ from clarivo.domain.heights import (
     SEATED_EAR_HEIGHT,
     SEATED_MOUTH_HEIGHT,
     STANDING_MOUTH_HEIGHT,
+    require_above_floor,
 )
 from clarivo.domain.plan import Point2D, Polygon2D, Pose2D
 from clarivo.domain.units import Length
@@ -93,6 +94,10 @@ class Seat:
     mouth_height_above_floor: Length = SEATED_MOUTH_HEIGHT
     table_id: TableId | None = None
 
+    def __post_init__(self) -> None:
+        require_above_floor(self.ear_height_above_floor, "ear_height_above_floor")
+        require_above_floor(self.mouth_height_above_floor, "mouth_height_above_floor")
+
     def ear_point(self, floor: FloorPlan) -> Point3D:
         """Return the absolute ear position."""
         return _on_floor(floor, self.position, self.ear_height_above_floor)
@@ -134,6 +139,9 @@ class TalkerPosition:
     mouth_height_above_floor: Length = STANDING_MOUTH_HEIGHT
     vocal_effort: VocalEffort = VocalEffort.NORMAL
     name: str = ""
+
+    def __post_init__(self) -> None:
+        require_above_floor(self.mouth_height_above_floor, "mouth_height_above_floor")
 
     def mouth_point(self, floor: FloorPlan) -> Point3D:
         """Return the absolute mouth position."""
@@ -181,6 +189,9 @@ class TalkerArea:
     outline: Polygon2D
     mouth_height_above_floor: Length = STANDING_MOUTH_HEIGHT
     facing: Angle | None = None
+
+    def __post_init__(self) -> None:
+        require_above_floor(self.mouth_height_above_floor, "mouth_height_above_floor")
 
     def representative_positions(
         self,
@@ -262,6 +273,9 @@ class MeasurementPoint:
     name: str
     position: Point2D
     mic_height_above_floor: Length = MEASUREMENT_MIC_HEIGHT
+
+    def __post_init__(self) -> None:
+        require_above_floor(self.mic_height_above_floor, "mic_height_above_floor")
 
     def mic_point(self, floor: FloorPlan) -> Point3D:
         """Return the absolute capsule position."""
