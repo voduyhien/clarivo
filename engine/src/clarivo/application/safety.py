@@ -7,6 +7,9 @@ feedback detector and the integration with ports.
 Levels are **peak** dBFS of the digital stimulus sent from the PC (DVS). The guard does not see
 the gain stages after that point (Tesira ``CL_MeasRouter``, ``CL_SpkLevel``, amplifiers), so these
 ceilings are the first line of protection, not a guarantee of acoustic level.
+
+Values still awaiting the product owner's decision carry the marker ``PENDING-DECISION(task-1.0)``
+(search for it); they are listed in the task 1.0 pull request.
 """
 
 from __future__ import annotations
@@ -30,32 +33,40 @@ _LOGGER = logging.getLogger(__name__)
 # CLAUDE.md §6: no gain step larger than 3 dB without a ramp.
 MAX_GAIN_STEP_DB: Final = 3.0
 
-# Lowest level treated as a real signal; ramps up from mute start here. Proposed in the task 1.0
-# plan (Q4) as the minimum of a Tesira Level block; not yet verified against Biamp documentation.
+# Lowest level treated as a real signal; ramps up from mute start here.
+# PENDING-DECISION(task-1.0, Q4): proposed as the minimum of a Tesira Level block; not yet
+# verified against Biamp documentation.
 SILENCE_FLOOR_DBFS: Final = -100.0
 
 # Digital full scale; no ceiling may be above it.
 FULL_SCALE_DBFS: Final = 0.0
 
-# Default peak ceilings per output path, proposed in the task 1.0 plan (Q1), pending Hiển's
-# confirmation. Zone stimulus goes through the real speaker chain; the electrical G test path still
-# reaches the speakers via CL_ZoneSum; the talker simulator is a small single driver (B15).
+# Default peak ceilings per output path.
+# PENDING-DECISION(task-1.0, Q1): proposed values.
+# Zone stimulus goes through the real speaker chain; the electrical G test path still reaches the
+# speakers via CL_ZoneSum; the talker simulator is a small single driver (B15).
 DEFAULT_ZONE_STIMULUS_CEILING_DBFS: Final = -12.0
 DEFAULT_G_TEST_CEILING_DBFS: Final = -20.0
 DEFAULT_TALKER_SIMULATOR_CEILING_DBFS: Final = -20.0
 
 # Acoustic ceiling of the talker simulator, 10 dB above the default sweep level of 75 dBA at 1 m
-# (B15). Proposed in the task 1.0 plan (Q2), pending Hiển's confirmation. Applies only once the
-# simulator's sensitivity is calibrated.
+# (B15). Applies only once the simulator's sensitivity is calibrated.
+# PENDING-DECISION(task-1.0, Q2): proposed value; weighting and reference signal also pending.
 MAX_TALKER_LEVEL_DBA_AT_1M: Final = 85.0
 
-# Suggested pause between ramp steps for whoever executes a ramp plan (task 1.0 plan, Q4).
-# 50 ms per 3 dB keeps a 20 dB change under half a second.
+# Suggested pause between ramp steps for whoever executes a ramp plan. Nothing enforces it yet;
+# the ramp executor arrives with Phase 2.3. 50 ms per 3 dB keeps a 20 dB change under 0.5 s.
+# PENDING-DECISION(task-1.0, Q4): proposed value.
 RAMP_STEP_INTERVAL_MS: Final = 50.0
+
+# Largest change plan_ramp accepts. No physical gain or level change exceeds ~200 dB (the whole
+# range from the silence floor to full scale is 100 dB); larger inputs are caller bugs and would
+# otherwise produce huge plans or overflow.
+MAX_RAMP_SPAN_DB: Final = 200.0
 
 
 def require_valid_level_dbfs(level_dbfs: float, what: str) -> None:
-    """Check that a level is finite and inside (SILENCE_FLOOR_DBFS, FULL_SCALE_DBFS].
+    """Check that a level is finite and inside [SILENCE_FLOOR_DBFS, FULL_SCALE_DBFS].
 
     A level exactly at the floor is accepted as the start/end of a ramp from/to mute.
 
@@ -81,8 +92,11 @@ def plan_ramp(start_db: float, target_db: float) -> tuple[float, ...]:
     """Split a gain or level change into equal steps of at most ``MAX_GAIN_STEP_DB``.
 
     Planning only: nothing is played and nothing waits. The executor applies the levels in order,
-    pausing ``RAMP_STEP_INTERVAL_MS`` between them. Works for any dB quantity (stimulus dBFS or a
-    DSP gain in dB), so it does not check ceilings; ``SafetyGuard.plan_level_change`` does.
+    pausing ``RAMP_STEP_INTERVAL_MS`` between them, and must check ``SafetyGuard.is_tripped()``
+    before **every** step and abort when it is True: the plan is a snapshot.
+
+    Works for any dB quantity (stimulus dBFS or a DSP gain in dB), so it does not check ceilings;
+    ``SafetyGuard.plan_level_change`` does.
 
     The number of steps is ``ceil(|delta| / MAX_GAIN_STEP_DB)``, raised by one only if
     floating-point rounding would make a step exceed the limit, so the bound holds exactly.
@@ -95,13 +109,17 @@ def plan_ramp(start_db: float, target_db: float) -> tuple[float, ...]:
         Levels to apply after ``start_db``, the last one exactly ``target_db``; empty if equal.
 
     Raises:
-        InvalidLevelError: If either level is non-finite.
+        InvalidLevelError: If either level is non-finite, or the change exceeds
+            ``MAX_RAMP_SPAN_DB``.
     """
     for value, what in ((start_db, "start level"), (target_db, "target level")):
         if not math.isfinite(value):
             msg = f"{what} must be finite, got {value!r}"
             raise InvalidLevelError(msg)
     delta_db = target_db - start_db
+    if not abs(delta_db) <= MAX_RAMP_SPAN_DB:  # also catches an overflow to inf
+        msg = f"ramp span {abs(delta_db)} dB exceeds {MAX_RAMP_SPAN_DB} dB"
+        raise InvalidLevelError(msg)
     if delta_db == 0.0:
         return ()
     low_db, high_db = min(start_db, target_db), max(start_db, target_db)
@@ -168,8 +186,12 @@ class OutputCeilings:
         and the current dBFS ceiling is kept; calibration never loosens a ceiling.
 
         Args:
-            sensitivity_dba_at_1m_per_dbfs: Level in dBA at 1 m on axis produced by a 0 dBFS
-                stimulus, so that ``level_dba_at_1m = sensitivity + level_dbfs``.
+            sensitivity_dba_at_1m_per_dbfs: A-weighted Leq in dBA at 1 m on axis, measured over
+                the calibration stimulus played at 0 dBFS **peak**, so that
+                ``level_dba_at_1m = sensitivity + level_dbfs`` for that same stimulus. Other
+                signals differ by their crest factor and spectrum. B15 states sensitivity in
+                unweighted dB SPL; the weighting and reference signal are
+                PENDING-DECISION(task-1.0, Q2).
 
         Returns:
             New ceilings; the other paths are unchanged.
@@ -182,6 +204,12 @@ class OutputCeilings:
             msg = f"talker sensitivity must be finite, got {sensitivity_dba_at_1m_per_dbfs!r}"
             raise InvalidLevelError(msg)
         acoustic_ceiling_dbfs = MAX_TALKER_LEVEL_DBA_AT_1M - sensitivity_dba_at_1m_per_dbfs
+        if acoustic_ceiling_dbfs <= SILENCE_FLOOR_DBFS:
+            msg = (
+                f"talker sensitivity {sensitivity_dba_at_1m_per_dbfs} dBA at 1 m per dBFS leaves "
+                f"no level above the silence floor under {MAX_TALKER_LEVEL_DBA_AT_1M} dBA at 1 m"
+            )
+            raise InvalidLevelError(msg)
         return dataclasses.replace(
             self, talker_simulator_dbfs=min(self.talker_simulator_dbfs, acoustic_ceiling_dbfs)
         )
@@ -202,8 +230,16 @@ class SafetyGuard:
     silently lowered. Once tripped, it refuses everything until ``reset()`` is called explicitly.
 
     Thread safety: ``trip()``, ``is_tripped()`` and ``reset()`` may be called from any thread.
-    Audio adapters poll ``is_tripped()`` on every block and output silence when it is True.
-    The E-STOP itself is never ramped: silence is immediate (ADR-0016, at most 50 ms).
+    ``trip()`` sets the flag before taking any lock, so it never waits. Audio adapters poll
+    ``is_tripped()`` on every block and output silence when it is True. The E-STOP itself is never
+    ramped: silence is immediate (ADR-0016, at most 50 ms).
+
+    Executor duties: a stimulus may start at an authorised level only if its onset is faded in
+    (the sweep's own fade); any change of a set level goes through ``plan_level_change`` and its
+    steps are applied with an E-STOP check before each one.
+
+    Known limitation (minimal version): the guard does not track the level actually applied on
+    each path; it trusts the ``current_dbfs`` given by the caller. Phase 2.3 adds tracking.
     """
 
     def __init__(self, ceilings: OutputCeilings = DEFAULT_OUTPUT_CEILINGS) -> None:
@@ -214,7 +250,9 @@ class SafetyGuard:
         """
         self._ceilings = ceilings
         self._tripped = threading.Event()
-        self._lock = threading.Lock()
+        # Re-entrant: a signal handler (E-STOP key) runs on the thread it interrupts, which may
+        # already hold this lock; a plain Lock would deadlock that thread inside trip().
+        self._lock = threading.RLock()
         self._trip_reason: str | None = None
 
     @property
@@ -224,7 +262,10 @@ class SafetyGuard:
 
     @property
     def trip_reason(self) -> str | None:
-        """Reason given by the first ``trip()`` since the last reset, or None if not tripped."""
+        """Reason given by the first ``trip()`` since the last reset, or None if not tripped.
+
+        May briefly be None while ``is_tripped()`` is already True, because the flag is set first.
+        """
         with self._lock:
             return self._trip_reason
 
@@ -238,23 +279,35 @@ class SafetyGuard:
         Args:
             reason: Why the stop was triggered (operator, feedback detector, lost connection).
         """
+        # The flag comes first and without the lock, so silencing never waits for anything.
+        self._tripped.set()
         with self._lock:
-            if self._tripped.is_set():
-                return
-            self._trip_reason = reason
-            self._tripped.set()
-        _LOGGER.warning("E-STOP tripped: %s", reason)
+            first = self._trip_reason is None and self._tripped.is_set()
+            if first:
+                self._trip_reason = reason
+            kept = self._trip_reason
+        if first:
+            _LOGGER.warning("E-STOP tripped: %s", reason)
+        else:
+            _LOGGER.warning("E-STOP trip while already tripped (%s): %s", kept, reason)
 
     def reset(self) -> None:
         """Clear the E-STOP. The only way to reopen the guard after a trip."""
         with self._lock:
+            was_tripped = self._tripped.is_set()
             reason = self._trip_reason
             self._trip_reason = None
             self._tripped.clear()
-        _LOGGER.warning("E-STOP reset (was tripped: %s)", reason)
+        if was_tripped:
+            _LOGGER.warning("E-STOP reset (was tripped: %s)", reason)
+        else:
+            _LOGGER.debug("E-STOP reset requested while not tripped")
 
     def authorise_level(self, path: OutputPath, level_dbfs: float) -> float:
         """Check that a peak output level may be played on a path.
+
+        Starting a stimulus at this level is safe only if its onset is faded in; changing a level
+        that is already playing must go through ``plan_level_change``.
 
         Args:
             path: Output path the stimulus goes to.
@@ -284,9 +337,10 @@ class SafetyGuard:
     ) -> tuple[float, ...]:
         """Authorise a level change on a path and plan its ramp.
 
-        Only the target is checked against the ceiling: a current level above it (after the
-        ceilings were tightened) may always be ramped down. Ramps up from mute start at
-        ``SILENCE_FLOOR_DBFS``.
+        Both the current and the target level must be within the ceiling, so every returned level
+        is too (task 1.0 acceptance). Ramping down from above the ceiling is therefore refused;
+        whether it should instead be allowed is PENDING-DECISION(task-1.0, B1). Ramps up from mute
+        start at ``SILENCE_FLOOR_DBFS``. The executor checks ``is_tripped()`` before each step.
 
         Args:
             path: Output path whose level changes.
@@ -299,10 +353,17 @@ class SafetyGuard:
         Raises:
             EmergencyStopActiveError: If the E-STOP is tripped.
             InvalidLevelError: If a level is non-finite or outside the valid range.
-            LevelAboveCeilingError: If the target is above the path's ceiling.
+            LevelAboveCeilingError: If the current or target level is above the path's ceiling.
         """
         self._require_not_tripped()
         require_valid_level_dbfs(current_dbfs, "current level")
+        ceiling_dbfs = self._ceilings.ceiling_dbfs(path)
+        if current_dbfs > ceiling_dbfs:
+            msg = (
+                f"current level {current_dbfs} dBFS on {path.value} is above its ceiling "
+                f"of {ceiling_dbfs} dBFS; no ramp is planned from there"
+            )
+            raise LevelAboveCeilingError(msg)
         self.authorise_level(path, target_dbfs)
         return plan_ramp(current_dbfs, target_dbfs)
 

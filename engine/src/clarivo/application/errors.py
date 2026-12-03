@@ -10,7 +10,7 @@ class SafetyError(ApplicationError):
 
 
 class InvalidLevelError(SafetyError, ValueError):
-    """A level or ceiling is non-finite, above full scale or at/below the silence floor."""
+    """A level is non-finite or outside [silence floor, full scale], or a ceiling is too low."""
 
 
 class LevelAboveCeilingError(SafetyError, ValueError):

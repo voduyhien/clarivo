@@ -84,11 +84,12 @@ class TestPlanLevelChange:
         with pytest.raises(LevelAboveCeilingError):
             SafetyGuard().plan_level_change(OutputPath.TALKER_SIMULATOR, -40.0, TALKER_CEILING + 1)
 
-    def test_ramp_down_from_above_ceiling_is_allowed(self) -> None:
-        # If ceilings were tightened (e.g. talker calibration) while a level was set, the only
-        # safe move is down, so the current level is not checked against the ceiling.
-        levels = SafetyGuard().plan_level_change(OutputPath.TALKER_SIMULATOR, -10.0, -30.0)
-        assert levels[-1] == -30.0
+    def test_current_level_above_ceiling_is_refused(self) -> None:
+        # Task 1.0 acceptance: every level the guard returns is <= the ceiling. A ramp down from
+        # above the ceiling would return such levels, so it is refused.
+        # PENDING-DECISION(task-1.0, B1): allow a ramp down instead?
+        with pytest.raises(LevelAboveCeilingError, match="current"):
+            SafetyGuard().plan_level_change(OutputPath.TALKER_SIMULATOR, -10.0, -30.0)
 
     def test_invalid_current_level_is_refused(self) -> None:
         with pytest.raises(InvalidLevelError):
@@ -130,12 +131,20 @@ class TestEmergencyStop:
 
     def test_trip_from_another_thread_is_seen_at_next_check(self) -> None:
         guard = SafetyGuard()
-        worker = threading.Thread(target=guard.trip, args=("tripped by worker",))
+        tripped_by_worker = threading.Event()
 
-        worker.start()
-        worker.join()
+        def worker() -> None:
+            guard.trip("tripped by worker")
+            tripped_by_worker.set()
 
+        thread = threading.Thread(target=worker)
+        thread.start()
+        # Poll like an audio adapter checking every block, without join(): the flag must become
+        # visible to this thread no later than the worker's own completion signal.
+        # 5 s only bounds a broken implementation; a correct one finishes in microseconds.
+        assert tripped_by_worker.wait(timeout=5.0)
         assert guard.is_tripped() is True
+        thread.join()
         assert guard.trip_reason == "tripped by worker"
 
     def test_concurrent_trips_record_exactly_one_of_the_reasons(self) -> None:
@@ -161,6 +170,38 @@ class TestEmergencyStop:
         with caplog.at_level("WARNING", logger="clarivo.application.safety"):
             guard.trip("logged reason")
         assert "logged reason" in caplog.text
+
+    def test_trip_while_tripped_is_logged_not_lost(self, caplog: pytest.LogCaptureFixture) -> None:
+        guard = SafetyGuard()
+        guard.trip("operator")
+        with caplog.at_level("WARNING", logger="clarivo.application.safety"):
+            guard.trip("feedback detector")
+        assert "feedback detector" in caplog.text
+        assert guard.trip_reason == "operator"
+
+    def test_reset_is_logged_with_cleared_reason(self, caplog: pytest.LogCaptureFixture) -> None:
+        guard = SafetyGuard()
+        guard.trip("operator")
+        with caplog.at_level("WARNING", logger="clarivo.application.safety"):
+            guard.reset()
+        assert "operator" in caplog.text
+
+    def test_reset_when_not_tripped_is_a_quiet_no_op(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        guard = SafetyGuard()
+        with caplog.at_level("WARNING", logger="clarivo.application.safety"):
+            guard.reset()
+        assert caplog.records == []
+        assert guard.is_tripped() is False
+
+    def test_trip_inside_a_held_lock_does_not_deadlock(self) -> None:
+        # Simulates a signal handler running on a thread that is inside a guarded section.
+        guard = SafetyGuard()
+        with guard._lock:
+            guard.trip("signal handler")
+        assert guard.is_tripped() is True
+        assert guard.trip_reason == "signal handler"
 
     def test_errors_share_the_safety_base_class(self) -> None:
         for error in (EmergencyStopActiveError, LevelAboveCeilingError, InvalidLevelError):

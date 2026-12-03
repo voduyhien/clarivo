@@ -79,5 +79,5 @@ class TestTalkerCalibration:
 
     def test_sensitivity_so_high_that_no_level_is_safe_is_rejected(self) -> None:
         # 85 dBA at 1 m would need a level at or below the silence floor.
-        with pytest.raises(InvalidLevelError):
+        with pytest.raises(InvalidLevelError, match="sensitivity"):
             DEFAULT_OUTPUT_CEILINGS.with_talker_sensitivity(MAX_TALKER_LEVEL_DBA_AT_1M + 100.0)

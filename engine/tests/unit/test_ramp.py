@@ -5,7 +5,7 @@ import math
 import pytest
 
 from clarivo.application.errors import InvalidLevelError
-from clarivo.application.safety import MAX_GAIN_STEP_DB, plan_ramp
+from clarivo.application.safety import MAX_GAIN_STEP_DB, MAX_RAMP_SPAN_DB, plan_ramp
 
 
 def _steps(start_db: float, levels: tuple[float, ...]) -> list[float]:
@@ -67,4 +67,17 @@ class TestPlanRamp:
     )
     def test_non_finite_levels_are_rejected(self, start: float, target: float) -> None:
         with pytest.raises(InvalidLevelError):
+            plan_ramp(start, target)
+
+    def test_span_at_limit_is_planned(self) -> None:
+        levels = plan_ramp(0.0, MAX_RAMP_SPAN_DB)
+        assert levels[-1] == MAX_RAMP_SPAN_DB
+
+    @pytest.mark.parametrize(
+        ("start", "target"),
+        # Just over the limit, a huge but finite span, and one whose difference overflows to inf.
+        [(0.0, MAX_RAMP_SPAN_DB + 0.001), (0.0, 3e6), (-1e308, 1e308)],
+    )
+    def test_span_above_limit_is_rejected(self, start: float, target: float) -> None:
+        with pytest.raises(InvalidLevelError, match="span"):
             plan_ramp(start, target)
