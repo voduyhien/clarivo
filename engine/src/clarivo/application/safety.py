@@ -12,12 +12,20 @@ ceilings are the first line of protection, not a guarantee of acoustic level.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
+import threading
 from dataclasses import dataclass
 from enum import Enum
 from typing import Final
 
-from clarivo.application.errors import InvalidLevelError
+from clarivo.application.errors import (
+    EmergencyStopActiveError,
+    InvalidLevelError,
+    LevelAboveCeilingError,
+)
+
+_LOGGER = logging.getLogger(__name__)
 
 # CLAUDE.md §6: no gain step larger than 3 dB without a ramp.
 MAX_GAIN_STEP_DB: Final = 3.0
@@ -184,3 +192,121 @@ DEFAULT_OUTPUT_CEILINGS: Final = OutputCeilings(
     talker_simulator_dbfs=DEFAULT_TALKER_SIMULATOR_CEILING_DBFS,
     g_test_dbfs=DEFAULT_G_TEST_CEILING_DBFS,
 )
+
+
+class SafetyGuard:
+    """Gatekeeper for every sound-emitting code path (CLAUDE.md §6, ADR-0016).
+
+    Authorises output levels against per-path ceilings, plans ramps for level changes and holds
+    the E-STOP flag. It refuses rather than corrects: a level above a ceiling is an error, never
+    silently lowered. Once tripped, it refuses everything until ``reset()`` is called explicitly.
+
+    Thread safety: ``trip()``, ``is_tripped()`` and ``reset()`` may be called from any thread.
+    Audio adapters poll ``is_tripped()`` on every block and output silence when it is True.
+    The E-STOP itself is never ramped: silence is immediate (ADR-0016, at most 50 ms).
+    """
+
+    def __init__(self, ceilings: OutputCeilings = DEFAULT_OUTPUT_CEILINGS) -> None:
+        """Create a guard that is not tripped.
+
+        Args:
+            ceilings: Level ceiling of each output path.
+        """
+        self._ceilings = ceilings
+        self._tripped = threading.Event()
+        self._lock = threading.Lock()
+        self._trip_reason: str | None = None
+
+    @property
+    def ceilings(self) -> OutputCeilings:
+        """The ceilings this guard enforces."""
+        return self._ceilings
+
+    @property
+    def trip_reason(self) -> str | None:
+        """Reason given by the first ``trip()`` since the last reset, or None if not tripped."""
+        with self._lock:
+            return self._trip_reason
+
+    def is_tripped(self) -> bool:
+        """Return True while the E-STOP is tripped. Cheap enough to call on every audio block."""
+        return self._tripped.is_set()
+
+    def trip(self, reason: str) -> None:
+        """Trip the E-STOP. Thread-safe and idempotent; the first reason is kept.
+
+        Args:
+            reason: Why the stop was triggered (operator, feedback detector, lost connection).
+        """
+        with self._lock:
+            if self._tripped.is_set():
+                return
+            self._trip_reason = reason
+            self._tripped.set()
+        _LOGGER.warning("E-STOP tripped: %s", reason)
+
+    def reset(self) -> None:
+        """Clear the E-STOP. The only way to reopen the guard after a trip."""
+        with self._lock:
+            reason = self._trip_reason
+            self._trip_reason = None
+            self._tripped.clear()
+        _LOGGER.warning("E-STOP reset (was tripped: %s)", reason)
+
+    def authorise_level(self, path: OutputPath, level_dbfs: float) -> float:
+        """Check that a peak output level may be played on a path.
+
+        Args:
+            path: Output path the stimulus goes to.
+            level_dbfs: Requested peak level in dBFS.
+
+        Returns:
+            ``level_dbfs`` unchanged.
+
+        Raises:
+            EmergencyStopActiveError: If the E-STOP is tripped.
+            InvalidLevelError: If the level is non-finite or outside the valid range.
+            LevelAboveCeilingError: If the level is above the path's ceiling.
+        """
+        self._require_not_tripped()
+        require_valid_level_dbfs(level_dbfs, "level")
+        ceiling_dbfs = self._ceilings.ceiling_dbfs(path)
+        if level_dbfs > ceiling_dbfs:
+            msg = (
+                f"level {level_dbfs} dBFS on {path.value} is above its ceiling "
+                f"of {ceiling_dbfs} dBFS; refused, not lowered"
+            )
+            raise LevelAboveCeilingError(msg)
+        return level_dbfs
+
+    def plan_level_change(
+        self, path: OutputPath, current_dbfs: float, target_dbfs: float
+    ) -> tuple[float, ...]:
+        """Authorise a level change on a path and plan its ramp.
+
+        Only the target is checked against the ceiling: a current level above it (after the
+        ceilings were tightened) may always be ramped down. Ramps up from mute start at
+        ``SILENCE_FLOOR_DBFS``.
+
+        Args:
+            path: Output path whose level changes.
+            current_dbfs: Level now applied, in dBFS.
+            target_dbfs: Wanted level, in dBFS.
+
+        Returns:
+            Levels to apply in order (see ``plan_ramp``); empty if nothing changes.
+
+        Raises:
+            EmergencyStopActiveError: If the E-STOP is tripped.
+            InvalidLevelError: If a level is non-finite or outside the valid range.
+            LevelAboveCeilingError: If the target is above the path's ceiling.
+        """
+        self._require_not_tripped()
+        require_valid_level_dbfs(current_dbfs, "current level")
+        self.authorise_level(path, target_dbfs)
+        return plan_ramp(current_dbfs, target_dbfs)
+
+    def _require_not_tripped(self) -> None:
+        if self._tripped.is_set():
+            msg = f"E-STOP is tripped ({self.trip_reason}); reset it explicitly first"
+            raise EmergencyStopActiveError(msg)
