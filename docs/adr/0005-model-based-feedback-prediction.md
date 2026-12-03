@@ -1,6 +1,9 @@
 # ADR-0005: Dự đoán biên hồi tiếp bằng mô hình ma trận; ring-out chỉ để kiểm chứng
 
-- Trạng thái: Đã chấp nhận — được mở rộng bởi ADR-0010 (L = H·G, đo theo zone, thêm coloration và vòng kín)
+- Trạng thái: Đã chấp nhận — được mở rộng bởi ADR-0010 (đo theo zone, thêm coloration và vòng kín).
+  **Bị ADR-0010 thay** ở quy ước ma trận và công thức: L_z = G·H (phía zone, K × K) dùng để tính biên;
+  regeneration = 20·log10 σ_max((I − G·H)⁻¹); T = D + S·(I − G·H)⁻¹·G·M (quyết định A2, rà soát 0.1).
+  Công thức trong mục Quyết định dưới đây giữ nguyên để lưu vết; khi khác, ADR-0010 thắng.
 - Ngày: 2026-12-03
 
 ## Quyết định

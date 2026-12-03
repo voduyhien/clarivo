@@ -1,6 +1,6 @@
 # ADR-0015: Nội thất, vai trò chỗ ngồi, khu vực người nói, mẫu phòng
 
-- Trạng thái: Đã chấp nhận
+- Trạng thái: Đã chấp nhận. Sửa đổi 2026-12-03 theo rà soát 0.1 (quyết định B15 trong `docs/decisions/2026-12-03-review-0.1.md`).
 - Ngày: 2026-12-03
 
 ## Bối cảnh
@@ -28,4 +28,8 @@ Các đối tượng này không chỉ để nhìn: chúng cho biết **ai nói,
 ## Hệ quả
 - Kiểm tra hợp lệ: ghế không chồng bàn/vật cản; ghế NÓI không thuộc lobe nào → cảnh báo "chỗ này nói không ai nghe thấy".
 - Loa giả người nói đặt theo `facing` của vị trí đại diện (ảnh hưởng tới D và M).
+- **Loa giả người nói** (B15): loa một driver ≤ 100 mm, đặt đúng cao độ miệng, quay theo `facing`. Sai khác hướng tính so với miệng người
+  là **bất định đã biết**, ghi trong báo cáo; Phase 1.6 có một phép so nhanh với người thật nói.
+- `TalkerPosition.vocal_effort`: NHỎ | BÌNH THƯỜNG | TO | RẤT TO (mức theo IEC 60268-16), mặc định BÌNH THƯỜNG;
+  chỉ ảnh hưởng tính STI/EAD. 60 dBA @ 1 m (BÌNH THƯỜNG) là mức giọng tham chiếu, không phải mức phát khi đo.
 - Mẫu phòng và bảng công cụ kéo–thả là phần chính của trải nghiệm "thân thiện, dễ dùng".

@@ -11,6 +11,9 @@ trên Windows ASIO thường chỉ cho một driver mỗi process.
 - M23 → analog input Tesira (phantom 48V) → `CL_MeasIn` → Dante → DVS, không qua xử lý.
 - Kích thích phát từ DVS vào Tesira; bản sao kích thích quay về DVS qua `CL_LoopbackRef`.
 - Mọi phép đo là **đo hai kênh** (mic / loopback) để loại độ trễ DVS + DSP.
+- Lobe MXA920 thu **trực tiếp từ Dante của MXA920 vào DVS** (không qua Tesira); M và H kết thúc tại output Dante của MXA920
+  (bổ sung theo quyết định B17, `docs/decisions/2026-12-03-review-0.1.md`).
+- Ngân sách kênh DVS mỗi lô: số lobe + loopback + M23 ≤ 64 → tối đa 62 lobe một lô.
 - Phần mềm trừu tượng hoá "ngõ vào đo" (MeasurementInput) để sau này hỗ trợ adapter Dante analog
   đặt gần điểm đo (hội trường lớn).
 
