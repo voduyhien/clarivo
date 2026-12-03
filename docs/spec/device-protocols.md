@@ -7,6 +7,9 @@
 ## 1. Biamp Tesira — Tesira Text Protocol (TTP)
 
 - Kết nối: Telnet TCP **23** (cần xử lý đàm phán Telnet IAC khi mở phiên) hoặc SSH TCP **22**.
+- **Không dùng `telnetlib`** (đã bị gỡ khỏi Python từ 3.13). Adapter `tesira_ttp` tự xử lý đàm phán Telnet IAC tối thiểu (quyết định C22).
+- Adapter giữ thêm một **kết nối riêng cho an toàn** chỉ để mute `CL_Master` khi E-STOP (ADR-0016). Tesira có cho phiên song song
+  hay không: TO VERIFY ở Phase 1.
 - Dạng lệnh: `<InstanceTag> <command> <attribute> [index...] [value]` + `\n`
 - Phản hồi: `+OK` (có thể kèm `"value":...`), lỗi bắt đầu bằng `-ERR`.
 - Lệnh: `get`, `set`, `increment`, `decrement`, `toggle`, `subscribe`, `unsubscribe`.
@@ -19,7 +22,6 @@
 | Gain điểm giao matrix | `CL_Matrix set crosspointLevel <in> <out> -12.0` | TO VERIFY |
 | Delay điểm giao (Matrix Mixer with Delay) | tên attribute cần tra trong bảng TTP của Matrix Mixer | TO VERIFY |
 | Bật/tắt điểm giao | `CL_Matrix set crosspointLevelState <in> <out> true` | TO VERIFY |
-| Delay | `CL_ZoneDelay_1 set delay 1 <ms>` (tên attribute cần kiểm) | TO VERIFY |
 | PEQ: tần số/gain/Q/bypass band | `CL_SpkPEQ_1 set frequency <ch> <band> <hz>` … | TO VERIFY |
 | Gain/phantom input analog | thuộc tính của input block | TO VERIFY |
 | Recall preset | `DEVICE recallPreset <id>` | TO VERIFY |
