@@ -63,6 +63,38 @@ bằng một factory thuần, có tham số mỗi hàng nâng bao nhiêu (giản
 Dùng ID kiểu NewType/UUID; entity bất biến khi hợp lý, thay đổi bằng phương thức trả bản mới.
 ```
 
+### Domain model — cách đọc
+
+Ghi chú cho bước cổng "đọc domain model". Mọi file nằm trong `engine/src/clarivo/domain/`.
+Đọc theo thứ tự dưới đây, mỗi file chỉ dựa vào các file đứng trước nó.
+
+| File | Chứa gì | Ý chính |
+|---|---|---|
+| `units.py`, `geometry.py` | `Length`, `Angle`, `Direction3D`, `Point3D` | Lưu bằng mét. ft-in chỉ dùng để hiển thị. Góc tính từ +x, ngược chiều kim đồng hồ; góc chúi âm là chúi xuống |
+| `plan.py` | `Point2D`, `Pose2D`, `Polygon2D` | Vẽ trên mặt bằng 2D. Tròn và oval xấp xỉ bằng đa giác 32 cạnh |
+| `floor.py` | Vùng sàn PHẲNG \| DỐC, `floor_height_at` | Ngoài mọi vùng thì sàn = 0. Trên cạnh chung của hai vùng, lấy vùng cao hơn |
+| `heights.py` | Cao độ mặc định | Tai ngồi 1,2 m · miệng ngồi 1,2 m / đứng 1,6 m · M23 1,2 m · mặt bàn 0,75 m |
+| `devices.py` | `Speaker`, `MicArray` (≤ 8 `Lobe`) | Loa và MXA920 lưu cao độ **tuyệt đối**. Lobe là hình nón có góc mở `beam_width_deg` |
+| `channels.py` | `OutputChannel`, `SpeakerZone`, `ChannelMap` | Kênh output → một hoặc nhiều loa; zone → một hoặc nhiều kênh output; lobe → input Tesira |
+| `furniture.py` | `Table` (6 kiểu), `Board`, `Lectern`, `Obstacle` | Bàn lưu hình dạng cục bộ + `Pose2D`; dời bàn tức là đổi pose |
+| `people.py` | `Seat`, `TalkerPosition`, `TalkerArea`, `MeasurementPoint`, `VocalEffort` | Lưu cao độ **so với sàn tại chỗ**; `…_point(floor)` trả toạ độ tuyệt đối |
+| `seating.py` | Ghế quanh bàn, `move_table`, hàng thẳng, hàng cung | Hàm thuần. Hàng ghế nâng cao dần thì sinh thêm bậc sàn PHẲNG cho từng hàng |
+| `room.py` | `Room`, `Project`, `DesignCounts` | Bất biến. Số loa và số MXA920 đếm từ bản vẽ |
+| `talkers.py` | `talker_groups` | Ghế NÓI vào lobe có vòng phủ chứa miệng; nếu nhiều lobe phủ thì chọn lobe có điểm ngắm gần nhất |
+| `limits.py`, `validation.py` | Giới hạn B14, `validate_room` | Trả báo cáo LỖI / CẢNH BÁO kèm id đối tượng. LỖI chặn bước đo, không chặn lưu |
+| `templates.py` | 6 mẫu phòng | Chỉ có kiến trúc, nội thất, ghế và khu người nói. **Không** đặt loa hay MXA920 |
+
+Ba điều nên kiểm khi đọc:
+1. **Cao độ.**
+   - Toạ độ z của tai = `floor_height_at(x, y)` + cao độ so với sàn.
+   - Loa và MXA920 không phụ thuộc sàn.
+2. **Vòng phủ lobe là hình học đơn giản hoá.**
+   - Bán kính = (z MXA920 − z miệng) · tan(góc mở / 2).
+   - Chỉ dùng để gán nhóm người nói và cảnh báo người nói không được lobe nào thu. Mức thu thật lấy từ phép đo **M**.
+3. **Quy tắc nhiều đối tượng không ném exception.**
+   - Ví dụ: số thiết bị, trùng kênh, loa thuộc zone, ghế chồng bàn.
+   - Chúng nằm trong `ValidationReport`. Exception chỉ dùng cho trạng thái vô lý của một đối tượng, vd lobe thứ 9 hoặc độ dài NaN.
+
 ## 0.5 — Thuật ngữ và ADR trong đầu Claude
 ```
 Đọc lại docs/spec/00-overview.md §3–4 và ADR-0009…0013. Viết docs/spec/glossary.md (Việt–Anh) cho các khái niệm:
