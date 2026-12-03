@@ -1,58 +1,53 @@
-# Đặc tả file thiết kế Tesira mẫu (template)
+# Đặc tả file thiết kế Tesira mẫu (template) — bản 2
 
-Phần mềm **không tạo block** trong Tesira (TTP không cho phép). Kỹ sư dựng file thiết kế theo
-template này trong Tesira Software; phần mềm chỉ điều khiển các block qua **instance tag cố định**.
-
-Template có phiên bản: block `VL_TemplateInfo` (hoặc tên dự án trong preset) ghi `VL_TEMPLATE_V1`.
-Ở bước ② phần mềm kiểm tra đủ instance tag và đủ số kênh.
+Phần mềm không tạo block trong Tesira (TTP chỉ get/set). Kỹ sư dựng file theo template này;
+Clarivo điều khiển qua **instance tag cố định**. Phiên bản template: `CL_TEMPLATE_V1`.
+Bước ② kiểm tra đủ tag và đủ số kênh.
 
 ## 1. Sơ đồ tín hiệu
 
 ```
-MXA920 coverage outputs (Dante) ─► VL_InGain ─► VL_Matrix (mix-minus, N_in × K_zone)
-                                                    │
-                                                    ▼
-                                   VL_ZoneDelay_<k> ─► VL_ZonePEQ_<k> ─► VL_ZoneLevel_<k>
-                                                                              │
-DVS stimulus (Dante) ─► VL_MeasRouter (chèn kích thích vào từng zone/loa) ◄────┘
-                                                    │
-                                                    ▼
-                              VL_SpkPEQ_<j> ─► VL_SpkLevel_<j> ─► Speaker outputs
-                                                    │
-                       VL_FBDetect (giám sát)  ◄────┘
+Lobe MXA920 (Dante, tách TRƯỚC AEC) ─► CL_InGain ─► CL_InFilter (HPF/LPF băng voice lift)
+      ─► [CL_Gate: gating automixer, direct out — tuỳ chọn, chốt ở Phase 1]
+      ─► CL_Matrix  (Matrix Mixer WITH DELAY: level + delay từng điểm giao, lobe × zone)
+      ─► CL_ZonePEQ_<k> ─► CL_ZoneLimiter_<k> ─► CL_ZoneLevel_<k> ─┐
+                                                                    ├─► CL_ZoneSum_<k> ─► CL_SpkPEQ_<j> ─► CL_SpkLevel_<j> ─► loa
+DVS stimulus ─► CL_MeasRouter (chọn zone / loa / loa giả) ───────────┘
+CL_Master: mute + level của toàn bộ nhánh voice lift (đứng ngay sau CL_Matrix)
 
-M23 ─► analog input (phantom 48V) ─► VL_MeasIn (gain/phantom/mute) ─► Dante ─► DVS (thẳng, không xử lý)
-Stimulus copy ─► VL_LoopbackRef ─► Dante ─► DVS (kênh tham chiếu)
-Talker simulator output ─► VL_TalkerOut (level/mute) ─► analog output
-VL_Master (master voice lift, mute)
+M23 ─► analog in (48V) ─► CL_MeasIn ─► Dante ─► DVS      (thẳng, không xử lý)
+Stimulus copy ─► CL_LoopbackRef ─► Dante ─► DVS          (kênh tham chiếu)
+CL_MeasRouter ─► CL_TalkerOut ─► analog out ─► loa giả người nói
 ```
 
-Ghi chú: thứ tự chính xác của `VL_MeasRouter` so với EQ/level loa sẽ chốt trong giai đoạn 4
-với thiết bị thật. Nguyên tắc: kích thích đo ở bước ④ phải đi qua chuỗi xử lý thật của loa.
+Nguyên tắc: kích thích đo S và H đi qua **đúng chuỗi xử lý loa thật** (EQ loa, level, ampli),
+nhưng **không** qua ma trận voice lift. Nhờ vậy H đo được đã gồm mọi thứ sau ma trận.
 
 ## 2. Bảng instance tag
 
-| Instance tag | Loại block | Mục đích |
+| Tag | Block | Mục đích |
 |---|---|---|
-| `VL_InGain` | Level (N_in kênh) | Gain từng coverage area |
-| `VL_Matrix` | Matrix Mixer | Ma trận mix-minus coverage → zone |
-| `VL_ZoneDelay_<k>` | Delay | Delay theo zone (k = 1..K) |
-| `VL_ZonePEQ_<k>` | Parametric EQ | EQ zone / notch chống hồi tiếp |
-| `VL_ZoneLevel_<k>` | Level | Mức zone |
-| `VL_SpkPEQ_<j>` | Parametric EQ | EQ từng loa (j = 1..M) |
-| `VL_SpkLevel_<j>` | Level | Mức / mute từng loa |
-| `VL_MeasRouter` | Router hoặc Matrix | Đưa kích thích tới loa/zone được chọn |
-| `VL_MeasIn` | Input block (analog) | Gain, phantom, mute của M23 |
-| `VL_LoopbackRef` | Level | Kênh tham chiếu loopback |
-| `VL_TalkerOut` | Level | Loa giả người nói |
-| `VL_Master` | Level | Master voice lift |
-| `VL_FBDetect` | (tuỳ chọn) | Giám sát hồi tiếp phía DSP |
+| `CL_InGain` | Level | Gain từng lobe |
+| `CL_InFilter` | Filter (HPF + LPF) | Băng voice lift |
+| `CL_Gate` | Gating AutoMixer (direct outputs) | Tuỳ chọn — quyết định sau Phase 1 |
+| `CL_Matrix` | **Matrix Mixer with Delay** | Mix-minus: level và delay từng điểm giao |
+| `CL_Master` | Level | Mute/level toàn nhánh voice lift |
+| `CL_ZonePEQ_<k>` | Parametric EQ | EQ zone, notch chống hồi tiếp |
+| `CL_ZoneLimiter_<k>` | Limiter | Bảo vệ |
+| `CL_ZoneLevel_<k>` | Level | Mức zone |
+| `CL_SpkPEQ_<j>`, `CL_SpkLevel_<j>` | PEQ, Level | EQ/mức từng loa (nếu loa có output riêng) |
+| `CL_MeasRouter` | Router/Matrix | Đưa kích thích tới zone, loa hoặc loa giả |
+| `CL_MeasIn` | Analog input | Gain, phantom, mute của M23 |
+| `CL_LoopbackRef` | Level | Tham chiếu loopback |
+| `CL_TalkerOut` | Level | Loa giả người nói |
 
-> Lưu ý thiết kế (cần anh Hiển chốt ở giai đoạn 4): delay theo **từng cặp coverage → zone**
-> có thể cần cấu trúc khác (nhiều matrix theo nhóm delay). V1 dùng delay theo zone,
-> tham chiếu vị trí người nói chính.
+## 3. Điểm cần xác minh trên thiết bị thật (Phase 1)
 
-## 3. Quy ước kênh
+- Tên attribute TTP cho level/delay điểm giao của Matrix Mixer with Delay; độ phân giải và delay tối đa.
+- Tài nguyên DSP của ma trận có delay cỡ 80 × 16 trên model Tesira dự kiến (SERVER / FORTÉ X).
+- Độ trễ tổng MXA920 + Dante + Tesira (ảnh hưởng trực tiếp tới precedence).
+- Có dùng `CL_Gate` hay không: gating cho thêm biên khi vận hành, nhưng thiết kế phải ổn định cả khi mọi lobe mở.
 
-- Kênh của `VL_Matrix` đánh số theo bảng ánh xạ trong dự án (input i ↔ coverage area, output k ↔ zone).
-- Bảng ánh xạ lưu trong file dự án, không hard-code.
+## 4. Quy ước kênh
+
+Ánh xạ lobe ↔ input và zone ↔ output lưu trong file dự án, không hard-code.

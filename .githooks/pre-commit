@@ -1,0 +1,8 @@
+#!/bin/sh
+# Block direct commits to main (the very first commit of a new repo is allowed).
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  if [ "$(git rev-parse --abbrev-ref HEAD)" = "main" ]; then
+    echo "⛔ Không commit thẳng vào main. Tạo nhánh: git switch -c feat/<tên>"
+    exit 1
+  fi
+fi

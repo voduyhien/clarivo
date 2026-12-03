@@ -15,21 +15,21 @@ npm install -g @anthropic-ai/claude-code   # hoặc cách cài đặt Claude Cod
 ## 2. Tạo repo từ bộ khung này
 
 ```bash
-cd ~/Clarivo                        # thư mục dự án (đường dẫn của anh)
-unzip ~/Downloads/clarivo-starter.zip   # giải nén bộ khung vào đây
+mkdir ~/Clarivo && cd ~/Clarivo
+unzip ~/Downloads/clarivo.zip
 git init
+git config core.hooksPath .githooks     # bật hook chặn commit thẳng vào main
 git add .
-git commit -m "chore: project skeleton, docs, ADRs, CI, Claude Code config"
+git commit -m "chore: project skeleton, spec v2, ADRs, CI, Claude Code config"
 gh repo create clarivo --private --source=. --push
 ```
 
-### Bảo vệ nhánh main (làm một lần trên GitHub)
-Settings → Branches → Add branch ruleset cho `main`:
-- Require a pull request before merging
-- Require status checks to pass → chọn các job của CI
-- Block force pushes
-
-Từ đây không ai (kể cả Claude Code) đẩy thẳng vào `main` được — mọi thay đổi đi qua PR và CI.
+### Bảo vệ nhánh main
+- Hook `.githooks/pre-commit` chặn commit thẳng vào `main` trên máy (commit đầu tiên của repo được phép).
+- Claude Code phải hỏi trước khi push / tạo PR và bị cấm force-push (`.claude/settings.json`).
+- Anh là người bấm merge PR, chỉ khi CI xanh.
+- Ruleset/branch protection của GitHub cho repo private cần gói GitHub Pro trở lên. Khi có thêm người cùng làm thì nâng cấp và bật:
+  Require a pull request before merging · Require status checks to pass · Block force pushes.
 
 ## 3. Vòng làm việc cho mỗi task
 

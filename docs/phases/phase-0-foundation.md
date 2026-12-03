@@ -44,18 +44,30 @@ khoảng cách đối xứng, bất đẳng thức tam giác. Không dùng numpy
 ```
 /task 0.4
 Trong domain/, viết entity theo docs/spec/00-overview.md §3: Project, Room, Seat, SpeakerZone,
-Speaker, MicArray (MXA920, tối đa 8 CoverageArea), CoverageArea (đa giác 2D + cao độ),
+Speaker, MicArray (MXA920, tối đa 8 Lobe), Lobe (điểm ngắm 3D + độ rộng, ADR-0009),
 TalkerPosition (vị trí, cao độ miệng, hướng, mức giọng), MeasurementPoint, ChannelMap
-(coverage → Tesira input, speaker → Tesira output).
+(lobe → Tesira input, zone → Tesira output; loa thuộc zone).
+FloorRegion theo ADR-0014 (PHẲNG | DỐC, không chồng nhau) và hàm floor_height_at(x, y); ghế, người nói, điểm đo lưu cao độ so với sàn,
+có hàm trả Point3D tuyệt đối; loa có cao độ tuyệt đối + góc ngang + góc chúi; mặc định cao độ là hằng số có tên.
+Nội thất và vai trò theo ADR-0015: Table (các hình), Board, Lectern, Obstacle; Seat có facing và SeatRole; TalkerArea sinh điểm đại diện;
+factory thuần sinh ghế quanh bàn (theo số ghế mỗi cạnh hoặc khoảng cách), ghế quay mặt vào bàn và đi theo khi bàn dời/xoay;
+gán nhóm người nói ↔ lobe; factory mẫu phòng (lớp học, bàn dài, chữ U, bàn tròn, hội trường, cụm bàn nhóm).
 Quy tắc nghiệp vụ có test: N MXA920 trong 1..10, M loa trong 4..40, không trùng kênh input/output,
-coverage area phải thuộc một MicArray, tên ghế duy nhất, tạo dãy ghế theo hàng (thẳng và cung tròn)
-bằng một factory thuần. Số loa/mic đếm từ layout; cảnh báo nếu lệch số theo thiết kế.
+lobe phải thuộc một MicArray, mỗi loa thuộc đúng một zone, tên ghế duy nhất, ghế không chồng bàn/vật cản, ghế NÓI không thuộc lobe nào thì có cảnh báo, tạo dãy ghế theo hàng (thẳng và cung tròn)
+bằng một factory thuần, có tham số mỗi hàng nâng bao nhiêu (giảng đường bậc). Test: khoảng cách 3D loa trần–tai trên sàn dốc đúng theo tay tính. Số loa/mic đếm từ layout; cảnh báo nếu lệch số theo thiết kế.
 Dùng ID kiểu NewType/UUID; entity bất biến khi hợp lý, thay đổi bằng phương thức trả bản mới.
 ```
 
-## 0.5 — CI trên GitHub
+## 0.5 — Thuật ngữ và ADR trong đầu Claude
 ```
-/task 0.5
+Đọc lại docs/spec/00-overview.md §3–4 và ADR-0009…0013. Viết docs/spec/glossary.md (Việt–Anh) cho các khái niệm:
+D, M, S, H, G, L, T, EAD, NAG/PAG, regeneration, lobe, zone. Mỗi mục: định nghĩa, đơn vị, tên dùng trong code.
+Chỉ tài liệu, không code. Hỏi anh Hiển chỗ nào chưa chắc.
+```
+
+## 0.6 — CI trên GitHub
+```
+/task 0.6
 Kiểm tra .github/workflows/ci.yml chạy được trên ubuntu, macos, windows với khung hiện tại.
 Sửa nếu cần (không giảm mức nghiêm ngặt). Tạo PR, đợi CI xanh, báo kết quả `gh pr checks`.
 ```

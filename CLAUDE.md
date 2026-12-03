@@ -10,16 +10,21 @@ commit messages and docstrings are in **English**.
 A professional desktop application that guides an AV engineer through **measuring and tuning a
 voice-lift (speech reinforcement) system** in classrooms, meeting rooms and halls:
 
-- N × Shure **MXA920** ceiling array mics (N = 1..10), each coverage area = one input channel
-- **Biamp Tesira** DSP running a **mix-minus** matrix (many-to-many)
-- M loudspeakers (M = 4..40), grouped in zones
-- Measurement mic **Earthworks M23 plugged directly into a Tesira analog input** (ADR-0002)
-- PC uses **Dante Virtual Soundcard (DVS)**; everything is in one Dante clock domain
+- N × Shure **MXA920** ceiling arrays (N = 1..10) in **Steerable Coverage** mode: up to 8 fixed
+  lobes per array, each lobe = one input channel (ADR-0009). Automatic Coverage is NOT used for voice lift.
+- **Biamp Tesira** DSP: mix-minus **Matrix Mixer with Delay** (level + delay per crosspoint), lobe → speaker zone
+- M loudspeakers (M = 4..40) grouped into K **zones**; the matrix drives zones, so we measure per zone (ADR-0011)
+- Measurement mic **Earthworks M23 into a Tesira analog input** (ADR-0002); PC uses **Dante Virtual Soundcard**
+- A **talker simulator** (small calibrated loudspeaker) is a core measurement source, not an optional extra
 
-The software lets the engineer draw the room (seats, speakers, mics, coverage areas, talker
-positions), map channels, then walks them through a measurement workflow, computes the
-mix-minus gains / delays / EQ with a **predicted feedback margin**, applies them to Tesira,
-validates with a talker simulator, and produces an acceptance report.
+The system is described by **four measured transfer matrices** (ADR-0010):
+`D` talker→seat (direct, acoustic), `M` talker→lobe, `S` zone→seat, `H` zone→lobe (feedback path).
+With DSP matrix `G` (lobe→zone: gain, delay, EQ) the closed-loop response at the seats is
+`T = D + S·G·(I − H·G)⁻¹·M`. Everything Clarivo predicts (lift, feedback margin, coloration,
+precedence, STI) is computed from this one model, then verified by measurement.
+
+Design target is **Equivalent Acoustic Distance (EAD)**: every seat should hear every talker as if
+at most EAD metres away (ADR-0012) — subtle, natural, never "PA-like".
 
 Read before working: `docs/spec/00-overview.md`, `docs/adr/`, and the current phase file in
 `docs/phases/`.
@@ -28,10 +33,10 @@ Read before working: `docs/spec/00-overview.md`, `docs/adr/`, and the current ph
 
 ```
 engine/src/clarivo/
-  domain/       pure entities & value objects (Room, Seat, Speaker, MicArray, CoverageArea,
+  domain/       pure entities & value objects (Room, Seat, Speaker, SpeakerZone, MicArray, Lobe,
                 TalkerPosition, Length, Point3D, ChannelMap, Measurement …). No I/O, no numpy-heavy code.
   dsp/          pure signal processing (sweeps, deconvolution, IR analysis, RT60, STI, filters)
-  model/        pure acoustic models (feedback matrix, eigen-analysis, solver, noise model)
+  model/        pure acoustic models (four-matrix system model, closed loop, margins, solver, noise model)
   ports/        small Protocol interfaces: AudioIO, DspController, MicArrayController,
                 ProjectRepository, Clock, ReportRenderer …
   application/  use cases (RunLineCheck, MeasureSpeakerToSeat, MeasureSpeakerToMic,
@@ -53,6 +58,9 @@ SOLID in practice:
 - **L**: every simulator must pass the same contract tests as the real adapter.
 - **I**: keep ports small and specific; split rather than grow.
 - Constructor injection only. No global state, no singletons, no service locators.
+
+`spike/` (Phase 1 only) holds throw-away bench scripts. It is exempt from the layer rules but
+must not be imported by `src/`; maths proven in a spike is re-implemented in `dsp/`/`model/` with tests.
 
 ## 3. Commands
 
@@ -143,8 +151,12 @@ From repo root: `make check` runs format-check, lint, mypy, lint-imports and tes
 
 - **Voice lift**: subtle speech reinforcement so every seat hears the talker clearly and naturally.
 - **Mix-minus**: each speaker zone receives all mics *except* (or attenuated) those near it.
-- **Coverage area**: a pickup zone of an MXA920 with its own output channel.
-- **Open-loop matrix**: G(f)·H(f), DSP gains × acoustic speaker→mic transfer functions.
+- **Lobe**: a fixed pickup beam of an MXA920 in Steerable Coverage mode, with its own output channel.
+- **Zone**: a group of loudspeakers fed by one matrix output.
+- **EAD**: equivalent acoustic distance — the distance at which the unaided talker would sound equally loud/clear.
+- **NAG / PAG**: needed / potential acoustic gain.
+- **Regeneration (coloration)**: closed-loop peaking |1/(1−λ)| that causes ringing before audible feedback.
+- **Open-loop matrix**: L(f) = H(f)·G(f), acoustic zone→lobe paths × DSP lobe→zone matrix.
 - **Feedback margin**: how far (dB) the largest eigenvalue magnitude of the open-loop matrix is below 1.
 - **PBG**: potential acoustic gain before feedback.
 - **STI / STIPA**: speech transmission index (IEC 60268-16).
