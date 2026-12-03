@@ -19,3 +19,11 @@ class InvalidAngleError(DomainError, ValueError):
 
 class InvalidDirectionError(DomainError, ValueError):
     """A direction vector is not a finite unit vector, or cannot be formed."""
+
+
+class InvalidGeometryError(DomainError, ValueError):
+    """A plan shape is degenerate: too few vertices, zero area, self-intersecting, bad size."""
+
+
+class InvalidLayoutError(DomainError, ValueError):
+    """An entity or a set of entities breaks a hard invariant of the room layout."""
