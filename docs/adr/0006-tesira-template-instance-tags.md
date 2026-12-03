@@ -7,7 +7,7 @@
 TTP không tạo/xoá block được; chỉ get/set thuộc tính block đã có.
 
 ## Quyết định
-- Định nghĩa template trong `docs/spec/tesira-template.md`, có phiên bản (`VL_TEMPLATE_V1`).
+- Định nghĩa template trong `docs/spec/tesira-template.md`, có phiên bản (`CL_TEMPLATE_V1`).
 - Bước ② kiểm tra đủ instance tag/kênh trước khi cho đo.
 - Mọi chuỗi lệnh TTP nằm trong một module bảng lệnh của adapter `tesira_ttp`.
 

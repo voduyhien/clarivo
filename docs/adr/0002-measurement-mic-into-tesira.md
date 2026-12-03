@@ -8,8 +8,8 @@ Ban đầu dự kiến dùng Scarlett 18i20 Gen4 cho M23. Scarlett có đồng h
 trên Windows ASIO thường chỉ cho một driver mỗi process.
 
 ## Quyết định
-- M23 → analog input Tesira (phantom 48V) → `VL_MeasIn` → Dante → DVS, không qua xử lý.
-- Kích thích phát từ DVS vào Tesira; bản sao kích thích quay về DVS qua `VL_LoopbackRef`.
+- M23 → analog input Tesira (phantom 48V) → `CL_MeasIn` → Dante → DVS, không qua xử lý.
+- Kích thích phát từ DVS vào Tesira; bản sao kích thích quay về DVS qua `CL_LoopbackRef`.
 - Mọi phép đo là **đo hai kênh** (mic / loopback) để loại độ trễ DVS + DSP.
 - Phần mềm trừu tượng hoá "ngõ vào đo" (MeasurementInput) để sau này hỗ trợ adapter Dante analog
   đặt gần điểm đo (hội trường lớn).

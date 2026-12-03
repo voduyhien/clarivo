@@ -15,7 +15,7 @@ Tesira Software chỉ chạy Windows → khách hàng chủ yếu dùng Windows;
 
 ## Hệ quả
 - Phép đo dạng sweep không cần real-time cứng → Python đủ nhanh.
-- Đóng gói sidecar (PyInstaller) + ký số cần làm cẩn thận ở giai đoạn 8.
+- Đóng gói sidecar (PyInstaller) + ký số cần làm cẩn thận ở Phase 7.
 - Có thể chuyển phần lõi DSP sang Rust sau nếu cần.
 
 ## Phương án đã cân nhắc
