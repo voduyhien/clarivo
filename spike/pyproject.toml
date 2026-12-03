@@ -1,0 +1,31 @@
+# Tool configuration for the Phase 1 bench scripts. spike/ is not a package of its own: it runs
+# in the engine's uv environment (`uv run --project ../engine ...`, see the Makefile target
+# `spike`) and reuses the engine's lint and type rules.
+
+[tool.ruff]
+extend = "../engine/pyproject.toml"
+src = [".", "tests"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bench", "clarivo"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "ANN", "PLR2004", "S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["sounddevice.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+timeout = 120
+markers = [
+    "hardware: needs real Tesira/MXA920/DVS on Hiển's bench (never run in CI)",
+]

@@ -1,10 +1,11 @@
-.PHONY: help setup check fmt lint type arch test coverage test-hw ui-check
+.PHONY: help setup check fmt lint type arch test coverage test-hw spike ui-check
 
 help:
 	@echo "make setup    - install engine deps (uv, all extras) and enable git hooks"
 	@echo "make check    - everything CI runs (format check, lint, mypy, import-linter, tests, coverage gate)"
 	@echo "make fmt      - auto-format"
 	@echo "make test-hw  - bench tests with real hardware (manual only)"
+	@echo "make spike    - format check, lint, types and tests of spike/ (no hardware)"
 
 setup:
 	cd engine && uv sync --all-extras
@@ -12,6 +13,7 @@ setup:
 
 fmt:
 	cd engine && uv run ruff format . && uv run ruff check . --fix
+	$(SPIKE_RUN) ruff format . && uv run --project ../engine ruff check . --fix
 
 lint:
 	cd engine && uv run ruff format --no-cache --check . && uv run ruff check --no-cache .
@@ -39,8 +41,17 @@ coverage:
 test-hw:
 	cd engine && uv run pytest -m hardware -p no:cacheprovider
 
+# spike/ (Phase 1 bench scripts) runs in the engine's environment; its safety code is tested too.
+SPIKE_RUN := cd spike && uv run --project ../engine
+
+spike:
+	$(SPIKE_RUN) ruff format --no-cache --check .
+	$(SPIKE_RUN) ruff check --no-cache .
+	$(SPIKE_RUN) mypy bench tests
+	$(SPIKE_RUN) pytest -m "not hardware"
+
 ui-check:
 	@if [ -f ui/package.json ]; then cd ui && npm run check; else echo "ui/ not created yet"; fi
 
-check: lint type arch test coverage ui-check
+check: lint type arch test coverage spike ui-check
 	@echo "✅ all checks passed"
