@@ -27,7 +27,9 @@ def require_finite_1d(signal: NDArray[np.float64], what: str) -> None:
     require_finite_non_empty(signal, what)
 
 
-def require_finite_non_empty(signal: NDArray[np.float64], what: str) -> None:
+def require_finite_non_empty(
+    signal: NDArray[np.float64] | NDArray[np.complex128], what: str
+) -> None:
     """Check that an array is non-empty and contains only finite values.
 
     Args:
