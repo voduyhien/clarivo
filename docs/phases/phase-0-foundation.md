@@ -114,11 +114,11 @@ Tạo PR, đợi CI xanh, báo kết quả `gh pr checks`.
 ```
 
 ## Cổng nghiệm thu
-- [ ] CI xanh trên cả 3 hệ điều hành
-- [ ] `lint-imports` báo đủ 5 contract (gồm contract cho `cli`) và bắt được vi phạm có chủ ý
-- [ ] Cổng coverage trong `make check` và CI chạy; domain ≥ 90 %
-- [ ] Anh Hiển đọc domain model, thấy khớp với cách anh nghĩ về một phòng voice lift
-- [ ] Chạy `/gate 0`, báo cáo `docs/gates/phase-0-gate.md` kết luận ĐẠT
+- [x] CI xanh trên cả 3 hệ điều hành
+- [x] `lint-imports` báo đủ 5 contract (gồm contract cho `cli`) và bắt được vi phạm có chủ ý
+- [x] Cổng coverage trong `make check` và CI chạy; domain ≥ 90 %
+- [x] Anh Hiển đọc domain model, thấy khớp với cách anh nghĩ về một phòng voice lift
+- [x] Chạy `/gate 0`, báo cáo `docs/gates/phase-0-gate.md` kết luận ĐẠT
 
 ## Kết thúc
 ```
