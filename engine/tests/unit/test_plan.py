@@ -3,6 +3,7 @@
 import math
 
 import pytest
+from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.errors import InvalidGeometryError
 from clarivo.domain.geometry import Angle
@@ -52,7 +53,7 @@ class TestPose2D:
 
         # (1, 0) -> first -> (1, 1) -> second -> (-1, 3).
         _assert_point(composed.apply(_p(1, 0)), -1.0, 3.0)
-        assert composed.rotation.deg == pytest.approx(180.0)
+        assert composed.rotation.deg == pytest.approx(180.0, abs=ROUNDING_TOLERANCE)
 
     def test_identity(self) -> None:
         assert Pose2D.identity().apply(_p(4, 5)) == _p(4, 5)
@@ -96,24 +97,28 @@ class TestPolygonBasics:
         assert not l_shape.contains(_p(3, 3))
 
     def test_distance_to_boundary(self) -> None:
-        assert SQUARE.distance_to_boundary(_p(1, 0.25)).value_m == pytest.approx(0.25)
-        assert SQUARE.distance_to_boundary(_p(5, 1)).value_m == pytest.approx(3.0)
+        assert SQUARE.distance_to_boundary(_p(1, 0.25)).value_m == pytest.approx(
+            0.25, abs=ROUNDING_TOLERANCE
+        )
+        assert SQUARE.distance_to_boundary(_p(5, 1)).value_m == pytest.approx(
+            3.0, abs=ROUNDING_TOLERANCE
+        )
 
     def test_outward_normal_for_both_orientations(self) -> None:
         clockwise = Polygon2D(tuple(reversed(SQUARE.vertices)))
 
         # Bottom edge (y = 0) points outward along -y in both orientations.
-        assert SQUARE.outward_normal(0).y == pytest.approx(-1.0)
+        assert SQUARE.outward_normal(0).y == pytest.approx(-1.0, abs=ROUNDING_TOLERANCE)
         bottom_cw = next(
             i for i, (a, b) in enumerate(clockwise.edges) if a.y == b.y == Length.zero()
         )
-        assert clockwise.outward_normal(bottom_cw).y == pytest.approx(-1.0)
+        assert clockwise.outward_normal(bottom_cw).y == pytest.approx(-1.0, abs=ROUNDING_TOLERANCE)
 
     def test_transformed(self) -> None:
         moved = SQUARE.transformed(Pose2D(_p(10, 0), Angle.from_deg(90.0)))
 
         _assert_point(moved.vertices[1], 10.0, 2.0)
-        assert moved.area_m2 == pytest.approx(4.0)
+        assert moved.area_m2 == pytest.approx(4.0, abs=ROUNDING_TOLERANCE)
 
 
 class TestPolygonOverlap:
@@ -152,7 +157,7 @@ class TestPolygonFactories:
     def test_rectangle_is_centred(self) -> None:
         rectangle = Polygon2D.rectangle(Length.from_m(4.0), Length.from_m(2.0))
 
-        assert rectangle.area_m2 == pytest.approx(8.0)
+        assert rectangle.area_m2 == pytest.approx(8.0, abs=ROUNDING_TOLERANCE)
         _assert_point(rectangle.centroid, 0.0, 0.0)
 
     def test_circle_approximation(self) -> None:

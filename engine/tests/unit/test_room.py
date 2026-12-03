@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 from room_fixtures import lobe, m, p, speak_seat, valid_room
+from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.devices import MicArray, MicArrayId
 from clarivo.domain.errors import InvalidGeometryError, InvalidLayoutError
@@ -39,7 +40,9 @@ class TestRoom:
         moved = room.with_table_moved(table.id, Pose2D(p(4, 4), Angle.from_deg(0)))
 
         assert moved.tables[0].pose.position == p(4, 4)
-        assert moved.seats[0].position.y.value_m == pytest.approx(seats[0].position.y.value_m + 1)
+        assert moved.seats[0].position.y.value_m == pytest.approx(
+            seats[0].position.y.value_m + 1, abs=ROUNDING_TOLERANCE
+        )
 
     def test_move_unknown_table(self) -> None:
         table = Table.rectangle(m(2), m(1), Pose2D.identity())

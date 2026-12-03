@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Callable
 
 import pytest
+from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.errors import InvalidLayoutError
 from clarivo.domain.furniture import Table
@@ -80,7 +81,9 @@ class TestSeatsAroundRectangle:
 
         assert len(seats) == 10
         assert [s.name for s in seats[:3]] == ["T1-1", "T1-2", "T1-3"]
-        assert _xy(seats[0]) == pytest.approx((-0.6, -0.9 - SEAT_OFFSET_FROM_TABLE_EDGE.value_m))
+        assert _xy(seats[0]) == pytest.approx(
+            (-0.6, -0.9 - SEAT_OFFSET_FROM_TABLE_EDGE.value_m), abs=ROUNDING_TOLERANCE
+        )
 
     def test_rejects_wrong_number_of_sides(self) -> None:
         table = Table.rectangle(_m(2), _m(1), Pose2D.identity())
@@ -106,8 +109,8 @@ class TestSeatsAroundRectangle:
         first = seats_around_table(table)[0]
 
         # Local (-2/3, -1.1) rotated by 90 deg -> (1.1, -2/3), then moved by (10, 5).
-        assert _xy(first) == pytest.approx((11.1, 5 - 2 / 3))
-        assert first.facing.deg == pytest.approx(180.0)
+        assert _xy(first) == pytest.approx((11.1, 5 - 2 / 3), abs=ROUNDING_TOLERANCE)
+        assert first.facing.deg == pytest.approx(180.0, abs=ROUNDING_TOLERANCE)
 
     def test_deterministic_ids(self) -> None:
         table = Table.rectangle(_m(2), _m(1), Pose2D.identity())
@@ -159,8 +162,8 @@ class TestMoveTable:
         assert moved.pose.position == _p(3, 0)
         assert seats[-1] == other
         # Local (-2/3, -1.1) rotated 90 deg -> (1.1, -2/3), then shifted by (3, 0).
-        assert _xy(seats[0]) == pytest.approx((4.1, -2 / 3))
-        assert seats[0].facing.deg == pytest.approx(180.0)
+        assert _xy(seats[0]) == pytest.approx((4.1, -2 / 3), abs=ROUNDING_TOLERANCE)
+        assert seats[0].facing.deg == pytest.approx(180.0, abs=ROUNDING_TOLERANCE)
 
 
 class TestRows:
@@ -173,11 +176,11 @@ class TestRows:
         assert block.floor_regions == ()
         # Row A centred on the origin: pitch 0.55 m -> x = 10 +- 0.275, +- 0.825; faces +y.
         assert [s.name for s in block.seats[:4]] == ["A1", "A2", "A3", "A4"]
-        assert _xy(block.seats[0]) == pytest.approx((10 - 0.825, 8.0))
-        assert block.seats[0].facing.deg == pytest.approx(90.0)
+        assert _xy(block.seats[0]) == pytest.approx((10 - 0.825, 8.0), abs=ROUNDING_TOLERANCE)
+        assert block.seats[0].facing.deg == pytest.approx(90.0, abs=ROUNDING_TOLERANCE)
         # Row C is 2 x 0.95 m behind (towards -y).
         assert block.seats[8].name == "C1"
-        assert _xy(block.seats[8]) == pytest.approx((10 - 0.825, 8 - 1.9))
+        assert _xy(block.seats[8]) == pytest.approx((10 - 0.825, 8 - 1.9), abs=ROUNDING_TOLERANCE)
 
     def test_rows_with_rise_build_steps(self) -> None:
         block = seat_rows_straight(
@@ -185,7 +188,7 @@ class TestRows:
         )
 
         heights = [region.height.value_m for region in block.floor_regions]
-        assert heights == pytest.approx([0.1, 0.25, 0.4])
+        assert heights == pytest.approx([0.1, 0.25, 0.4], abs=ROUNDING_TOLERANCE)
         for row, region in enumerate(block.floor_regions):
             seat = block.seats[2 * row]
             assert region.outline.contains_strictly(seat.position)
@@ -218,12 +221,16 @@ class TestRows:
 
         assert len(block.seats) == 10
         for seat in block.seats[:5]:
-            assert seat.position.distance_to(_p(0, 0)).value_m == pytest.approx(4.0)
+            assert seat.position.distance_to(_p(0, 0)).value_m == pytest.approx(
+                4.0, abs=ROUNDING_TOLERANCE
+            )
         for seat in block.seats[5:]:
-            assert seat.position.distance_to(_p(0, 0)).value_m == pytest.approx(4.95)
+            assert seat.position.distance_to(_p(0, 0)).value_m == pytest.approx(
+                4.95, abs=ROUNDING_TOLERANCE
+            )
         middle = block.seats[2]
         assert _xy(middle) == pytest.approx((0.0, -4.0), abs=COORD_TOLERANCE_M)
-        assert middle.facing.deg == pytest.approx(90.0)
+        assert middle.facing.deg == pytest.approx(90.0, abs=ROUNDING_TOLERANCE)
         # Neighbours in a row are one pitch apart along the arc (chord slightly shorter).
         chord_m = block.seats[0].position.distance_to(block.seats[1].position).value_m
         assert chord_m == pytest.approx(0.55, abs=1e-3)
@@ -240,7 +247,7 @@ class TestRows:
 
         assert len(block.floor_regions) == 3
         for row, region in enumerate(block.floor_regions):
-            assert region.height.value_m == pytest.approx(0.2 * row)
+            assert region.height.value_m == pytest.approx(0.2 * row, abs=ROUNDING_TOLERANCE)
             assert all(
                 region.outline.contains_strictly(s.position) for s in block.seats[6 * row :][:6]
             )

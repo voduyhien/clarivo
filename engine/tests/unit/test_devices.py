@@ -4,6 +4,7 @@ import math
 import uuid
 
 import pytest
+from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.channels import ChannelMap, LobeInput, OutputChannel, SpeakerZone, ZoneId
 from clarivo.domain.devices import (
@@ -47,7 +48,7 @@ class TestSpeaker:
         speaker = Speaker(_speaker_id(), "S1", position, aim, model="ceiling 6.5in")
 
         assert speaker.position.z == Length.from_m(3.2)
-        assert speaker.aim.elevation_deg == pytest.approx(-30.0)
+        assert speaker.aim.elevation_deg == pytest.approx(-30.0, abs=ROUNDING_TOLERANCE)
 
 
 class TestLobe:
@@ -74,7 +75,9 @@ class TestLobe:
 
         point = _lobe().aim_point_3d(floor)
 
-        assert point.z.value_m == pytest.approx(1.8)  # 0.6 m stage + 1.2 m seated mouth
+        assert point.z.value_m == pytest.approx(
+            1.8, abs=ROUNDING_TOLERANCE
+        )  # 0.6 m stage + 1.2 m seated mouth
 
     @pytest.mark.parametrize("width_deg", [0.0, 180.0, -10.0, math.nan])
     def test_rejects_bad_beam_width(self, width_deg: float) -> None:

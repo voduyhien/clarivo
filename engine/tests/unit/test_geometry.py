@@ -7,6 +7,7 @@ Azimuth from +x, counter-clockwise; elevation positive upwards, -90 deg = straig
 import math
 
 import pytest
+from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.errors import InvalidAngleError, InvalidDirectionError
 from clarivo.domain.geometry import Angle, Direction3D, Point3D
@@ -45,12 +46,20 @@ class TestAngle:
         assert Angle.from_deg(90.0).rad == math.pi / 2
 
     def test_add_and_subtract_wrap(self) -> None:
-        assert (Angle.from_deg(350.0) + Angle.from_deg(20.0)).deg == pytest.approx(10.0)
-        assert (Angle.from_deg(10.0) - Angle.from_deg(20.0)).deg == pytest.approx(350.0)
+        assert (Angle.from_deg(350.0) + Angle.from_deg(20.0)).deg == pytest.approx(
+            10.0, abs=ROUNDING_TOLERANCE
+        )
+        assert (Angle.from_deg(10.0) - Angle.from_deg(20.0)).deg == pytest.approx(
+            350.0, abs=ROUNDING_TOLERANCE
+        )
 
     def test_difference_is_smallest_signed(self) -> None:
-        assert Angle.from_deg(10.0).difference_deg(Angle.from_deg(350.0)) == pytest.approx(20.0)
-        assert Angle.from_deg(350.0).difference_deg(Angle.from_deg(10.0)) == pytest.approx(-20.0)
+        assert Angle.from_deg(10.0).difference_deg(Angle.from_deg(350.0)) == pytest.approx(
+            20.0, abs=ROUNDING_TOLERANCE
+        )
+        assert Angle.from_deg(350.0).difference_deg(Angle.from_deg(10.0)) == pytest.approx(
+            -20.0, abs=ROUNDING_TOLERANCE
+        )
 
     def test_is_close_across_wrap(self) -> None:
         assert Angle.from_deg(359.9999).is_close(Angle.from_deg(0.0001), tolerance_deg=0.001)
@@ -72,7 +81,7 @@ class TestDirection3D:
         direction = Direction3D.from_angles(Angle.from_deg(90.0), elevation_deg=0.0)
 
         assert direction.x == pytest.approx(0.0, abs=AXIS_COMPONENT_TOLERANCE)
-        assert direction.y == pytest.approx(1.0)
+        assert direction.y == pytest.approx(1.0, abs=ROUNDING_TOLERANCE)
         assert direction.z == pytest.approx(0.0, abs=AXIS_COMPONENT_TOLERANCE)
 
     def test_elevation_minus_90_is_straight_down(self) -> None:
@@ -91,8 +100,12 @@ class TestDirection3D:
     def test_from_components_normalises(self) -> None:
         direction = Direction3D.from_components(3.0, 4.0, 0.0)
 
-        assert (direction.x, direction.y, direction.z) == pytest.approx((0.6, 0.8, 0.0))
-        assert direction.azimuth.deg == pytest.approx(math.degrees(math.atan2(4.0, 3.0)))
+        assert (direction.x, direction.y, direction.z) == pytest.approx(
+            (0.6, 0.8, 0.0), abs=ROUNDING_TOLERANCE
+        )
+        assert direction.azimuth.deg == pytest.approx(
+            math.degrees(math.atan2(4.0, 3.0)), abs=ROUNDING_TOLERANCE
+        )
 
     def test_dot(self) -> None:
         east = Direction3D.from_components(1.0, 0.0, 0.0)
