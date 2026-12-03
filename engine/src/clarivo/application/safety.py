@@ -69,6 +69,47 @@ def require_valid_level_dbfs(level_dbfs: float, what: str) -> None:
         raise InvalidLevelError(msg)
 
 
+def plan_ramp(start_db: float, target_db: float) -> tuple[float, ...]:
+    """Split a gain or level change into equal steps of at most ``MAX_GAIN_STEP_DB``.
+
+    Planning only: nothing is played and nothing waits. The executor applies the levels in order,
+    pausing ``RAMP_STEP_INTERVAL_MS`` between them. Works for any dB quantity (stimulus dBFS or a
+    DSP gain in dB), so it does not check ceilings; ``SafetyGuard.plan_level_change`` does.
+
+    The number of steps is ``ceil(|delta| / MAX_GAIN_STEP_DB)``, raised by one only if
+    floating-point rounding would make a step exceed the limit, so the bound holds exactly.
+
+    Args:
+        start_db: Current level in dB.
+        target_db: Wanted level in dB.
+
+    Returns:
+        Levels to apply after ``start_db``, the last one exactly ``target_db``; empty if equal.
+
+    Raises:
+        InvalidLevelError: If either level is non-finite.
+    """
+    for value, what in ((start_db, "start level"), (target_db, "target level")):
+        if not math.isfinite(value):
+            msg = f"{what} must be finite, got {value!r}"
+            raise InvalidLevelError(msg)
+    delta_db = target_db - start_db
+    if delta_db == 0.0:
+        return ()
+    low_db, high_db = min(start_db, target_db), max(start_db, target_db)
+    n_steps = math.ceil(abs(delta_db) / MAX_GAIN_STEP_DB)
+    while True:
+        # Clamp so that rounding can never overshoot the target or undershoot the start.
+        intermediate = (
+            min(max(start_db + delta_db * i / n_steps, low_db), high_db) for i in range(1, n_steps)
+        )
+        levels = (*intermediate, target_db)
+        previous = (start_db, *levels[:-1])
+        if all(abs(b - a) <= MAX_GAIN_STEP_DB for a, b in zip(previous, levels, strict=True)):
+            return levels
+        n_steps += 1
+
+
 class OutputPath(Enum):
     """Where a stimulus leaves the PC; each path has its own level ceiling."""
 
