@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Callable
 
 import pytest
+from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.people import SeatRole
 from clarivo.domain.room import Room
@@ -72,7 +73,7 @@ def test_template_contents(
 
     assert len(room.seats) == seats
     assert {seat.role for seat in room.seats} == {role}
-    assert room.ceiling_height.value_m == pytest.approx(ceiling_m)
+    assert room.ceiling_height.value_m == pytest.approx(ceiling_m, abs=ROUNDING_TOLERANCE)
 
 
 def test_classroom_has_led_screen_lectern_and_teacher_area() -> None:
@@ -80,15 +81,17 @@ def test_classroom_has_led_screen_lectern_and_teacher_area() -> None:
 
     xs = [v.x.value_m for v in room.outline.vertices]
     ys = [v.y.value_m for v in room.outline.vertices]
-    assert (max(xs) - min(xs), max(ys) - min(ys)) == pytest.approx((10.0, 10.0))
+    assert (max(xs) - min(xs), max(ys) - min(ys)) == pytest.approx(
+        (10.0, 10.0), abs=ROUNDING_TOLERANCE
+    )
     (screen,) = room.boards
     (lectern,) = room.lecterns
     (area,) = room.talker_areas
     assert screen.name == "LED screen"
-    assert lectern.facing.deg == pytest.approx(270.0)
+    assert lectern.facing.deg == pytest.approx(270.0, abs=ROUNDING_TOLERANCE)
     assert area.outline.contains(lectern.pose.position)
     positions = area.representative_positions(board=screen)
-    assert all(p.facing.deg == pytest.approx(270.0) for p in positions)
+    assert all(p.facing.deg == pytest.approx(270.0, abs=ROUNDING_TOLERANCE) for p in positions)
     assert all(room.outline.contains(p.position) for p in positions)
 
 
@@ -100,8 +103,12 @@ def test_classroom_rows_of_tablet_arm_chairs() -> None:
     assert [s.name for s in seats[:2]] == ["A1", "A2"]
     assert seats[-1].name == "K11"
     row_gap_m = seats[0].position.distance_to(seats[11].position).value_m
-    assert row_gap_m == pytest.approx(CLASSROOM_ROW_SPACING.value_m) == pytest.approx(0.78)
-    assert all(s.facing.deg == pytest.approx(90.0) for s in seats)
+    assert (
+        row_gap_m
+        == pytest.approx(CLASSROOM_ROW_SPACING.value_m, abs=ROUNDING_TOLERANCE)
+        == pytest.approx(0.78, abs=ROUNDING_TOLERANCE)
+    )
+    assert all(s.facing.deg == pytest.approx(90.0, abs=ROUNDING_TOLERANCE) for s in seats)
 
 
 def test_auditorium_stage_raises_the_talker() -> None:
@@ -109,15 +116,21 @@ def test_auditorium_stage_raises_the_talker() -> None:
 
     (area,) = room.talker_areas
     centre = area.representative_positions(1, board=room.boards[0])[0]
-    assert room.floor.floor_height_at(centre.position).value_m == pytest.approx(0.6)
+    assert room.floor.floor_height_at(centre.position).value_m == pytest.approx(
+        0.6, abs=ROUNDING_TOLERANCE
+    )
 
 
 def test_tiered_auditorium_rises_row_by_row() -> None:
     room = auditorium(tiered=True)
 
     first_row, last_row = room.seats[0], room.seats[-1]
-    assert room.floor.floor_height_at(first_row.position).value_m == pytest.approx(0.0)
-    assert room.floor.floor_height_at(last_row.position).value_m == pytest.approx(11 * 0.15)
+    assert room.floor.floor_height_at(first_row.position).value_m == pytest.approx(
+        0.0, abs=ROUNDING_TOLERANCE
+    )
+    assert room.floor.floor_height_at(last_row.position).value_m == pytest.approx(
+        11 * 0.15, abs=ROUNDING_TOLERANCE
+    )
 
 
 def test_templates_accept_deterministic_ids() -> None:

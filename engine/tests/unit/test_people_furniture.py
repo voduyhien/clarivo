@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.errors import InvalidGeometryError, InvalidLayoutError
 from clarivo.domain.floor import FlatFloorRegion, FloorPlan, FloorRegionId
@@ -68,8 +69,8 @@ class TestSeat:
     def test_ear_and_mouth_on_raised_floor(self) -> None:
         seat = Seat(SeatId(uuid.uuid4()), "A1", _p(0, 0), Angle.from_deg(90))
 
-        assert seat.ear_point(STAGE_FLOOR).z.value_m == pytest.approx(1.8)
-        assert seat.mouth_point(STAGE_FLOOR).z.value_m == pytest.approx(1.8)
+        assert seat.ear_point(STAGE_FLOOR).z.value_m == pytest.approx(1.8, abs=ROUNDING_TOLERANCE)
+        assert seat.mouth_point(STAGE_FLOOR).z.value_m == pytest.approx(1.8, abs=ROUNDING_TOLERANCE)
 
     def test_moved_rotates_position_and_facing(self) -> None:
         seat = Seat(SeatId(uuid.uuid4()), "A1", _p(1, 0), Angle.from_deg(0))
@@ -77,8 +78,8 @@ class TestSeat:
         moved = seat.moved(Pose2D(_p(0, 0), Angle.from_deg(90)))
 
         assert moved.position.x.value_m == pytest.approx(0.0, abs=COORD_TOLERANCE_M)
-        assert moved.position.y.value_m == pytest.approx(1.0)
-        assert moved.facing.deg == pytest.approx(90.0)
+        assert moved.position.y.value_m == pytest.approx(1.0, abs=ROUNDING_TOLERANCE)
+        assert moved.facing.deg == pytest.approx(90.0, abs=ROUNDING_TOLERANCE)
         assert moved.id == seat.id
 
 
@@ -92,12 +93,14 @@ class TestTalkers:
         talker = TalkerPosition(TalkerPositionId(uuid.uuid4()), _p(0, 0), Angle.from_deg(0))
 
         assert talker.vocal_effort is VocalEffort.NORMAL
-        assert talker.mouth_point(STAGE_FLOOR).z.value_m == pytest.approx(0.6 + 1.6)
+        assert talker.mouth_point(STAGE_FLOOR).z.value_m == pytest.approx(
+            0.6 + 1.6, abs=ROUNDING_TOLERANCE
+        )
 
     def test_measurement_point_height(self) -> None:
         point = MeasurementPoint(MeasurementPointId(uuid.uuid4()), "P1", _p(10, 10))
 
-        assert point.mic_point(STAGE_FLOOR).z.value_m == pytest.approx(1.2)
+        assert point.mic_point(STAGE_FLOOR).z.value_m == pytest.approx(1.2, abs=ROUNDING_TOLERANCE)
 
 
 def _strip() -> TalkerArea:
@@ -116,8 +119,8 @@ class TestTalkerArea:
     def test_one_position_is_the_centroid(self) -> None:
         (only,) = _strip().representative_positions(1, board=BOARD)
 
-        assert only.position.x.value_m == pytest.approx(2.0)
-        assert only.position.y.value_m == pytest.approx(0.95)
+        assert only.position.x.value_m == pytest.approx(2.0, abs=ROUNDING_TOLERANCE)
+        assert only.position.y.value_m == pytest.approx(0.95, abs=ROUNDING_TOLERANCE)
 
     def test_three_positions_spread_out(self) -> None:
         centre, first, second = _strip().representative_positions(3, board=BOARD)
@@ -129,7 +132,7 @@ class TestTalkerArea:
     def test_facing_defaults_to_away_from_board(self) -> None:
         positions = _strip().representative_positions(2, board=BOARD)
 
-        assert all(p.facing.deg == pytest.approx(90.0) for p in positions)
+        assert all(p.facing.deg == pytest.approx(90.0, abs=ROUNDING_TOLERANCE) for p in positions)
         assert all(p.mouth_height_above_floor == STANDING_MOUTH_HEIGHT for p in positions)
 
     def test_explicit_facing_wins(self) -> None:
@@ -140,7 +143,9 @@ class TestTalkerArea:
             facing=Angle.from_deg(45),
         )
 
-        assert area.representative_positions(1)[0].facing.deg == pytest.approx(45.0)
+        assert area.representative_positions(1)[0].facing.deg == pytest.approx(
+            45.0, abs=ROUNDING_TOLERANCE
+        )
 
     def test_needs_a_facing(self) -> None:
         with pytest.raises(InvalidLayoutError):
@@ -233,4 +238,4 @@ def test_triangle_area_offers_at_most_seven_positions() -> None:
 
 
 def test_facing_towards() -> None:
-    assert facing_towards(_p(1, 1), _p(1, 3)).deg == pytest.approx(90.0)
+    assert facing_towards(_p(1, 1), _p(1, 3)).deg == pytest.approx(90.0, abs=ROUNDING_TOLERANCE)

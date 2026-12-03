@@ -15,7 +15,7 @@ audio = ["sounddevice>=0.5"]
 api = ["websockets>=13", "pydantic>=2.8"]
 
 [project.scripts]
-clarivo-analyze = "clarivo.cli.analyze:main"
+# clarivo-analyze arrives with its module in Phase 2 (docs/phases/phase-2-measurement-engine.md).
 clarivo-plan = "clarivo.cli.plan:main"
 
 [dependency-groups]
@@ -154,3 +154,23 @@ source_modules = ["clarivo.cli"]
 forbidden_modules = ["clarivo.adapters", "clarivo.api"]
 # cli -> bootstrap -> adapters is the intended path, so only direct imports are forbidden.
 allow_indirect_imports = "True"
+
+[[tool.importlinter.contracts]]
+name = "Only the CLI entry point imports clarivo.cli (gate 0 review)"
+type = "forbidden"
+source_modules = [
+    "clarivo.bootstrap",
+    "clarivo.api",
+    "clarivo.adapters",
+    "clarivo.application",
+    "clarivo.ports",
+    "clarivo.model",
+    "clarivo.dsp",
+    "clarivo.domain",
+]
+forbidden_modules = ["clarivo.cli"]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+# Branch coverage, so the 90 % gate (CLAUDE.md §5) also counts untaken if/else arms.
+branch = true

@@ -35,8 +35,12 @@ from clarivo.domain.room import DesignCounts, Room
 from clarivo.domain.validation import IssueCode, Severity, validate_room
 
 
-def _codes(room: Room) -> set[IssueCode]:
+def _codes(room: Room) -> frozenset[IssueCode]:
     return validate_room(room).codes
+
+
+def test_codes_are_immutable() -> None:
+    assert isinstance(validate_room(valid_room()).codes, frozenset)
 
 
 def _two_zones(room: Room) -> tuple[SpeakerZone, ...]:
