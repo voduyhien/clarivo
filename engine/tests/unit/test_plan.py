@@ -137,6 +137,16 @@ class TestPolygonOverlap:
 
         assert SQUARE.overlaps(horizontal)
 
+    def test_box_in_the_gap_of_a_u_does_not_overlap_it(self) -> None:
+        # U outline 3 x 3 m with a 1 x 2 m gap; its centroid (1.5, 1.357) lies in the gap.
+        u_shape = Polygon2D(
+            (_p(0, 0), _p(3, 0), _p(3, 3), _p(2, 3), _p(2, 1), _p(1, 1), _p(1, 3), _p(0, 3))
+        )
+        in_gap = Polygon2D((_p(1.2, 1.5), _p(1.8, 1.5), _p(1.8, 2.5), _p(1.2, 2.5)))
+
+        assert not u_shape.overlaps(in_gap)
+        assert not in_gap.overlaps(u_shape)
+
 
 class TestPolygonFactories:
     def test_rectangle_is_centred(self) -> None:

@@ -169,3 +169,8 @@ source_modules = [
     "clarivo.domain",
 ]
 forbidden_modules = ["clarivo.cli"]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+# Branch coverage, so the 90 % gate (CLAUDE.md §5) also counts untaken if/else arms.
+branch = true
