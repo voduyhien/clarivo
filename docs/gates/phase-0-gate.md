@@ -25,10 +25,10 @@ Chạy trên nhánh `docs/phase-0-gate`, tách từ `origin/main` @ `a4ff6b9`. K
 | 1 | CI xanh trên cả 3 hệ điều hành | **PASS** | Lần chạy CI trên `main` @ `a4ff6b9`: ubuntu, macOS, windows đều success. |
 | 2 | `lint-imports` báo đủ 5 contract (gồm `cli`) và bắt được vi phạm có chủ ý | **PASS** | 5 contract đều KEPT. `engine/tests/integration/test_import_contracts.py` cố ý phá từng contract trong một bản sao tạm. Test khẳng định contract đó báo BROKEN và mỗi contract trong `pyproject.toml` đều có một ca vi phạm. |
 | 3 | Cổng coverage chạy trong `make check` và CI; domain ≥ 90 % | **PASS** | `Makefile` (target `coverage`) và `.github/workflows/ci.yml` (bước "Coverage gate") cùng kiểm từng package ở mức 90 %. Domain đạt 100 %. |
-| 4 | Anh Hiển đọc domain model, thấy khớp với cách anh nghĩ về một phòng voice lift | **NEEDS HIỂN** | Xem hướng dẫn bên dưới. |
-| 5 | Chạy `/gate 0`, báo cáo kết luận ĐẠT | **CHƯA** | Báo cáo này đã chạy. Kết luận phụ thuộc mục 4. |
+| 4 | Anh Hiển đọc domain model, thấy khớp với cách anh nghĩ về một phòng voice lift | **PASS** | Anh Hiển xác nhận ngày 2026-12-03: đã xem và đồng ý. |
+| 5 | Chạy `/gate 0`, báo cáo kết luận ĐẠT | **PASS** | Báo cáo này, sau khi mục 4 được xác nhận. |
 
-### Hướng dẫn cho anh — mục 4 (khoảng 30–45 phút)
+### Hướng dẫn đã dùng cho mục 4 (đã hoàn tất)
 
 1. Đọc mục **"Domain model — cách đọc"** trong `docs/phases/phase-0-foundation.md`.
 2. Mở các file theo thứ tự và đối chiếu với cách anh hình dung một phòng voice lift:
@@ -72,8 +72,8 @@ Các vấn đề nêu trong review (em đã kiểm lại mục 2 và mục 9, đ
 
 ## 5. Việc anh cần quyết định
 
-1. Đọc domain model (mục 4) và xác nhận.
+1. ~~Đọc domain model (mục 4) và xác nhận.~~ Đã xong ngày 2026-12-03.
 2. Giữ tag `v0.0-foundation` hiện tại, hay xoá rồi tag lại sau khi cổng ĐẠT. Nếu trong lúc đó có commit sửa mục 3.2, tag lại sẽ trỏ vào commit mới.
 3. Có sửa các mục 3.2–3.10 trước Phase 1 không. Em đề xuất sửa 3.2, 3.3, 3.4, 3.8 và 3.9 trong một PR `chore/p0-gate-followups`.
 
-KẾT LUẬN: CHƯA ĐẠT
+KẾT LUẬN: ĐẠT
