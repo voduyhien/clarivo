@@ -179,7 +179,7 @@ def analyse_open_loop(
         g: DSP matrix (zone x lobe).
         h: Feedback path (lobe x zone), measured.
         band_hz: ``(f_low, f_high)``, inclusive, where to look for the smallest margin; the
-            whole axis when None (PENDING-DECISION(task-1.2, Q2)). The whole axis includes the
+            whole axis when None (decision 1.2-Q2). The whole axis includes the
             DC and Nyquist bins, where a measured H carries no reliable information, so callers
             should pass the band they trust (e.g. the voice-lift band). Margin and regeneration
             are always returned over the whole axis.

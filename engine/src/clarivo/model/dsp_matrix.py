@@ -1,7 +1,7 @@
 """The DSP matrix G (zone x lobe), computed from Tesira settings read back over TTP (ADR-0010).
 
 G contains everything inside Tesira from a lobe input to ``CL_ZoneSum`` (B17). Phase 1 models
-the gain stages and delays (PENDING-DECISION(task-1.2, Q1)):
+the gain stages and delays (decision 1.2-Q1, 2026-12-03):
 
 ``G[f, z, l] = 10^((in_l + xp_zl + master + zone_z) / 20) · exp(-j·2·pi·f·(tau_zl + tau_common))``
 
@@ -9,12 +9,14 @@ the gain stages and delays (PENDING-DECISION(task-1.2, Q1)):
   crosspoint (zone z, lobe l); ``master``: ``CL_Master``; ``zone_z``: ``CL_ZoneLevel_<z>``.
 - ``tau_common``: Dante receive plus Tesira processing latency, one constant for every channel,
   measured in task 1.3 through the electrical G test path.
-- The limiter is unity gain (B16). Not modelled yet (Q1): ``CL_InFilter``, ``CL_ZonePEQ``, the
+- The limiter is unity gain (B16). Not modelled until the Tesira filter formulas
+  are verified (1.2-Q1): ``CL_InFilter``, ``CL_ZonePEQ``, the
   gate (``CL_Gate``) and the mute buttons of ``CL_InGain``, ``CL_Master`` and the crosspoints.
   A muted stage is expressed by leaving its crosspoints out.
 - "Every lobe open" is one configuration, **not** a worst case: with complex paths, closing a
   lobe can remove a path that partly cancelled another and so *lower* the margin. Gated
-  subsets of lobes must be analysed one by one (as task 1.5 does for ring-out).
+  subsets of lobes must be analysed one by one (as task 1.5 does for ring-out; ADR-0010,
+  decision 1.2-N1).
 
 The phase follows the rfft convention of CLAUDE.md §4: a positive delay gives a phase that
 decreases with frequency.
@@ -55,8 +57,7 @@ class Crosspoint:
     """An active crosspoint of ``CL_Matrix`` (Matrix Mixer with Delay).
 
     A crosspoint that is off has no ``Crosspoint`` at all, and contributes exactly zero. A very
-    low level (e.g. -100 dB) is kept as that level, not treated as off
-    (PENDING-DECISION(task-1.2, Q3)).
+    low level (e.g. -100 dB) is kept as that level, not treated as off (decision 1.2-Q3).
 
     Attributes:
         level_db: Crosspoint level in dB.
