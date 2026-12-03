@@ -3,6 +3,7 @@
 import math
 
 import pytest
+
 from clarivo.domain.errors import InvalidFormatError, InvalidLengthError
 from clarivo.domain.units import (
     METRES_PER_FOOT,
