@@ -28,6 +28,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      # sounddevice wheels bundle PortAudio on macOS and Windows; Linux needs the system library (C21).
+      - name: Install PortAudio (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2
+
       - name: Install dependencies
         run: uv sync --all-extras
 
