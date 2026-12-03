@@ -5,8 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from clarivo.dsp.deconvolution import deconvolve_sweep
-from clarivo.dsp.errors import InvalidSignalError
+from clarivo.dsp.deconvolution import SweepImpulseResponse, deconvolve_sweep
+from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.sweep import ExponentialSweep, generate_sweep
 from dsp_signals import in_band_error_db, synthetic_room_ir, white_noise
 
@@ -75,3 +75,22 @@ class TestDeconvolveSweep:
     def test_invalid_recording_is_rejected(self, bad: np.ndarray) -> None:
         with pytest.raises(InvalidSignalError):
             deconvolve_sweep(bad, SPEC)
+
+    def test_recording_shorter_than_sweep_is_rejected(self) -> None:
+        with pytest.raises(InvalidSignalError, match="shorter than the sweep"):
+            deconvolve_sweep(np.ones(10), SPEC)
+
+
+class TestSweepImpulseResponse:
+    def test_arrays_are_read_only(self) -> None:
+        result = deconvolve_sweep(np.convolve(generate_sweep(SPEC), _room_ir()), SPEC)
+        with pytest.raises(ValueError, match="read-only"):
+            result.linear_ir[0] = 1.0
+
+    def test_invalid_sample_rate_is_rejected(self) -> None:
+        with pytest.raises(InvalidParameterError):
+            SweepImpulseResponse(linear_ir=np.ones(4), harmonic_ir=np.ones(3), fs_hz=0.0)
+
+    def test_two_dimensional_ir_is_rejected(self) -> None:
+        with pytest.raises(InvalidSignalError):
+            SweepImpulseResponse(linear_ir=np.ones((4, 2)), harmonic_ir=np.ones(3), fs_hz=FS_HZ)

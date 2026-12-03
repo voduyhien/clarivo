@@ -20,7 +20,7 @@ import scipy.optimize
 from numpy.typing import NDArray
 
 from clarivo.dsp.errors import InvalidSignalError
-from clarivo.dsp.signals import require_finite_1d
+from clarivo.dsp.signals import require_finite_1d, require_valid_sample_rate
 
 # Half-width of the sinc interpolation window. The truncated sinc tails beyond 64 samples are
 # below 1/(pi·64) ≈ 0.5 % of a sample's weight and alternate in sign, so the peak position moves
@@ -33,6 +33,10 @@ PEAK_SEARCH_TOLERANCE_SAMPLES: Final = 1e-3
 
 def estimate_delay_samples(ir: NDArray[np.float64]) -> float:
     """Return the position of the IR's largest absolute value, in fractional samples.
+
+    The window around the peak wraps around the array. That is right for the periodic IRs of
+    ``dsp.transfer.impulse_response``; for a non-periodic IR (e.g. ``SweepImpulseResponse``)
+    with its peak within 64 samples of either end, the window reads from the other end.
 
     Args:
         ir: Impulse response, periodic over its length (sample 0 = time 0).
@@ -69,7 +73,13 @@ def estimate_delay_samples(ir: NDArray[np.float64]) -> float:
 def estimate_delay_s(ir: NDArray[np.float64], fs_hz: float) -> float:
     """Return ``estimate_delay_samples(ir) / fs_hz``, the delay in seconds.
 
+    Args:
+        ir: Impulse response, as for ``estimate_delay_samples``.
+        fs_hz: Sample rate.
+
     Raises:
         InvalidSignalError: As ``estimate_delay_samples``.
+        InvalidParameterError: If ``fs_hz`` is not finite and positive.
     """
+    require_valid_sample_rate(fs_hz)
     return estimate_delay_samples(ir) / fs_hz

@@ -19,8 +19,10 @@ from numpy.typing import NDArray
 
 from clarivo.dsp.errors import InvalidParameterError
 
-# Fade lengths. A 50 ms fade-in covers several periods even at a 20 Hz start, so the onset has no
-# click; 10 ms at the top end is many periods of a kHz-range tone.
+# Fade lengths. The fade is applied to a sweep, so it spans a frequency range, not a number of
+# periods: for a 1 s, 20 Hz-20 kHz sweep the 50 ms fade-in runs from f1 to about 1.4·f1 (half an
+# octave), all below the band of interest, so the onset has no click. The 10 ms fade-out covers
+# the last ~0.1 octave at the top, i.e. hundreds of periods of a 16-20 kHz tone.
 # PENDING-DECISION(task-1.1, Q1): proposed values.
 DEFAULT_FADE_IN_S: Final = 0.05
 DEFAULT_FADE_OUT_S: Final = 0.01
@@ -139,6 +141,10 @@ def inverse_filter(spec: ExponentialSweep) -> NDArray[np.float64]:
 
     Returns:
         ``spec.n_samples`` samples.
+
+    Raises:
+        InvalidParameterError: If the sweep is so short that no FFT bin falls in the
+            normalisation band (the result would otherwise be NaN).
     """
     sweep = generate_sweep(spec)
     t_s = np.arange(spec.n_samples) / spec.fs_hz
@@ -150,5 +156,11 @@ def inverse_filter(spec: ExponentialSweep) -> NDArray[np.float64]:
     mid_hz = math.sqrt(spec.f_start_hz * spec.f_end_hz)
     half_band = 2.0 ** (_NORMALISATION_BAND_OCTAVES / 2.0)
     in_band = (freqs_hz >= mid_hz / half_band) & (freqs_hz <= mid_hz * half_band)
+    if not np.any(in_band):
+        msg = (
+            f"no FFT bin falls in the normalisation band around {mid_hz:.1f} Hz; "
+            "the sweep is too short for its frequency range"
+        )
+        raise InvalidParameterError(msg)
     scaled: NDArray[np.float64] = inverse / float(np.mean(product[in_band]))
     return scaled

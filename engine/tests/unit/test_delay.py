@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from clarivo.dsp.delay import estimate_delay_s, estimate_delay_samples
-from clarivo.dsp.errors import InvalidSignalError
+from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.sweep import ExponentialSweep, generate_sweep
 from clarivo.dsp.transfer import Regularisation, impulse_response, transfer_function
 from dsp_signals import bandlimited_pulse, fractional_delay, synthetic_room_ir, white_noise
@@ -82,3 +82,8 @@ class TestEstimateDelay:
     def test_invalid_ir_is_rejected(self, bad: np.ndarray) -> None:
         with pytest.raises(InvalidSignalError):
             estimate_delay_samples(bad)
+
+    @pytest.mark.parametrize("fs_hz", [0.0, -48_000.0, math.nan, math.inf])
+    def test_invalid_sample_rate_is_rejected(self, fs_hz: float) -> None:
+        with pytest.raises(InvalidParameterError):
+            estimate_delay_s(bandlimited_pulse(N, 10.0, FS_HZ, BAND_HZ), fs_hz)

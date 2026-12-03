@@ -157,3 +157,18 @@ class TestInverseFilter:
 
     def test_inverse_has_sweep_length(self) -> None:
         assert inverse_filter(SPEC).shape == (SPEC.n_samples,)
+
+
+class TestInverseFilterEdgeCases:
+    def test_no_bin_in_normalisation_band_is_rejected_not_nan(self) -> None:
+        # Four samples at 8 kHz: no FFT bin falls in the 1/3 octave around sqrt(1500 * 1600).
+        spec = ExponentialSweep(
+            f_start_hz=1_500.0,
+            f_end_hz=1_600.0,
+            duration_s=4.0 / 8_000.0,
+            fs_hz=8_000.0,
+            fade_in_s=0.0,
+            fade_out_s=0.0,
+        )
+        with pytest.raises(InvalidParameterError, match="normalisation"):
+            inverse_filter(spec)

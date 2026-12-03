@@ -24,10 +24,16 @@ import numpy as np
 from numpy.typing import NDArray
 
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
-from clarivo.dsp.signals import require_finite_1d, require_finite_non_empty
+from clarivo.dsp.signals import (
+    read_only,
+    require_finite_1d,
+    require_finite_non_empty,
+    require_valid_sample_rate,
+)
 
-# Regularisation relative to max|X|². -60 dB in band biases H by under 0.01 dB wherever the
-# stimulus is within 40 dB of its peak (a pink sweep over 20 Hz-20 kHz spans 30 dB); 0 dB out of
+# Regularisation relative to max|X|². The in-band bias is -20·log10(1 + eps/|X|²): with -60 dB it
+# is under 0.01 dB where the stimulus is within 30 dB of its peak (a pink sweep over 20 Hz-20 kHz
+# spans 30 dB) and 0.086 dB at 40 dB below the peak. 0 dB out of
 # band caps |H| there at about |Y| / (2·max|X|). A 1/3-octave cos² transition avoids a sharp
 # edge in eps, which would ring in the impulse response.
 # PENDING-DECISION(task-1.1, Q3): proposed values.
@@ -89,6 +95,21 @@ class TransferFunction:
     fs_hz: float
     n_fft: int
 
+    def __post_init__(self) -> None:
+        require_valid_sample_rate(self.fs_hz)
+        if self.values.ndim != _MATRIX_NDIM:
+            msg = f"values must be (n_freqs, n_channels), got shape {self.values.shape}"
+            raise InvalidSignalError(msg)
+        n_freqs = self.n_fft // 2 + 1
+        if not (self.freqs_hz.shape == (n_freqs,) and self.values.shape[0] == n_freqs):
+            msg = (
+                f"n_fft {self.n_fft} needs {n_freqs} frequencies, got freqs_hz "
+                f"{self.freqs_hz.shape} and values {self.values.shape}"
+            )
+            raise InvalidSignalError(msg)
+        read_only(self.freqs_hz)
+        read_only(self.values)
+
 
 def regularisation_weights(
     freqs_hz: NDArray[np.float64], regularisation: Regularisation
@@ -147,9 +168,7 @@ def transfer_function(
             silent reference.
         InvalidParameterError: If ``fs_hz`` is invalid or the band reaches the Nyquist frequency.
     """
-    if not (math.isfinite(fs_hz) and fs_hz > 0.0):
-        msg = f"fs_hz must be finite and > 0, got {fs_hz!r}"
-        raise InvalidParameterError(msg)
+    require_valid_sample_rate(fs_hz)
     if regularisation.band_hz[1] >= fs_hz / 2.0:
         msg = f"band {regularisation.band_hz} reaches the Nyquist frequency {fs_hz / 2.0} Hz"
         raise InvalidParameterError(msg)

@@ -12,6 +12,7 @@ from clarivo.dsp.transfer import (
     DEFAULT_OUT_OF_BAND_REGULARISATION_DB,
     DEFAULT_TRANSITION_OCTAVES,
     Regularisation,
+    TransferFunction,
     impulse_response,
     regularisation_weights,
     transfer_function,
@@ -76,8 +77,8 @@ class TestRegularisation:
 
         assert weights_db[3:6] == pytest.approx([-60.0] * 3)  # band edges are in band
         assert weights_db[[0, 1, 8]] == pytest.approx([0.0] * 3)
-        # 1/3 octave above 1000 Hz is 1260 Hz: fully out of band there.
-        assert weights_db[7] == pytest.approx(0.0, abs=0.1)
+        # 1/3 octave above 1000 Hz is 1259.92 Hz, so 1260 Hz is fully out of band: exactly 0 dB.
+        assert weights_db[7] == pytest.approx(0.0, abs=1e-12)
         # Inside the transition: strictly between the two levels.
         assert -60.0 < weights_db[2] < 0.0
         assert -60.0 < weights_db[6] < 0.0
@@ -208,3 +209,43 @@ class TestTransferFunction:
     def test_silent_reference_is_rejected(self) -> None:
         with pytest.raises(InvalidSignalError, match="silent"):
             transfer_function(np.ones(100), np.zeros(100), FS_HZ, REG)
+
+
+class TestTransferFunctionContainer:
+    def test_multichannel_impulse_response(self) -> None:
+        reference = _reference()
+        delays = [100, 250]
+        measured = np.stack(
+            [_measure(reference, _comb(d, d + 200, 0.3), 60.0, seed=d) for d in delays], axis=1
+        )
+
+        ir = impulse_response(transfer_function(measured, reference, FS_HZ, REG))
+
+        assert ir.shape == (len(reference), 2)
+        assert [int(np.argmax(np.abs(ir[:, i]))) for i in range(2)] == delays
+
+    def test_values_are_read_only(self) -> None:
+        reference = _reference()
+        tf = transfer_function(reference, reference, FS_HZ, REG)
+        with pytest.raises(ValueError, match="read-only"):
+            tf.values[0, 0] = 0.0
+
+    @pytest.mark.parametrize(
+        ("n_freqs", "values_shape", "fs_hz", "n_fft"),
+        [
+            (5, (5,), 48_000.0, 8),  # values not 2-D
+            (5, (4, 1), 48_000.0, 8),  # rows do not match the frequency axis
+            (5, (5, 1), 48_000.0, 10),  # n_fft // 2 + 1 != n_freqs
+            (5, (5, 1), 0.0, 8),  # invalid sample rate
+        ],
+    )
+    def test_inconsistent_container_is_rejected(
+        self, n_freqs: int, values_shape: tuple[int, ...], fs_hz: float, n_fft: int
+    ) -> None:
+        with pytest.raises((InvalidSignalError, InvalidParameterError)):
+            TransferFunction(
+                freqs_hz=np.zeros(n_freqs),
+                values=np.zeros(values_shape, dtype=np.complex128),
+                fs_hz=fs_hz,
+                n_fft=n_fft,
+            )
