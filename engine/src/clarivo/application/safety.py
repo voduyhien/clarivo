@@ -1,0 +1,145 @@
+"""Minimal SafetyGuard: per-output level ceilings, gain ramps and a thread-safe E-STOP.
+
+Phase 1 task 1.0 (ADR-0016, review 0.1 decision A1). Pure, synchronous logic with no ports and no
+I/O: it authorises levels and plans ramps, it never emits sound itself. Phase 2.3 adds the
+feedback detector and the integration with ports.
+
+Levels are **peak** dBFS of the digital stimulus sent from the PC (DVS). The guard does not see
+the gain stages after that point (Tesira ``CL_MeasRouter``, ``CL_SpkLevel``, amplifiers), so these
+ceilings are the first line of protection, not a guarantee of acoustic level.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+from dataclasses import dataclass
+from enum import Enum
+from typing import Final
+
+from clarivo.application.errors import InvalidLevelError
+
+# CLAUDE.md §6: no gain step larger than 3 dB without a ramp.
+MAX_GAIN_STEP_DB: Final = 3.0
+
+# Lowest level treated as a real signal; ramps up from mute start here. Proposed in the task 1.0
+# plan (Q4) as the minimum of a Tesira Level block; not yet verified against Biamp documentation.
+SILENCE_FLOOR_DBFS: Final = -100.0
+
+# Digital full scale; no ceiling may be above it.
+FULL_SCALE_DBFS: Final = 0.0
+
+# Default peak ceilings per output path, proposed in the task 1.0 plan (Q1), pending Hiển's
+# confirmation. Zone stimulus goes through the real speaker chain; the electrical G test path still
+# reaches the speakers via CL_ZoneSum; the talker simulator is a small single driver (B15).
+DEFAULT_ZONE_STIMULUS_CEILING_DBFS: Final = -12.0
+DEFAULT_G_TEST_CEILING_DBFS: Final = -20.0
+DEFAULT_TALKER_SIMULATOR_CEILING_DBFS: Final = -20.0
+
+# Acoustic ceiling of the talker simulator, 10 dB above the default sweep level of 75 dBA at 1 m
+# (B15). Proposed in the task 1.0 plan (Q2), pending Hiển's confirmation. Applies only once the
+# simulator's sensitivity is calibrated.
+MAX_TALKER_LEVEL_DBA_AT_1M: Final = 85.0
+
+# Suggested pause between ramp steps for whoever executes a ramp plan (task 1.0 plan, Q4).
+# 50 ms per 3 dB keeps a 20 dB change under half a second.
+RAMP_STEP_INTERVAL_MS: Final = 50.0
+
+
+def require_valid_level_dbfs(level_dbfs: float, what: str) -> None:
+    """Check that a level is finite and inside (SILENCE_FLOOR_DBFS, FULL_SCALE_DBFS].
+
+    A level exactly at the floor is accepted as the start/end of a ramp from/to mute.
+
+    Args:
+        level_dbfs: Level in dBFS.
+        what: Name of the value, used in the error message.
+
+    Raises:
+        InvalidLevelError: If the level is non-finite or outside the range.
+    """
+    if not math.isfinite(level_dbfs):
+        msg = f"{what} must be finite, got {level_dbfs!r}"
+        raise InvalidLevelError(msg)
+    if not (SILENCE_FLOOR_DBFS <= level_dbfs <= FULL_SCALE_DBFS):
+        msg = (
+            f"{what} must be within [{SILENCE_FLOOR_DBFS}, {FULL_SCALE_DBFS}] dBFS, "
+            f"got {level_dbfs}"
+        )
+        raise InvalidLevelError(msg)
+
+
+class OutputPath(Enum):
+    """Where a stimulus leaves the PC; each path has its own level ceiling."""
+
+    ZONE_STIMULUS = "zone_stimulus"
+    """Stimulus to a zone or speaker through ``CL_MeasRouter`` and the real speaker chain."""
+    TALKER_SIMULATOR = "talker_simulator"
+    """Stimulus to the talker simulator through ``CL_TalkerOut`` (B15)."""
+    G_TEST = "g_test"
+    """Electrical test of G through ``CL_GTestIn`` (B17); it still reaches the speakers."""
+
+
+@dataclass(frozen=True, slots=True)
+class OutputCeilings:
+    """Maximum peak level per output path, in dBFS.
+
+    Attributes:
+        zone_stimulus_dbfs: Ceiling of ``OutputPath.ZONE_STIMULUS``.
+        talker_simulator_dbfs: Ceiling of ``OutputPath.TALKER_SIMULATOR``.
+        g_test_dbfs: Ceiling of ``OutputPath.G_TEST``.
+    """
+
+    zone_stimulus_dbfs: float
+    talker_simulator_dbfs: float
+    g_test_dbfs: float
+
+    def __post_init__(self) -> None:
+        for path in OutputPath:
+            ceiling = self.ceiling_dbfs(path)
+            require_valid_level_dbfs(ceiling, f"ceiling of {path.value}")
+            if ceiling <= SILENCE_FLOOR_DBFS:
+                msg = f"ceiling of {path.value} must be above the silence floor, got {ceiling}"
+                raise InvalidLevelError(msg)
+
+    def ceiling_dbfs(self, path: OutputPath) -> float:
+        """Return the ceiling of one output path in dBFS."""
+        match path:
+            case OutputPath.ZONE_STIMULUS:
+                return self.zone_stimulus_dbfs
+            case OutputPath.TALKER_SIMULATOR:
+                return self.talker_simulator_dbfs
+            case OutputPath.G_TEST:
+                return self.g_test_dbfs
+
+    def with_talker_sensitivity(self, sensitivity_dba_at_1m_per_dbfs: float) -> OutputCeilings:
+        """Tighten the talker-simulator ceiling with its calibrated sensitivity (B15).
+
+        The acoustic limit is ``MAX_TALKER_LEVEL_DBA_AT_1M - sensitivity``. The stricter of that
+        and the current dBFS ceiling is kept; calibration never loosens a ceiling.
+
+        Args:
+            sensitivity_dba_at_1m_per_dbfs: Level in dBA at 1 m on axis produced by a 0 dBFS
+                stimulus, so that ``level_dba_at_1m = sensitivity + level_dbfs``.
+
+        Returns:
+            New ceilings; the other paths are unchanged.
+
+        Raises:
+            InvalidLevelError: If the sensitivity is non-finite, or so high that no level above
+                the silence floor stays under the acoustic limit.
+        """
+        if not math.isfinite(sensitivity_dba_at_1m_per_dbfs):
+            msg = f"talker sensitivity must be finite, got {sensitivity_dba_at_1m_per_dbfs!r}"
+            raise InvalidLevelError(msg)
+        acoustic_ceiling_dbfs = MAX_TALKER_LEVEL_DBA_AT_1M - sensitivity_dba_at_1m_per_dbfs
+        return dataclasses.replace(
+            self, talker_simulator_dbfs=min(self.talker_simulator_dbfs, acoustic_ceiling_dbfs)
+        )
+
+
+DEFAULT_OUTPUT_CEILINGS: Final = OutputCeilings(
+    zone_stimulus_dbfs=DEFAULT_ZONE_STIMULUS_CEILING_DBFS,
+    talker_simulator_dbfs=DEFAULT_TALKER_SIMULATOR_CEILING_DBFS,
+    g_test_dbfs=DEFAULT_G_TEST_CEILING_DBFS,
+)
