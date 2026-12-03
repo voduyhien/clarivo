@@ -1,7 +1,8 @@
 # ADR-0012: Mục tiêu thiết kế là EAD, hai mức an toàn, băng giọng nói
 
 - Trạng thái: Đã chấp nhận. Sửa đổi 2026-12-03 theo rà soát 0.1 (quyết định B11, B12, B13 trong
-  `docs/decisions/2026-12-03-review-0.1.md`).
+  `docs/decisions/2026-12-03-review-0.1.md`). Sửa đổi 2026-12-03 lần 2: mức tham chiếu tại EAD tính trên ma trận
+  chuẩn hoá theo loa giả (quyết định Q1 trong `docs/decisions/2026-12-03-glossary-q1-q3.md`).
 - Ngày: 2026-12-03
 
 ## Bối cảnh
@@ -11,11 +12,13 @@ không nhận ra.
 
 ## Quyết định
 - Mục tiêu: mọi ghế nghe mọi vị trí người nói như ở khoảng cách ≤ EAD (mặc định 2,5 m).
-  Lift cần tại ghế = mức năng lượng sớm (0–50 ms, băng giọng nói) tại EAD trừ mức đo được trong D.
+  Lift cần tại ghế = mức năng lượng sớm (0–50 ms, băng giọng nói) tại EAD trừ mức đo được trong `D̂` (D chuẩn hoá theo loa giả).
   Ghế trong EAD → không cấp (mix-minus sinh ra từ số đo).
-- **Mức tham chiếu tại EAD** (B11): trường tự do, ngoại suy từ mức 1 m đã hiệu chuẩn của loa giả, theo từng băng octave:
-  `L_ref(b) = L_1m(b) − 20·log10(EAD / 1 m)` (EAD 2,5 m → −8 dB). Mức tại ghế = năng lượng 0–50 ms của IR (D khi chưa có lift,
-  T khi có). Lý do: xác định, không phụ thuộc phòng, đúng định nghĩa NAG cổ điển, không cần thêm phép đo. Phản xạ sớm có ích tại ghế
+- **Mức tham chiếu tại EAD** (B11, chuẩn hoá theo quyết định Q1 trong `docs/decisions/2026-12-03-glossary-q1-q3.md`): trường tự do, ngoại suy từ
+  đáp ứng trực tiếp 1 m của loa giả (`talker_reference_1m`, R). Trên ma trận chuẩn hoá `D̂ = D / R`, mức 1 m là 0 dB, nên
+  `L_ref(b) = −20·log10(EAD / 1 m)` dB (EAD 2,5 m → −8 dB). Mức tại ghế = năng lượng 0–50 ms theo băng của IR `D̂`
+  (khi chưa có lift) hoặc `T̂` (khi có). Không cần hiệu chuẩn tuyệt đối; dB SPL chỉ dùng cho STI và báo cáo.
+  Lý do: xác định, không phụ thuộc phòng, đúng định nghĩa NAG cổ điển, không cần thêm phép đo. Phản xạ sớm có ích tại ghế
   được tính cho ghế (phòng tốt thì cần ít lift hơn). Nếu có điểm đo D gần EAD thì hiển thị để đối chiếu, không dùng làm mục tiêu.
 - Trần lift +10 dB; precedence: tiếng loa trễ 5–30 ms sau trực tiếp, không vượt quá 10 dB → delay từng điểm giao.
 - **Precedence với một delay cho mỗi cặp (lobe, zone)** (B12). Với mỗi (người nói p, zone k), tập **ghế được phục vụ** = ghế cần lift từ p

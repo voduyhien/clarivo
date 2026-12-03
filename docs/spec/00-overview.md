@@ -70,9 +70,11 @@ Yêu cầu đo để mô hình tin được:
 - **EAD** (equivalent acoustic distance): mọi ghế nghe mọi người nói như thể cách ≤ EAD (mặc định 2,5 m,
   chỉnh được). Ghế đã ở trong EAD của người nói → không cấp tiếng (đây chính là mix-minus, suy ra từ số đo
   chứ không vẽ tay).
-- **Mức tham chiếu tại EAD** (B11): trường tự do, ngoại suy từ mức 1 m đã hiệu chuẩn của loa giả, theo từng băng octave:
-  `L_ref(b) = L_1m(b) − 20·log10(EAD / 1 m)` (EAD 2,5 m → −8 dB). Mức tại ghế = năng lượng 0–50 ms của IR (D khi chưa có lift,
-  T khi có). Điểm đo D gần EAD (nếu có) chỉ hiển thị để đối chiếu, không dùng làm mục tiêu.
+- **Mức tham chiếu tại EAD** (B11, chuẩn hoá theo quyết định Q1 trong `docs/decisions/2026-12-03-glossary-q1-q3.md`): trường tự do, ngoại suy từ
+  đáp ứng trực tiếp 1 m của loa giả (`talker_reference_1m`, R). Trên ma trận chuẩn hoá `D̂ = D / R`, mức 1 m là 0 dB, nên
+  `L_ref(b) = −20·log10(EAD / 1 m)` dB (EAD 2,5 m → −8 dB). Mức tại ghế = năng lượng 0–50 ms theo băng của IR `D̂`
+  (khi chưa có lift) hoặc `T̂` (khi có). Không cần hiệu chuẩn tuyệt đối; dB SPL chỉ dùng cho STI và báo cáo.
+  Điểm đo D gần EAD (nếu có) chỉ hiển thị để đối chiếu, không dùng làm mục tiêu.
 - Lift cần = phần thiếu của mức năng lượng sớm tại ghế so với mức tại EAD; giới hạn trên mặc định +10 dB.
 - **Băng voice lift**: HPF 125 Hz, LPF 8 kHz (chỉnh được); ưu tiên vùng 1–4 kHz cho độ rõ phụ âm.
 - **Hai mức an toàn**:

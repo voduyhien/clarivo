@@ -51,8 +51,13 @@ Các tên đánh dấu *(đề xuất)* chưa có trong code. Chúng sẽ đư�
   - Lưu **riêng** và **có phiên bản**. Code *(đề xuất)*: `Calibration`, `CalibrationId`.
   - Mỗi `Measurement` ghi preamp gain của `CL_MeasIn` lúc đo và id bản hiệu chuẩn. Code *(đề xuất)*: `meas_in_gain_db`, `calibration_id`.
   - **Không bao giờ nhân sẵn hệ số hiệu chuẩn vào số liệu lưu.**
-- **Preamp gain:** phép đo R và phép đo D phải cùng preamp gain `CL_MeasIn`, hoặc được bù:
-  `D̂ = (D / R) · 10^((g_R − g_D) / 20)`. Các câu hỏi còn mở về điểm này nằm trong file quyết định.
+- **Preamp gain:** mọi phép đo kết thúc ở M23 (D, S và T đo ở bước ⑧) phải cùng preamp gain `CL_MeasIn` với phép đo R,
+  hoặc được bù về gain của R: `× 10^((g_R − g_đo) / 20)`. Ví dụ: `D̂ = (D / R) · 10^((g_R − g_D) / 20)`.
+- **Phép chia cho R:**
+  - Trước khi chia, bỏ độ trễ thuần của R (độ trễ hệ thống + 1 m truyền âm), để trục thời gian của IR chuẩn hoá không bị dời.
+  - Chỉ chia trong băng voice lift 125 Hz – 8 kHz và có điều chuẩn, vì loa giả ≤ 100 mm phát yếu ngoài dải đó.
+    Ngưỡng điều chuẩn TO VERIFY, chốt ở Phase 1.
+- **Một R cho mỗi loa giả và mỗi mức phát.** Mỗi phép đo D/M ghi id của R đã dùng. Code *(đề xuất)*: `talker_reference_id`.
 
 ---
 

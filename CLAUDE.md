@@ -234,7 +234,8 @@ Full Vietnamese–English glossary with code names: `docs/spec/glossary.md` (pha
 - **Lobe**: a fixed pickup beam of an MXA920 in Steerable Coverage mode, with its own output channel.
 - **Zone**: a group of loudspeakers fed by one matrix output; physically one or more Tesira output channels.
 - **EAD**: equivalent acoustic distance — the distance at which the unaided talker would sound equally loud/clear.
-  Reference level at EAD = free-field extrapolation from the calibrated 1 m level (ADR-0012).
+  Reference level at EAD = free-field extrapolation from the talker simulator's 1 m direct response: on matrices
+  normalised by `talker_reference_1m` it is `−20·log10(EAD / 1 m)` dB (ADR-0012). No absolute calibration needed.
 - **NAG / PAG (also called PBG, GBF)**: needed / potential acoustic gain. The UI shows four lift quantities:
   needed (`needed_lift_db`, NAG), maximum (`potential_lift_db`, PAG: upper bound for one talker–seat pair after the
   safety margin), designed (`designed_lift_db`) and measured (`measured_lift_db`). NAG/PAG appear only in tooltips
