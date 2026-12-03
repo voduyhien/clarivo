@@ -6,6 +6,7 @@
 ## Anh tự làm trước
 - Tạo repo GitHub và đẩy bộ khung này lên (xem `docs/HUONG-DAN-GIT-GITHUB.md`).
 - Cài `uv` (`brew install uv`), `gh` (`brew install gh`), Claude Code.
+- Chạy `make setup` ở thư mục gốc (= `uv sync --all-extras` + bật git hook `.githooks`).
 
 ## 0.1 — Claude đọc và hiểu dự án
 ```
@@ -24,7 +25,7 @@ Tạo khung package engine/src/clarivo theo CLAUDE.md §2: domain, dsp, model, p
 application, adapters (với các package con audio_dvs, tesira_ttp, shure_mxa, sqlite_repo, sim),
 api, cli, bootstrap.py. Mỗi package có __init__.py và docstring mô tả trách nhiệm; thêm py.typed.
 Tạo tests/ với các thư mục unit, property, contract, integration, hardware và conftest.py.
-Viết 1 smoke test. Đảm bảo `make check` xanh (ruff, mypy strict, lint-imports, pytest).
+Viết 1 smoke test. Đảm bảo `make check` xanh (ruff, mypy strict, lint-imports, pytest, cổng coverage từng package).
 Viết thêm một test chứng minh import-linter bắt được vi phạm (vd chạy lint-imports trên một
 module tạm vi phạm trong thư mục tmp, hoặc mô tả cách kiểm tay nếu không làm được tự động).
 ```
@@ -43,16 +44,20 @@ khoảng cách đối xứng, bất đẳng thức tam giác. Không dùng numpy
 ## 0.4 — Domain model phòng
 ```
 /task 0.4
-Trong domain/, viết entity theo docs/spec/00-overview.md §3: Project, Room, Seat, SpeakerZone,
+Trong domain/, viết entity theo docs/spec/00-overview.md §5: Project, Room, Seat, SpeakerZone,
 Speaker, MicArray (MXA920, tối đa 8 Lobe), Lobe (điểm ngắm 3D + độ rộng, ADR-0009),
-TalkerPosition (vị trí, cao độ miệng, hướng, mức giọng), MeasurementPoint, ChannelMap
-(lobe → Tesira input, zone → Tesira output; loa thuộc zone).
+TalkerPosition (vị trí, cao độ miệng, hướng, `vocal_effort`: NHỎ | BÌNH THƯỜNG | TO | RẤT TO, mức dBA theo IEC 60268-16:2020,
+mặc định BÌNH THƯỜNG; chỉ ảnh hưởng tính STI/EAD — quyết định B15), MeasurementPoint, ChannelMap
+(lobe → Tesira input; **kênh output → một hoặc nhiều loa**; một zone gồm một hoặc nhiều kênh output; loa thuộc zone;
+ghi được loa đấu chung kênh, vd line 70/100 V — quyết định B18).
 FloorRegion theo ADR-0014 (PHẲNG | DỐC, không chồng nhau) và hàm floor_height_at(x, y); ghế, người nói, điểm đo lưu cao độ so với sàn,
 có hàm trả Point3D tuyệt đối; loa có cao độ tuyệt đối + góc ngang + góc chúi; mặc định cao độ là hằng số có tên.
 Nội thất và vai trò theo ADR-0015: Table (các hình), Board, Lectern, Obstacle; Seat có facing và SeatRole; TalkerArea sinh điểm đại diện;
 factory thuần sinh ghế quanh bàn (theo số ghế mỗi cạnh hoặc khoảng cách), ghế quay mặt vào bàn và đi theo khi bàn dời/xoay;
 gán nhóm người nói ↔ lobe; factory mẫu phòng (lớp học, bàn dài, chữ U, bàn tròn, hội trường, cụm bàn nhóm).
-Quy tắc nghiệp vụ có test: N MXA920 trong 1..10, M loa trong 4..40, không trùng kênh input/output,
+Quy tắc nghiệp vụ có test: N MXA920 trong 1..10, M loa trong 4..40, K zone trong 2..16 (cần ít nhất hai zone mới có mix-minus),
+tổng lobe ≤ 80, TalkerPosition ≤ 32, điểm đo ≤ 60, ghế ≤ 500 (vượt thì cảnh báo, không lỗi) — mọi giới hạn là hằng số có tên
+(quyết định B14); không trùng kênh input/output,
 lobe phải thuộc một MicArray, mỗi loa thuộc đúng một zone, tên ghế duy nhất, ghế không chồng bàn/vật cản, ghế NÓI không thuộc lobe nào thì có cảnh báo, tạo dãy ghế theo hàng (thẳng và cung tròn)
 bằng một factory thuần, có tham số mỗi hàng nâng bao nhiêu (giảng đường bậc). Test: khoảng cách 3D loa trần–tai trên sàn dốc đúng theo tay tính. Số loa/mic đếm từ layout; cảnh báo nếu lệch số theo thiết kế.
 Dùng ID kiểu NewType/UUID; entity bất biến khi hợp lý, thay đổi bằng phương thức trả bản mới.
@@ -69,13 +74,17 @@ Chỉ tài liệu, không code. Hỏi anh Hiển chỗ nào chưa chắc.
 ```
 /task 0.6
 Kiểm tra .github/workflows/ci.yml chạy được trên ubuntu, macos, windows với khung hiện tại.
-Sửa nếu cần (không giảm mức nghiêm ngặt). Tạo PR, đợi CI xanh, báo kết quả `gh pr checks`.
+Sửa nếu cần (không giảm mức nghiêm ngặt). Theo quyết định C21:
+- Giữ `uv sync --all-extras`. CI Ubuntu cài `libportaudio2` trước khi cài dependency.
+- `sounddevice` chỉ import trong `adapters/audio_dvs` và `spike/`, import trễ (lazy), để máy không có PortAudio vẫn chạy được test còn lại.
+- Nếu `pyroomacoustics` không có wheel cho một nền tảng: báo anh Hiển, KHÔNG tự bỏ nền tảng đó khỏi CI.
+Tạo PR, đợi CI xanh, báo kết quả `gh pr checks`.
 ```
 
 ## Cổng nghiệm thu
 - [ ] CI xanh trên cả 3 hệ điều hành
-- [ ] `lint-imports` báo đủ 4 contract và bắt được vi phạm có chủ ý
-- [ ] Coverage domain ≥ 90 %
+- [ ] `lint-imports` báo đủ 5 contract (gồm contract cho `cli`) và bắt được vi phạm có chủ ý
+- [ ] Cổng coverage trong `make check` và CI chạy; domain ≥ 90 %
 - [ ] Anh Hiển đọc domain model, thấy khớp với cách anh nghĩ về một phòng voice lift
 - [ ] Chạy `/gate 0`, báo cáo `docs/gates/phase-0-gate.md` kết luận ĐẠT
 

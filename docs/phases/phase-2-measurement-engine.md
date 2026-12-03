@@ -26,9 +26,13 @@ ngưỡng nghe, trọng số); sinh và phân tích tín hiệu STIPA. Docstring
 ## 2.3 — Ports và SafetyGuard
 ```
 /task 2.3
-ports/: AudioIO, DspController (level/delay điểm giao, PEQ, lọc, level/mute, router đo, snapshot/restore, kiểm tra template),
+Theo ADR-0016: ports và use case đồng bộ, chặn, huỷ được (CancelToken + callback tiến trình).
+ports/: AudioIO (`play_and_record(...)` chặn, huỷ được; `monitor(channels, on_block, cancel)` cho ring-out và dò hồi tiếp), DspController (level/delay điểm giao, PEQ, lọc, level/mute, router đo, snapshot/restore, kiểm tra template),
 MicArrayController (đọc lobe, chế độ đo), Clock, ProjectRepository (khai báo). Kiểu trao đổi là value object, không dict tự do.
-application/SafetyGuard: giới hạn mức, ramp, E-STOP, dò hồi tiếp; mọi đường phát âm đi qua nó. Test đầy đủ.
+application/SafetyGuard: mở rộng bản tối thiểu của Phase 1 (task 1.0: giới hạn mức, ramp, E-STOP) — thêm dò hồi tiếp chạy trên các block
+thu được (gọi `trip()` khi phát hiện) và tích hợp ports: adapter âm thanh kiểm cờ E-STOP ở mỗi block và phát im lặng; DspController có
+kết nối TTP riêng cho an toàn (không qua hàng đợi lệnh thường) để mute `CL_Master`. Ngân sách: kích thích im ≤ 50 ms; lệnh mute
+Tesira gửi đi ≤ 100 ms kể từ lúc bấm — có test đo thời gian trên bộ giả lập. Mọi đường phát âm đi qua SafetyGuard. Test đầy đủ.
 ```
 
 ## 2.4 — Phòng ảo và thiết bị giả
@@ -50,8 +54,10 @@ timeout, kết nối lại. Contract test dùng chung cho bản giả và bản 
 ## 2.6 — Use case đo
 ```
 /task 2.6
-application/: RunLineCheck (từng loa), MeasureFeedbackPaths (H, lặp lại, ngân sách bất định), MeasureAtSeat (S + D tại một điểm,
-mọi zone và mọi vị trí loa giả đang đặt), MeasureTalkerToLobes (M), CalibrateTalkerSimulator (60 dBA @ 1 m + EQ về phổ giọng chuẩn),
+application/: RunLineCheck (theo từng kênh output; loa đấu chung kênh, vd line 70/100 V: bước kiểm thủ công có hướng dẫn — đặt M23
+gần từng loa, phần mềm kiểm mức và phân cực trường gần — có thể bỏ qua và ghi vào báo cáo; quyết định B18), MeasureFeedbackPaths (H, lặp lại, ngân sách bất định), MeasureAtSeat (S + D tại một điểm,
+mọi zone và mọi vị trí loa giả đang đặt), MeasureTalkerToLobes (M), CalibrateTalkerSimulator (đo độ nhạy dB SPL @ 1 m trên mỗi dBFS và đáp tuyến của loa giả; sweep phát mặc định 75 dBA @ 1 m, có trần
+trong SafetyGuard; kết quả quy về mức giọng tham chiếu theo `vocal_effort`, BÌNH THƯỜNG = 60 dBA @ 1 m — quyết định B15),
 SelectMeasurementPoints (tập điểm tối thiểu, ADR-0011) và SelectTalkerPositions (điểm đại diện của TalkerArea và của từng nhóm người nói theo lobe, ADR-0015). Kết quả lưu qua repository trong bộ nhớ.
 Integration test: phòng ảo 12 × 9 × 3.2 m, 2 MXA920 × 6 lobe, 8 loa / 4 zone — line check bắt được loa đảo cực và sai kênh cài cố ý;
 bốn ma trận đo lại khớp phòng ảo.

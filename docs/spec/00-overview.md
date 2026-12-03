@@ -24,7 +24,7 @@ hệ thống voice lift dùng Shure MXA920 + Biamp Tesira. Điểm khác biệt:
 | Loa | M = 4..40, gom thành K zone (mỗi zone một output của ma trận) |
 | Mic đo | Earthworks M23 vào analog input của Tesira (ADR-0002) |
 | I/O PC | Dante Virtual Soundcard (tối đa 64 kênh; nhiều hơn thì đo theo lô) |
-| Loa giả người nói | Loa nhỏ có dây từ output Tesira, hiệu chuẩn 60 dBA @ 1 m; **là nguồn đo chính** |
+| Loa giả người nói | Loa một driver ≤ 100 mm, có dây từ output Tesira, đặt đúng cao độ miệng và quay theo `facing`; **là nguồn đo chính**. Hiệu chuẩn = độ nhạy (dB SPL @ 1 m trên mỗi dBFS) + đáp tuyến. 60 dBA @ 1 m là **mức giọng tham chiếu** (BÌNH THƯỜNG) để tính EAD và STI, không phải mức phát; sweep phát mặc định 75 dBA @ 1 m, có trần trong SafetyGuard (B15) |
 
 ## 3. Mô hình hệ thống — bốn ma trận (ADR-0010)
 
@@ -37,14 +37,23 @@ Mọi thứ là hàm truyền phức theo tần số, đo bằng sweep, tham chi
 | **S** | zone → ghế | sweep từng zone, M23 tại ghế | loa phủ ghế thế nào |
 | **H** | zone → lobe | sweep từng zone, thu mọi lobe (không cần người di chuyển) | đường hồi tiếp |
 
-`G` = ma trận DSP lobe → zone (gain + delay từng điểm giao, EQ, lọc băng, mức zone).
+`G` = ma trận DSP lobe → zone (gain + delay từng điểm giao, EQ, lọc băng, mức zone, độ trễ Tesira/Dante).
 
-- Vòng hở: `L(f) = H(f)·G(f)`
-- **Đáp ứng vòng kín tại ghế**: `T(f) = D + S·G·(I − H·G)⁻¹·M`
-- **Biên ổn định**(f) = −20·log10 ρ(L(f)), ρ = bán kính phổ. Dùng |λ| (không dùng pha) để bền vững
+**Quy ước** (A2): hàng = đích, cột = nguồn. D (ghế × người nói), M (lobe × người nói), S (ghế × zone), H (lobe × zone),
+G (zone × lobe).
+
+**Ranh giới G / H** (B17): lobe thu trực tiếp từ Dante của MXA920 vào DVS — M và H kết thúc tại output Dante của MXA920.
+Kích thích S và H đưa vào tại `CL_ZoneSum`, nên S và H gồm mọi thứ sau `CL_ZoneSum` (SpkPEQ, SpkLevel, ampli, loa, phòng, và mic với H).
+G gồm mọi thứ trong Tesira từ input lobe tới `CL_ZoneSum` (InGain, InFilter, Gate nếu dùng, Matrix, Master, ZonePEQ, Limiter = 1, ZoneLevel)
+cộng độ trễ nhận Dante và xử lý Tesira (hằng số, đo ở Phase 1 bằng đường thử điện). G được **tính** từ thông số DSP đọc lại qua TTP,
+không đo âm học.
+
+- Vòng hở phía zone: `L_z(f) = G(f)·H(f)` (K × K). Phía lobe `L_l = H·G` có cùng trị riêng khác 0 → tính trên `L_z`.
+- **Đáp ứng vòng kín tại ghế**: `T(f) = D + S·(I − G·H)⁻¹·G·M` (= `D + S·G·(I − H·G)⁻¹·M`, đồng nhất thức push-through)
+- **Biên ổn định**(f) = −20·log10 ρ(L_z(f)), ρ = bán kính phổ. Dùng |λ| (không dùng pha) để bền vững
   khi pha đổi theo nhiệt độ, người, đồ đạc.
-- **Độ nhuộm màu (regeneration)**(f) = 20·log10 ‖(I − L)⁻¹‖ — đỉnh cộng hưởng vòng kín gây "ù/vang kim loại"
-  trước khi rít thật.
+- **Độ nhuộm màu (regeneration)**(f) = 20·log10 σ_max((I − G·H)⁻¹) (chuẩn 2, phía zone) — đỉnh cộng hưởng vòng kín gây
+  "ù/vang kim loại" trước khi rít thật. Báo cáo kèm −20·log10(1 − ρ) để tham khảo.
 - **Lift tại ghế** = mức năng lượng sớm (0–50 ms) của T so với D, theo băng giọng nói.
 - **Định vị (precedence)**: từ IR của T — tiếng trực tiếp tới trước, tiếng loa tới sau 5–30 ms và không
   lớn hơn trực tiếp quá ~10 dB.
@@ -61,12 +70,20 @@ Yêu cầu đo để mô hình tin được:
 - **EAD** (equivalent acoustic distance): mọi ghế nghe mọi người nói như thể cách ≤ EAD (mặc định 2,5 m,
   chỉnh được). Ghế đã ở trong EAD của người nói → không cấp tiếng (đây chính là mix-minus, suy ra từ số đo
   chứ không vẽ tay).
+- **Mức tham chiếu tại EAD** (B11): trường tự do, ngoại suy từ mức 1 m đã hiệu chuẩn của loa giả, theo từng băng octave:
+  `L_ref(b) = L_1m(b) − 20·log10(EAD / 1 m)` (EAD 2,5 m → −8 dB). Mức tại ghế = năng lượng 0–50 ms của IR (D khi chưa có lift,
+  T khi có). Điểm đo D gần EAD (nếu có) chỉ hiển thị để đối chiếu, không dùng làm mục tiêu.
 - Lift cần = phần thiếu của mức năng lượng sớm tại ghế so với mức tại EAD; giới hạn trên mặc định +10 dB.
 - **Băng voice lift**: HPF 125 Hz, LPF 8 kHz (chỉnh được); ưu tiên vùng 1–4 kHz cho độ rõ phụ âm.
 - **Hai mức an toàn**:
   - *Ổn định*: biên ≥ 6 dB khi **mọi lobe cùng mở** (trường hợp xấu nhất, không phụ thuộc gating).
   - *Trong suốt*: regeneration ≤ 3 dB (tương đương biên khoảng 10 dB) ở trạng thái vận hành.
-- Không AGC trong nhánh voice lift; có limiter. Nhánh voice lift tách **trước AEC**; nhánh hội nghị đi riêng.
+  - **Trạng thái vận hành** (B13): cho tới khi chốt `CL_Gate` ở Phase 1, vận hành = mọi lobe mở. Nếu sau Phase 1 dùng gate:
+    trường hợp xấu nhất trên các tập con tới `NOM_MAX` nhóm người nói cùng mở (mặc định 2), lobe còn lại suy giảm theo
+    off-attenuation — khi đó viết ADR mới.
+- Không AGC trong nhánh voice lift; có limiter (mô hình coi = 1, B16). Với Steerable Coverage, kênh lobe dùng cho voice lift chạy với
+  xử lý IntelliMix tắt/bypass (ADR-0009), nên không có khái niệm trước/sau AEC ở phía mic. Nếu phòng có hội nghị, AEC làm trong Tesira
+  trên một nhánh riêng — ngoài phạm vi v1. Khả năng thật của MXA920 xác minh ở Phase 1 (task 1.4) (B19).
 - Solver giải thích được: mỗi điểm giao vì sao có giá trị đó, ràng buộc nào đang chặn, cặp zone–lobe nào
   là "thủ phạm" giới hạn biên, và gợi ý vật lý (dời lobe, chia lại zone, giảm mức loa gần mic).
 
@@ -95,7 +112,7 @@ dời đối tượng → số liệu liên quan bị đánh dấu **cần đo l
 |---|---|---|---|
 | ① | Mặt bằng | Chọn mẫu phòng; vẽ bàn, ghế, bảng, khu vực người nói, loa/zone, MXA920/lobe | Sinh điểm đo tối thiểu, kiểm tra hợp lệ |
 | ② | Kết nối | Nhập IP, cắm M23, chụp máy hiệu chuẩn | Kiểm tra template, DVS, hiệu chuẩn, snapshot |
-| ③ | Line check | Nghe/xác nhận | Kênh, phân cực, mức từng loa; nền ồn phòng và từng lobe |
+| ③ | Line check | Nghe/xác nhận; kiểm thủ công loa đấu chung kênh (có thể bỏ qua) | Kênh, phân cực, mức từng kênh output (B18); nền ồn phòng và từng lobe |
 | ④ | Đo tự động **H** | Giữ yên lặng | Sweep từng zone, thu mọi lobe; lặp lại; heatmap ghép âm |
 | ⑤ | Đo tại ghế **S** | Dời M23 theo chỉ dẫn (iPad) | Sweep các zone tại mỗi điểm; RT60, EQ zone, độ phủ |
 | ⑥ | Đo người nói **D, M** | Đặt loa giả tại từng vị trí người nói | Hiệu chuẩn 1 m; thu lobe và các điểm ghế |
