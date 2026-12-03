@@ -24,7 +24,7 @@ hệ thống voice lift dùng Shure MXA920 + Biamp Tesira. Điểm khác biệt:
 | Loa | M = 4..40, gom thành K zone (mỗi zone một output của ma trận) |
 | Mic đo | Earthworks M23 vào analog input của Tesira (ADR-0002) |
 | I/O PC | Dante Virtual Soundcard (tối đa 64 kênh; nhiều hơn thì đo theo lô) |
-| Loa giả người nói | Loa một driver ≤ 100 mm, có dây từ output Tesira, đặt đúng cao độ miệng và quay theo `facing`; **là nguồn đo chính**. Hiệu chuẩn = độ nhạy (dB SPL @ 1 m trên mỗi dBFS) + đáp tuyến. 60 dBA @ 1 m là **mức giọng tham chiếu** (BÌNH THƯỜNG) để tính EAD và STI, không phải mức phát; sweep phát mặc định 75 dBA @ 1 m, có trần trong SafetyGuard (B15) |
+| Loa giả người nói | Loa một driver ≤ 100 mm, có dây từ output Tesira, đặt đúng cao độ miệng và quay theo `facing`; **là nguồn đo chính**. Hiệu chuẩn = độ nhạy (dBA Leq @ 1 m trên trục của sweep Clarivo phát ở 0 dBFS đỉnh, quyết định 1.0-Q2 ngày 2026-12-03) + đáp tuyến. 60 dBA @ 1 m là **mức giọng tham chiếu** (BÌNH THƯỜNG) để tính EAD và STI, không phải mức phát; sweep phát mặc định 75 dBA @ 1 m, có trần trong SafetyGuard (B15) |
 
 ## 3. Mô hình hệ thống — bốn ma trận (ADR-0010)
 
@@ -78,7 +78,9 @@ Yêu cầu đo để mô hình tin được:
 - Lift cần = phần thiếu của mức năng lượng sớm tại ghế so với mức tại EAD; giới hạn trên mặc định +10 dB.
 - **Băng voice lift**: HPF 125 Hz, LPF 8 kHz (chỉnh được); ưu tiên vùng 1–4 kHz cho độ rõ phụ âm.
 - **Hai mức an toàn**:
-  - *Ổn định*: biên ≥ 6 dB khi **mọi lobe cùng mở** (trường hợp xấu nhất, không phụ thuộc gating).
+  - *Ổn định*: biên ≥ 6 dB khi **mọi lobe cùng mở**, và với mọi tập con lobe có thể mở cùng lúc nếu dùng gate. Với hệ nhiều
+    kênh, mọi lobe mở **không** phải trường hợp xấu nhất: tắt một lobe có thể làm biên giảm (ADR-0010, quyết định 1.2-N1
+    ngày 2026-12-03).
   - *Trong suốt*: regeneration ≤ 3 dB (tương đương biên khoảng 10 dB) ở trạng thái vận hành.
   - **Trạng thái vận hành** (B13): cho tới khi chốt `CL_Gate` ở Phase 1, vận hành = mọi lobe mở. Nếu sau Phase 1 dùng gate:
     trường hợp xấu nhất trên các tập con tới `NOM_MAX` nhóm người nói cùng mở (mặc định 2), lobe còn lại suy giảm theo
