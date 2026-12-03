@@ -15,7 +15,7 @@ from typing import Final
 
 from clarivo.domain.floor import FloorRegion, SlopedFloorRegion
 from clarivo.domain.furniture import Table, TableShape
-from clarivo.domain.geometry import Angle
+from clarivo.domain.geometry import HALF_TURN_DEG, Angle
 from clarivo.domain.people import SEAT_FOOTPRINT_RADIUS, Seat, SeatRole
 from clarivo.domain.plan import Point2D, Polygon2D
 from clarivo.domain.room import Room
@@ -60,7 +60,6 @@ OBSTACLE_COLOUR: Final = "#9a9a9a"
 BOARD_COLOUR: Final = "#1f3b57"
 TALKER_FILL: Final = "#f4c27a"
 TALKER_STROKE: Final = "#c77b12"
-HALF_TURN_DEG: Final = 180.0
 FONT: Final = "font-family:sans-serif"
 TABLE_FONT_PX: Final = 9.0
 # Average advance of a sans-serif glyph as a fraction of the font size (rough, for fitting only).
