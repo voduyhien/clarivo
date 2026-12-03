@@ -15,7 +15,7 @@ audio = ["sounddevice>=0.5"]
 api = ["websockets>=13", "pydantic>=2.8"]
 
 [project.scripts]
-clarivo-analyze = "clarivo.cli.analyze:main"
+# clarivo-analyze arrives with its module in Phase 2 (docs/phases/phase-2-measurement-engine.md).
 clarivo-plan = "clarivo.cli.plan:main"
 
 [dependency-groups]
