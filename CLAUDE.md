@@ -250,7 +250,7 @@ Full Vietnamese–English glossary with code names: `docs/spec/glossary.md` (pha
 - **STI / STIPA**: speech transmission index (IEC 60268-16).
 - **Haas / precedence effect**: reinforced sound must arrive 5–30 ms after the direct sound to keep localisation on the talker.
 - **Talker simulator**: small single-driver loudspeaker (≤ 100 mm) at a talker position. Calibration = its
-  sensitivity (dB SPL at 1 m per dBFS) and frequency response. **60 dBA at 1 m is the reference voice level**
+  sensitivity (dBA Leq at 1 m on axis for the Clarivo sweep played at 0 dBFS peak) and frequency response. **60 dBA at 1 m is the reference voice level**
   (normal effort) used for EAD and STI, not the playback level; sweeps play louder (default 75 dBA at 1 m).
 
 ## 12. Documentation language

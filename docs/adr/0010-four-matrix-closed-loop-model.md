@@ -40,6 +40,14 @@ ADR-0005 chỉ dự đoán biên hồi tiếp. Để voice lift "xuất sắc" c
   - Mỗi phép đo ghi gain `CL_MeasIn` và id hiệu chuẩn. Các phép đo kết thúc ở M23 (D, S, T đo) phải cùng gain với R,
     hoặc được bù `× 10^((g_R − g_đo) / 20)`.
 - Tính ổn định trên H **không làm mượt**, cửa sổ IR ≥ 2 × RT60; ngân sách bất định lấy từ các lần đo lặp.
+- **Tập con lobe** (bổ sung 2026-12-03, quyết định 1.2-N1 trong `docs/decisions/2026-12-03-phase1-open-questions.md`):
+  - Với hệ nhiều kênh, "mọi lobe mở" **không** phải trường hợp xấu nhất cho ổn định. Các đường có thể triệt tiêu nhau một
+    phần về pha, nên tắt một lobe có thể làm biên giảm. Ví dụ: G = [1, 1], H = [1, −0,9]ᵀ cho biên +20 dB khi cả hai lobe
+    mở, và 0 dB khi tắt lobe 2.
+  - Nếu dùng `CL_Gate`, phải kiểm ổn định cho mọi tập con lobe có thể mở cùng lúc, hoặc cho tập con xấu nhất tìm bằng tính
+    toán. Thuật toán tìm tập con xấu nhất thuộc solver (Phase 3).
+  - Biên chỉ bất biến với **pha chung** của mọi đường (ví dụ trễ Tesira). Pha **tương đối** giữa các đường (delay điểm
+    giao, người đi lại, nhiệt độ) làm biên thay đổi; khoản này thuộc ngân sách bất định.
 
 ## Hệ quả
 - Một mô hình, mọi chỉ số; what-if tức thời trên UI (đổi một điểm giao → thấy ngay biên, lift, STI).
