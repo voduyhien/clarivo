@@ -17,7 +17,7 @@ from uuid import UUID
 from clarivo.domain.floor import FlatFloorRegion, FloorPlan, FloorRegionId
 from clarivo.domain.furniture import Board, BoardId, Lectern, LecternId, Table
 from clarivo.domain.geometry import Angle
-from clarivo.domain.people import Seat, SeatRole, TalkerArea, TalkerAreaId
+from clarivo.domain.people import SEAT_FOOTPRINT_RADIUS, Seat, TalkerArea, TalkerAreaId
 from clarivo.domain.plan import Point2D, Polygon2D, Pose2D
 from clarivo.domain.room import Room, RoomId
 from clarivo.domain.seating import ROW_SPACING, seat_rows_straight, seats_around_table
@@ -29,18 +29,21 @@ _FACING_BACK: Final = Angle.from_deg(270.0)
 _FACING_LEFT_WALL_OUT: Final = Angle.from_deg(0.0)
 _UPRIGHT: Final = Angle.from_deg(0.0)
 
-# Classroom: 5 rows x 3 double desks 1.2 x 0.5 m; teacher area 1.5 m deep, 0.2 m off the wall.
-# Desk pitch 1.15 m = desk 0.5 + seat offset 0.40 + seat footprint radius 0.25, so a chair just
-# clears the next desk. 9 x 7.5 m: the approved 7 m depth cannot hold these five rows.
-CLASSROOM_SIZE_M: Final = (9.0, 7.5, 3.0)
-CLASSROOM_DESK_M: Final = (1.2, 0.5)
-CLASSROOM_DESK_PITCH_M: Final = 1.15
-CLASSROOM_DESK_COLUMNS_X_M: Final = (1.6, 4.5, 7.4)
-CLASSROOM_ROWS: Final = 5
-# Two pupils behind each desk (edge 0 of the rectangle is its back edge, -y).
-CLASSROOM_SEATS_PER_DESK: Final = (2, 0, 0, 0)
+# Classroom (Hiển, 2026-12-03): 10 x 10 x 3.0 m, 121 tablet-arm chairs in 11 rows x 11, a lectern,
+# a teacher area 1.5 m deep (0.2 m off the front wall) and an LED screen on the front wall.
+# Rows are 0.78 m apart (this template only; auditorium rows keep ROW_SPACING = 0.95 m): the front
+# chair just clears the teacher area and the back chair the back wall by SEAT_FOOTPRINT_RADIUS.
+CLASSROOM_SIZE_M: Final = (10.0, 10.0, 3.0)
+CLASSROOM_ROWS: Final = 11
+CLASSROOM_SEATS_PER_ROW: Final = 11
+CLASSROOM_ROW_SPACING: Final = Length.from_m(0.78)
 TEACHER_AREA_DEPTH_M: Final = 1.5
 TEACHER_AREA_WALL_GAP_M: Final = 0.2
+TEACHER_AREA_SIDE_MARGIN_M: Final = 1.0
+CLASSROOM_SCREEN_WIDTH_M: Final = 4.0
+# Lectern on the teacher's right as seen from the class, 1.0 m from the front wall.
+CLASSROOM_LECTERN_FROM_RIGHT_WALL_M: Final = 2.0
+CLASSROOM_LECTERN_FROM_FRONT_WALL_M: Final = 1.0
 # Long-table meeting room: table 4.8 x 1.4 m, 7 + 2 + 7 seats, display on the short left wall.
 MEETING_SIZE_M: Final = (8.0, 5.0, 2.8)
 MEETING_TABLE_M: Final = (4.8, 1.4)
@@ -95,42 +98,48 @@ def _rect_table(size_m: tuple[float, float], pose: Pose2D, name: str, new_id: Id
     )
 
 
-def _front_board(room: Room, x0_m: float, x1_m: float, new_id: IdSource) -> Board:
+def _front_board(
+    room: Room, x0_m: float, x1_m: float, new_id: IdSource, *, name: str = "board"
+) -> Board:
     depth_m = max(v.y.value_m for v in room.outline.vertices)
-    return Board(BoardId(new_id()), "board", _p(x0_m, depth_m), _p(x1_m, depth_m), _FACING_BACK)
+    return Board(BoardId(new_id()), name, _p(x0_m, depth_m), _p(x1_m, depth_m), _FACING_BACK)
 
 
 def classroom(new_id: IdSource = uuid.uuid4) -> Room:
-    """Return a classroom: board, teacher area and 30 listening seats at double desks."""
+    """Return a classroom: 121 tablet-arm chairs, lectern, teacher area and LED screen."""
     room = _shell("Classroom", CLASSROOM_SIZE_M, new_id)
     width_m, depth_m, _ = CLASSROOM_SIZE_M
     area_back_m = depth_m - TEACHER_AREA_WALL_GAP_M - TEACHER_AREA_DEPTH_M
-    tables: list[Table] = []
-    seats: list[Seat] = []
-    for row in range(CLASSROOM_ROWS):
-        y_m = area_back_m - CLASSROOM_DESK_M[1] / 2 - row * CLASSROOM_DESK_PITCH_M
-        row_letter = chr(ord("A") + row)
-        for column, x_m in enumerate(CLASSROOM_DESK_COLUMNS_X_M):
-            name = f"Desk {row_letter}{column + 1}"
-            desk = _rect_table(CLASSROOM_DESK_M, _at(x_m, y_m), name, new_id)
-            pair = seats_around_table(
-                desk, per_side=CLASSROOM_SEATS_PER_DESK, role=SeatRole.LISTEN, new_id=new_id
-            )
-            tables.append(desk)
-            seats.extend(
-                replace(seat, name=f"{row_letter}{2 * column + k + 1}")
-                for k, seat in enumerate(pair)
-            )
+    block = seat_rows_straight(
+        _at(width_m / 2, area_back_m - SEAT_FOOTPRINT_RADIUS.value_m),
+        rows=CLASSROOM_ROWS,
+        seats_per_row=CLASSROOM_SEATS_PER_ROW,
+        row_spacing=CLASSROOM_ROW_SPACING,
+        new_id=new_id,
+    )
     teacher = TalkerArea(
         TalkerAreaId(new_id()),
         "Teacher",
-        _box(2.0, area_back_m, width_m - 2.0, depth_m - TEACHER_AREA_WALL_GAP_M),
+        _box(
+            TEACHER_AREA_SIDE_MARGIN_M,
+            area_back_m,
+            width_m - TEACHER_AREA_SIDE_MARGIN_M,
+            depth_m - TEACHER_AREA_WALL_GAP_M,
+        ),
     )
+    lectern_pose = _at(
+        width_m - CLASSROOM_LECTERN_FROM_RIGHT_WALL_M,
+        depth_m - CLASSROOM_LECTERN_FROM_FRONT_WALL_M,
+        _FACING_BACK,
+    )
+    lectern = Lectern(LecternId(new_id()), "Lectern", lectern_pose)
+    screen_x0_m = (width_m - CLASSROOM_SCREEN_WIDTH_M) / 2
+    screen = _front_board(room, screen_x0_m, width_m - screen_x0_m, new_id, name="LED screen")
     return replace(
         room,
-        tables=tuple(tables),
-        seats=tuple(seats),
-        boards=(_front_board(room, 2.5, width_m - 2.5, new_id),),
+        seats=block.seats,
+        lecterns=(lectern,),
+        boards=(screen,),
         talker_areas=(teacher,),
     )
 
