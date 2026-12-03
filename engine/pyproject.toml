@@ -111,7 +111,8 @@ layers = [
     "clarivo.dsp",
     "clarivo.domain",
 ]
-# clarivo.cli (developer tools) sits outside the layers on purpose.
+# clarivo.cli (developer tools) sits outside the layers on purpose: it is a second entry point.
+# It may import domain, dsp, model, application and bootstrap (see the cli contract below).
 
 [[tool.importlinter.contracts]]
 name = "API and adapters are independent"
@@ -130,6 +131,8 @@ source_modules = [
 ]
 forbidden_modules = [
     "socket",
+    "socketserver",
+    "asyncio",
     "sqlite3",
     "sounddevice",
     "websockets",
@@ -142,3 +145,11 @@ name = "Domain is free of numerical libraries"
 type = "forbidden"
 source_modules = ["clarivo.domain"]
 forbidden_modules = ["numpy", "scipy", "pyroomacoustics"]
+
+[[tool.importlinter.contracts]]
+name = "CLI reaches adapters only through bootstrap (review 0.1 A4)"
+type = "forbidden"
+source_modules = ["clarivo.cli"]
+forbidden_modules = ["clarivo.adapters", "clarivo.api"]
+# cli -> bootstrap -> adapters is the intended path, so only direct imports are forbidden.
+allow_indirect_imports = "True"

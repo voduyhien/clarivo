@@ -46,6 +46,15 @@ jobs:
       - name: Tests (no hardware)
         run: uv run pytest -m "not hardware"
 
+      # Same gate as `make coverage` (CLAUDE.md §5): >= 90 % for each pure package separately.
+      - name: Coverage gate (domain, dsp, model, application)
+        shell: bash
+        run: |
+          for pkg in domain dsp model application; do
+            echo "coverage gate: clarivo.$pkg"
+            uv run coverage report --include="*/clarivo/$pkg/*" --fail-under=90
+          done
+
   ui:
     name: UI
     runs-on: ubuntu-latest
