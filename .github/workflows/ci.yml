@@ -29,9 +29,14 @@ jobs:
           python-version: "3.12"
 
       # sounddevice wheels bundle PortAudio on macOS and Windows; Linux needs the system library (C21).
+      # The headless runner has no sound server, and PortAudio fails to initialise without one, so
+      # start a PulseAudio daemon (no real device; nothing ever plays in CI).
       - name: Install PortAudio (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libportaudio2 pulseaudio
+          pulseaudio --start --exit-idle-time=-1
 
       - name: Install dependencies
         run: uv sync --all-extras
