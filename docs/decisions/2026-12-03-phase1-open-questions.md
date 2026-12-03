@@ -23,7 +23,7 @@ Các câu hỏi này đã nêu trong plan của từng task và trong PR #16, #1
 | 1.2-Q1 🎧 | Phạm vi G | Điểm giao, InGain, Master, ZoneLevel, trễ chung | 1.5 |
 | 1.2-Q2 | Băng tìm tần số nguy hiểm | Toàn trục; 1.5 truyền 125 Hz – 8 kHz | 1.5 |
 | 1.2-Q3 | Điểm giao tắt | Không có Crosspoint = gain 0; −100 dB giữ là −100 dB | — |
-| 1.2-N1 🎧 | Ghi phát hiện "tắt lobe có thể làm biên xấu đi" vào ADR-0010 | Có | — |
+| 1.2-N1 🎧 | Sửa overview §4 và ghi phát hiện "tắt lobe có thể làm biên xấu đi" vào ADR-0010 | Có | 1.5 |
 
 ---
 
@@ -121,8 +121,11 @@ Các câu hỏi này đã nêu trong plan của từng task và trong PR #16, #1
 - **Phát hiện** (reviewer, đã có test): "mọi lobe mở" **không** phải trường hợp xấu nhất cho ổn định.
   - Hai đường có thể triệt tiêu nhau một phần về pha, nên tắt một lobe có thể làm biên giảm.
   - Ví dụ: G = [1, 1], H = [1, −0,9]ᵀ cho biên +20 dB khi cả hai lobe mở, và 0 dB khi tắt lobe 2.
-- **Liên quan:** `tesira-template.md` §3 ghi "thiết kế phải ổn định cả khi mọi lobe mở". Câu đó vẫn đúng, nhưng chưa đủ.
-- **Đề xuất:** thêm vào ADR-0010: "Nếu dùng `CL_Gate`, phải kiểm ổn định cho mọi tập con lobe có thể mở cùng lúc, hoặc cho tập con xấu nhất tìm bằng tính toán." Task 1.5 đã định ring-out với từng tập con.
+- **Mâu thuẫn với tài liệu hiện có:**
+  - `docs/spec/00-overview.md` §4 ghi mức an toàn *Ổn định* là "biên ≥ 6 dB khi **mọi lobe cùng mở** (trường hợp xấu nhất, không phụ thuộc gating)". Phần trong ngoặc là **sai**: với hệ nhiều kênh, mọi lobe mở không phải cận trên.
+  - `tesira-template.md` §3 ghi "thiết kế phải ổn định cả khi mọi lobe mở". Câu đó vẫn đúng, nhưng chưa đủ.
+  - B13 nói tới tập con khi dùng gate, và là cách đúng; nhưng B13 vẫn dựa trên giả định "mọi lobe mở = xấu nhất" khi không gate.
+- **Đề xuất:** sửa overview §4 (bỏ "trường hợp xấu nhất, không phụ thuộc gating"), và thêm vào ADR-0010: "Nếu dùng `CL_Gate`, phải kiểm ổn định cho mọi tập con lobe có thể mở cùng lúc, hoặc cho tập con xấu nhất tìm bằng tính toán." Task 1.5 đã định ring-out với từng tập con.
 - Cũng nên ghi rõ:
   - biên chỉ bất biến với **pha chung** của mọi đường (ví dụ trễ Tesira);
   - **pha tương đối** giữa các đường (delay điểm giao, người đi lại, nhiệt độ) làm biên thay đổi, và khoản này thuộc ngân sách bất định ở task 1.4.
