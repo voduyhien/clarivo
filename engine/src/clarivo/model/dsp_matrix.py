@@ -9,8 +9,12 @@ the gain stages and delays (PENDING-DECISION(task-1.2, Q1)):
   crosspoint (zone z, lobe l); ``master``: ``CL_Master``; ``zone_z``: ``CL_ZoneLevel_<z>``.
 - ``tau_common``: Dante receive plus Tesira processing latency, one constant for every channel,
   measured in task 1.3 through the electrical G test path.
-- The limiter is unity gain (B16). The gate (``CL_Gate``) is not modelled: every lobe is open,
-  the worst case for stability. InFilter and ZonePEQ are not modelled yet (Q1).
+- The limiter is unity gain (B16). Not modelled yet (Q1): ``CL_InFilter``, ``CL_ZonePEQ``, the
+  gate (``CL_Gate``) and the mute buttons of ``CL_InGain``, ``CL_Master`` and the crosspoints.
+  A muted stage is expressed by leaving its crosspoints out.
+- "Every lobe open" is one configuration, **not** a worst case: with complex paths, closing a
+  lobe can remove a path that partly cancelled another and so *lower* the margin. Gated
+  subsets of lobes must be analysed one by one (as task 1.5 does for ring-out).
 
 The phase follows the rfft convention of CLAUDE.md §4: a positive delay gives a phase that
 decreases with frequency.
@@ -29,7 +33,7 @@ from numpy.typing import NDArray
 from clarivo.domain.channels import ZoneId
 from clarivo.domain.devices import LobeId
 from clarivo.model.errors import InvalidDspParameterError
-from clarivo.model.transfer_matrix import TransferMatrix
+from clarivo.model.transfer_matrix import TransferMatrix, require_valid_freqs_hz
 
 _MS_PER_S = 1_000.0
 
@@ -127,6 +131,7 @@ def lobe_to_zone(
         InvalidDspParameterError: If the settings mention a zone or lobe not in the id lists.
         InvalidMatrixError: If the ids or the frequency axis are invalid.
     """
+    freqs = require_valid_freqs_hz(freqs_hz)
     known_zones: set[Hashable] = set(zone_ids)
     known_lobes: set[Hashable] = set(lobe_ids)
     _require_known((zone for zone, _ in settings.crosspoints), known_zones, "zone")
@@ -134,7 +139,6 @@ def lobe_to_zone(
     _require_known(settings.input_gain_db, known_lobes, "lobe")
     _require_known(settings.zone_level_db, known_zones, "zone")
 
-    freqs = np.asarray(freqs_hz, dtype=np.float64)
     values = np.zeros((freqs.size, len(zone_ids), len(lobe_ids)), dtype=np.complex128)
     for z, zone in enumerate(zone_ids):
         for l_index, lobe in enumerate(lobe_ids):

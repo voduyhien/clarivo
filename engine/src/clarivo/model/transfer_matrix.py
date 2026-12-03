@@ -26,6 +26,29 @@ def _require_unique(ids: tuple[Hashable, ...], what: str) -> None:
         raise InvalidMatrixError(msg)
 
 
+def require_valid_freqs_hz(freqs_hz: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return a float64 copy of a frequency axis after checking it.
+
+    Args:
+        freqs_hz: Frequency axis.
+
+    Returns:
+        The axis as a new float64 array.
+
+    Raises:
+        InvalidMatrixError: Unless it is non-empty, 1-D, finite, non-negative and strictly
+            increasing.
+    """
+    freqs = np.array(freqs_hz, dtype=np.float64)
+    if freqs.ndim != 1 or freqs.size == 0:
+        msg = f"freqs_hz must be a non-empty 1-D array, got shape {freqs.shape}"
+        raise InvalidMatrixError(msg)
+    if not (np.all(np.isfinite(freqs)) and freqs[0] >= 0.0 and np.all(np.diff(freqs) > 0)):
+        msg = "freqs_hz must be finite, non-negative and strictly increasing"
+        raise InvalidMatrixError(msg)
+    return freqs
+
+
 def _indices(current: tuple[Hashable, ...], wanted: Sequence[Hashable], what: str) -> list[int]:
     if len(wanted) != len(current) or set(wanted) != set(current):
         msg = f"{what} ids {tuple(wanted)} are not a permutation of {current}"
@@ -53,16 +76,10 @@ class TransferMatrix[RowId: Hashable, ColumnId: Hashable]:
     column_ids: tuple[ColumnId, ...]
 
     def __post_init__(self) -> None:
-        freqs = np.array(self.freqs_hz, dtype=np.float64)
+        freqs = require_valid_freqs_hz(self.freqs_hz)
         values = np.array(self.values, dtype=np.complex128)
         object.__setattr__(self, "row_ids", tuple(self.row_ids))
         object.__setattr__(self, "column_ids", tuple(self.column_ids))
-        if freqs.ndim != 1 or freqs.size == 0:
-            msg = f"freqs_hz must be a non-empty 1-D array, got shape {freqs.shape}"
-            raise InvalidMatrixError(msg)
-        if not (np.all(np.isfinite(freqs)) and freqs[0] >= 0.0 and np.all(np.diff(freqs) > 0)):
-            msg = "freqs_hz must be finite, non-negative and strictly increasing"
-            raise InvalidMatrixError(msg)
         expected = (freqs.size, len(self.row_ids), len(self.column_ids))
         if values.ndim != _VALUES_NDIM or values.shape != expected:
             msg = (
@@ -99,9 +116,14 @@ class TransferMatrix[RowId: Hashable, ColumnId: Hashable]:
             row_ids: A permutation of ``self.row_ids``.
             column_ids: A permutation of ``self.column_ids``.
 
+        Returns:
+            The reordered matrix; ``self`` itself if the order is unchanged (it is immutable).
+
         Raises:
             InvalidMatrixError: If either sequence is not a permutation of the current ids.
         """
+        if tuple(row_ids) == self.row_ids and tuple(column_ids) == self.column_ids:
+            return self
         rows = _indices(self.row_ids, row_ids, "row")
         columns = _indices(self.column_ids, column_ids, "column")
         return TransferMatrix(
@@ -110,3 +132,26 @@ class TransferMatrix[RowId: Hashable, ColumnId: Hashable]:
             row_ids=tuple(row_ids),
             column_ids=tuple(column_ids),
         )
+
+
+def matmul[RowId: Hashable, InnerId: Hashable, ColumnId: Hashable](
+    a: TransferMatrix[RowId, InnerId], b: TransferMatrix[InnerId, ColumnId]
+) -> TransferMatrix[RowId, ColumnId]:
+    """Return ``a·b`` at every frequency, aligning ``b``'s rows to ``a``'s columns by id.
+
+    This is the composition of two transfer stages (source -> inner -> destination), e.g.
+    ``G·H`` or the terms of the closed loop ``S·(I - G·H)^-1·G·M``.
+
+    Raises:
+        InvalidMatrixError: If the frequency axes differ or the inner id sets do not match.
+    """
+    if a.freqs_hz.shape != b.freqs_hz.shape or not np.array_equal(a.freqs_hz, b.freqs_hz):
+        msg = "matrices must share the same frequency axis"
+        raise InvalidMatrixError(msg)
+    b_aligned = b.reordered(row_ids=a.column_ids, column_ids=b.column_ids)
+    return TransferMatrix(
+        freqs_hz=a.freqs_hz,
+        values=a.values @ b_aligned.values,
+        row_ids=a.row_ids,
+        column_ids=b.column_ids,
+    )

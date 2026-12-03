@@ -9,7 +9,7 @@ import pytest
 from clarivo.domain.channels import ZoneId
 from clarivo.domain.devices import LobeId
 from clarivo.model.errors import InvalidMatrixError
-from clarivo.model.transfer_matrix import TransferMatrix
+from clarivo.model.transfer_matrix import TransferMatrix, matmul
 
 FREQS = np.array([0.0, 100.0, 200.0])
 LOBES = (LobeId(UUID(int=1)), LobeId(UUID(int=2)))
@@ -94,3 +94,39 @@ class TestReordered:
             h.reordered(row_ids=(LOBES[0],), column_ids=ZONES)
         with pytest.raises(InvalidMatrixError, match="column"):
             h.reordered(row_ids=LOBES, column_ids=(ZONES[0], ZONES[1], ZoneId(UUID(int=99))))
+
+
+class TestMatmul:
+    def test_aligns_inner_ids_and_multiplies(self) -> None:
+        h = _h()  # lobes x zones
+        g_values = _values(3, 2)  # zones x lobes, lobes in reverse order
+        g = TransferMatrix(
+            freqs_hz=FREQS, values=g_values, row_ids=ZONES, column_ids=(LOBES[1], LOBES[0])
+        )
+
+        product = matmul(g, h)  # zones x zones
+
+        expected = g_values[:, :, [1, 0]] @ h.values
+        np.testing.assert_allclose(product.values, expected, rtol=1e-12)
+        assert product.row_ids == ZONES
+        assert product.column_ids == ZONES
+
+    def test_mismatched_inner_ids_or_frequencies_are_rejected(self) -> None:
+        h = _h()
+        g_other = TransferMatrix(
+            freqs_hz=FREQS,
+            values=_values(3, 2),
+            row_ids=ZONES,
+            column_ids=(LOBES[0], LobeId(UUID(int=77))),
+        )
+        with pytest.raises(InvalidMatrixError):
+            matmul(g_other, h)
+        g_shifted = TransferMatrix(
+            freqs_hz=FREQS + 1.0, values=_values(3, 2), row_ids=ZONES, column_ids=LOBES
+        )
+        with pytest.raises(InvalidMatrixError, match="frequency"):
+            matmul(g_shifted, h)
+
+    def test_reordering_to_the_same_order_returns_the_same_object(self) -> None:
+        h = _h()
+        assert h.reordered(row_ids=LOBES, column_ids=ZONES) is h

@@ -234,3 +234,85 @@ class TestAlignment:
     def test_spectral_radius_of_a_non_square_matrix_is_rejected(self) -> None:
         with pytest.raises(InvalidMatrixError, match="square"):
             spectral_radius(_g(_random((len(FREQS), 3, 4), seed=13)))  # type: ignore[misc]
+
+
+class TestKnownAnswersMultichannel:
+    def test_lz_entries_are_g_times_h_with_k_not_equal_n(self) -> None:
+        g, h = _random((len(FREQS), 3, 4), seed=20), _random((len(FREQS), 4, 3), seed=21)
+
+        lz = open_loop_zone(_g(g), _h(h)).values
+
+        # L_z[z1, z2] = sum over lobes of G[z1, l]·H[l, z2]; never H·G (which is 4 x 4).
+        expected = np.einsum("fzl,flk->fzk", g, h)
+        np.testing.assert_allclose(lz, expected, rtol=1e-12, atol=1e-15)
+
+    def test_non_normal_loop_regeneration_differs_from_the_radius_formula(self) -> None:
+        # G = I, H = [[0, a], [0, 0]]: L_z is nilpotent, so rho = 0 (infinite margin, radius
+        # formula 0 dB), yet sigma_max((I - L_z)^-1) = (|a| + sqrt(|a|^2 + 4)) / 2. A
+        # max-over-eigenvalues or lobe-side implementation would give 0 dB here.
+        a = 0.9
+        zones, lobes = ZONES[:2], LOBES[:2]
+        g_mat = _g(np.tile(np.eye(2), (len(FREQS), 1, 1)), zones, lobes)
+        h_mat = _h(np.tile([[0.0, a], [0.0, 0.0]], (len(FREQS), 1, 1)), lobes, zones)
+
+        analysis = analyse_open_loop(g_mat, h_mat)
+
+        expected_db = 20.0 * math.log10((a + math.sqrt(a**2 + 4.0)) / 2.0)  # 3.7875 dB
+        np.testing.assert_allclose(analysis.regeneration_db, expected_db, atol=ROUNDING_DB)
+        assert np.all(np.isposinf(analysis.stability_margin_db))
+        np.testing.assert_allclose(analysis.regeneration_from_radius_db, 0.0, atol=ROUNDING_DB)
+
+    def test_gating_a_lobe_off_can_reduce_the_margin(self) -> None:
+        # Documents why "every lobe open" is not a worst case: two paths partly cancel.
+        zones, lobes = ZONES[:1], LOBES[:2]
+        h_mat = _h(np.tile([[1.0], [-0.9]], (len(FREQS), 1, 1)), lobes, zones)
+        both_open = _g(np.tile([[1.0, 1.0]], (len(FREQS), 1, 1)), zones, lobes)
+        lobe_2_gated = _g(np.tile([[1.0, 0.0]], (len(FREQS), 1, 1)), zones, lobes)
+
+        np.testing.assert_allclose(stability_margin_db(both_open, h_mat), 20.0, atol=ROUNDING_DB)
+        np.testing.assert_allclose(stability_margin_db(lobe_2_gated, h_mat), 0.0, atol=ROUNDING_DB)
+
+    def test_common_latency_leaves_a_multichannel_margin_unchanged(self) -> None:
+        # A common phase factor multiplies every eigenvalue by the same unit phasor.
+        zones, lobes = ZONES[:2], LOBES[:2]
+        h_mat = _h(_random((len(FREQS), 2, 2), seed=22), lobes, zones)
+        crosspoints = {
+            (zones[0], lobes[1]): Crosspoint(0.0, 0.0),
+            (zones[1], lobes[0]): Crosspoint(-2.0, 1.3),
+        }
+
+        def margin(latency_ms: float) -> np.ndarray:
+            settings = DspMatrixSettings(crosspoints=crosspoints, common_latency_ms=latency_ms)
+            g_mat = lobe_to_zone(settings, zone_ids=zones, lobe_ids=lobes, freqs_hz=FREQS)
+            return stability_margin_db(g_mat, h_mat)
+
+        np.testing.assert_allclose(margin(0.0), margin(4.7), atol=ROUNDING_DB)
+
+    def test_relabelling_g_and_h_together_keeps_every_result(self) -> None:
+        g, h = _random((len(FREQS), 3, 4), seed=23), _random((len(FREQS), 4, 3), seed=24)
+        zone_order, lobe_order = [1, 2, 0], [2, 3, 0, 1]
+        zones = tuple(ZONES[i] for i in zone_order)
+        lobes = tuple(LOBES[i] for i in lobe_order)
+        permuted = analyse_open_loop(
+            _g(g[:, zone_order, :][:, :, lobe_order], zones, lobes),
+            _h(h[:, lobe_order, :][:, :, zone_order], lobes, zones),
+        )
+        reference = analyse_open_loop(_g(g), _h(h))
+
+        assert permuted.critical_frequency_hz == reference.critical_frequency_hz
+        np.testing.assert_allclose(
+            permuted.regeneration_db, reference.regeneration_db, atol=ROUNDING_DB
+        )
+
+
+class TestUnstableAndSingular:
+    def test_regeneration_is_infinite_where_the_loop_is_unstable(self) -> None:
+        analysis = analyse_open_loop(
+            _scalar_g(np.full(len(FREQS), 2.0)), _scalar_h(np.ones(len(FREQS)))
+        )
+        assert np.all(np.isposinf(analysis.regeneration_db))
+
+    def test_loop_gain_of_exactly_one_is_singular(self) -> None:
+        analysis = analyse_open_loop(_scalar_g(np.ones(len(FREQS))), _scalar_h(np.ones(len(FREQS))))
+        assert np.all(np.isposinf(analysis.regeneration_db))
+        np.testing.assert_array_equal(analysis.stability_margin_db, 0.0)

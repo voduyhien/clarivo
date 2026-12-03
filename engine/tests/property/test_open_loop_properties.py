@@ -49,9 +49,10 @@ def test_zone_side_and_lobe_side_radius_are_equal(k: int, n: int, seed: int) -> 
     rho_zone = spectral_radius(open_loop_zone(g, h))
     rho_lobe = spectral_radius(open_loop_lobe(g, h))
 
-    # Eigenvalues are backward stable: errors ~ machine epsilon times the matrix norm (and its
-    # condition). 1e-8 relative to the product norm is far above that for random matrices of
-    # order <= 8, and far below any meaningful margin difference.
+    # Eigenvalues are backward stable: the error is ~ machine epsilon times the matrix norm,
+    # amplified by the eigenvalue condition number. Random Gaussian matrices of order <= 8 are
+    # well conditioned, so 1e-8 relative to the product norm leaves a wide margin; it is still
+    # far below any meaningful margin difference.
     scale = 1.0 + np.linalg.norm(g.values, axis=(1, 2)) * np.linalg.norm(h.values, axis=(1, 2))
     np.testing.assert_array_less(np.abs(rho_zone - rho_lobe), 1e-8 * scale)
 

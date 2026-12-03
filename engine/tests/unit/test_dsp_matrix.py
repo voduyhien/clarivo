@@ -9,7 +9,7 @@ import pytest
 from clarivo.domain.channels import ZoneId
 from clarivo.domain.devices import LobeId
 from clarivo.model.dsp_matrix import Crosspoint, DspMatrixSettings, lobe_to_zone
-from clarivo.model.errors import InvalidDspParameterError
+from clarivo.model.errors import InvalidDspParameterError, InvalidMatrixError
 
 FS_HZ = 48_000.0
 N_FFT = 1_024
@@ -108,3 +108,11 @@ class TestValidation:
     def test_invalid_settings_are_rejected(self, kwargs: dict[str, object]) -> None:
         with pytest.raises(InvalidDspParameterError):
             DspMatrixSettings(crosspoints={}, **kwargs)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "freqs", [np.zeros((2, 2)), np.array([]), np.array([100.0, 50.0]), np.array([-1.0, 1.0])]
+    )
+    def test_invalid_frequency_axis_is_rejected(self, freqs: np.ndarray) -> None:
+        settings = DspMatrixSettings(crosspoints={(Z1, L1): Crosspoint(level_db=0.0, delay_ms=1.0)})
+        with pytest.raises(InvalidMatrixError):
+            lobe_to_zone(settings, zone_ids=(Z1, Z2), lobe_ids=(L1, L2), freqs_hz=freqs)
