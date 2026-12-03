@@ -231,7 +231,7 @@ class _RowOptions:
     rise_per_row: Length
     base_height: Length
 
-    def check(self) -> None:
+    def __post_init__(self) -> None:
         _require_count(self.rows, "rows")
         _require_count(self.seats_per_row, "seats_per_row")
         _require_positive(self.seat_pitch, "seat_pitch")
@@ -285,7 +285,6 @@ def seat_rows_straight(
         InvalidLayoutError: If a count is < 1, a spacing is not positive or the rise is negative.
     """
     options = _RowOptions(rows, seats_per_row, seat_pitch, row_spacing, rise_per_row, base_height)
-    options.check()
     pitch_m, spacing_m = seat_pitch.value_m, row_spacing.value_m
     half_width_m = seats_per_row * pitch_m / 2
     facing = Angle.from_deg(90.0) + origin.rotation
@@ -358,7 +357,6 @@ def seat_rows_arc(
             row would wrap all the way round, or the first step would reach the centre.
     """
     options = _RowOptions(rows, seats_per_row, seat_pitch, row_spacing, rise_per_row, base_height)
-    options.check()
     _require_positive(first_row_radius, "first_row_radius")
     pitch_m, spacing_m, radius_m = seat_pitch.value_m, row_spacing.value_m, first_row_radius.value_m
     half_span_rad = seats_per_row * pitch_m / (2 * radius_m)
