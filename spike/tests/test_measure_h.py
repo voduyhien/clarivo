@@ -66,18 +66,18 @@ def test_h_matches_the_simulated_path_in_third_octaves(
 ) -> None:
     # The true IR is zero-padded to the measured IR length so both band means use the same bins
     # (a band mean over a different bin grid of a comb-like response differs by up to 0.12 dB).
-    # On the same grid the worst deviation over all runs and channels is 0.027 dB (the -80 dBFS
-    # noise in the weakest bands); 0.1 dB keeps an almost 4x margin.
+    # On the same grid the worst deviation over all runs and channels is 0.004 dB (the -80 dBFS
+    # noise in the weakest bands); 0.05 dB keeps a 10x margin.
     results, bench, _ = measured
     bands = third_octave_bands(200.0, 8_000.0)
     for zone in results:
         for run in zone.runs:
-            n = run.linear_ir.shape[0]
+            n = 2 * (run.freqs_hz.size - 1)  # the recording length (even)
             for k, name in enumerate(run.channel_names):
                 true_values = np.fft.rfft(bench.acoustic_ir(zone.zone, name), n=n)
                 expected = band_levels_db(true_values.astype(np.complex128), run.freqs_hz, bands)
                 got = band_levels_db(run.values[:, k], run.freqs_hz, bands)
-                np.testing.assert_allclose(got, expected, atol=0.1)
+                np.testing.assert_allclose(got, expected, atol=0.05)
 
 
 def test_files_are_written_and_readable(

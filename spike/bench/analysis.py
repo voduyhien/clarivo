@@ -5,6 +5,12 @@ DVS -> Tesira Dante path and the loopback block drop out (ADR-0010, B17). The ci
 then cut before the region where the sweep's harmonic distortion products land (Farina 2000:
 the k-th harmonic IR appears ``L·ln k`` before the linear one, i.e. at the end of the circular
 IR), and the linear part alone gives H(f), the delay and the peak-to-noise ratio.
+
+The cut keeps a window just before time 0 (the end of the circular IR): the regularisation is
+a zero-phase band-pass around the sweep band, so the IR rings before its main peak, at the
+lowest frequencies for a long time. On the simulated bench, cutting that pre-ringing biased the
+band levels below 500 Hz by up to 0.34 dB. The window is half the distance to the 2nd harmonic,
+which lies ``L·ln 2`` before time 0, so the harmonics stay outside it.
 """
 
 from __future__ import annotations
@@ -32,6 +38,9 @@ from clarivo.dsp.transfer import Regularisation, impulse_response, transfer_func
 # before the linear IR; higher orders of a loudspeaker at measurement level are far below the
 # noise floor.
 HARMONIC_GUARD_ORDER: Final = 5
+# Share of the gap between time 0 and the 2nd harmonic (L·ln 2) kept before time 0 as linear
+# pre-ringing: the middle of the gap, as far as possible from both.
+PRE_RINGING_SHARE: Final = 0.5
 # A recording peak at or above this level is reported as possible clipping.
 CLIP_WARNING_DBFS: Final = -1.0
 
@@ -43,8 +52,9 @@ class RunAnalysis:
     Attributes:
         channel_names: Measured channels (loopback excluded).
         freqs_hz: Frequency axis of ``values``.
-        values: H(f) of the linear IR, complex FS/FS ratio against the loopback.
-        linear_ir: Linear part of each IR, time 0 = loopback.
+        values: H(f) of the linear IR (harmonic region zeroed, full circular length), complex
+            FS/FS ratio against the loopback.
+        linear_ir: Causal linear part of each IR, time 0 = loopback (saved as WAV).
         delay_s: Delay of each channel after the loopback (IR peak, decision 1.1-Q4).
         pnr_db: Peak-to-noise ratio of each linear IR.
         peak_dbfs: Peak of each raw recording, loopback first then ``channel_names``.
@@ -62,13 +72,25 @@ class RunAnalysis:
 
 
 def linear_ir_length(n_samples: int, sweep: ExponentialSweep) -> int:
-    """Samples of the circular IR kept as linear response (before the harmonic region)."""
+    """Samples of the circular IR kept as causal linear response (before the harmonic region)."""
     guard = math.ceil(sweep.rate_s * math.log(HARMONIC_GUARD_ORDER) * sweep.fs_hz)
     n_linear = n_samples - guard
     if n_linear <= 0:
         msg = "recording too short to separate the linear IR from the harmonics"
         raise ValueError(msg)
     return n_linear
+
+
+def pre_ringing_length(sweep: ExponentialSweep) -> int:
+    """Samples before time 0 (end of the circular IR) kept as part of the linear response."""
+    return math.floor(PRE_RINGING_SHARE * sweep.rate_s * math.log(2.0) * sweep.fs_hz)
+
+
+def window_linear(ir: NDArray[np.float64], n_linear: int, n_pre: int) -> NDArray[np.float64]:
+    """Zero the harmonic region of a circular IR, keeping ``n_pre`` samples before time 0."""
+    windowed = ir.copy()
+    windowed[n_linear : ir.shape[0] - n_pre] = 0.0
+    return windowed
 
 
 def analyse_run(
@@ -97,24 +119,28 @@ def analyse_run(
     measured = recording[:, 1:]
     n_linear = linear_ir_length(recording.shape[0], sweep)
 
-    ir = impulse_response(transfer_function(measured, loopback, fs, regularisation))[:n_linear]
-    loopback_ir = impulse_response(transfer_function(loopback, played, fs, regularisation))
+    full_ir = impulse_response(transfer_function(measured, loopback, fs, regularisation))
+    n_pre = pre_ringing_length(sweep)
+    ir = window_linear(full_ir, n_linear, n_pre)
+    loopback_ir = window_linear(
+        impulse_response(transfer_function(loopback, played, fs, regularisation)), n_linear, n_pre
+    )
 
     values: NDArray[np.complex128] = np.fft.rfft(ir, axis=0)
     return RunAnalysis(
         channel_names=channel_names,
-        freqs_hz=np.fft.rfftfreq(n_linear, d=1.0 / fs),
+        freqs_hz=np.fft.rfftfreq(ir.shape[0], d=1.0 / fs),
         values=values,
-        linear_ir=ir,
+        linear_ir=full_ir[:n_linear],
         delay_s=np.array([estimate_delay_s(ir[:, k], fs) for k in range(ir.shape[1])]),
         pnr_db=np.array(
             [
-                ir_peak_to_noise_db(ir[:, k], fs_hz=fs, noise_window_s=noise_window_s)
+                ir_peak_to_noise_db(full_ir[:n_linear, k], fs_hz=fs, noise_window_s=noise_window_s)
                 for k in range(ir.shape[1])
             ]
         ),
         peak_dbfs=peak_dbfs(recording),
-        loopback_delay_s=estimate_delay_s(loopback_ir[:n_linear, 0], fs),
+        loopback_delay_s=estimate_delay_s(loopback_ir[:, 0], fs),
     )
 
 
