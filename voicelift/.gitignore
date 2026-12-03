@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+.hypothesis/
+
+# Node / UI
+node_modules/
+ui/dist/
+app/src-tauri/target/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Secrets — never commit
+.env
+.env.*
+*.pem
+*.key
+
+# Customer data and local measurement projects — never commit
+*.vlproj/
+*.vlproj.zip
+measurements/
+bench-data/
+
+# Claude Code local settings
+.claude/settings.local.json

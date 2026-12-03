@@ -1,0 +1,75 @@
+# Phase 0 — Nền móng
+
+**Mục tiêu:** repo chạy được, CI xanh, kiến trúc được ép tự động, domain model và đơn vị đo chuẩn.
+**Tag khi qua cổng:** `v0.0-foundation`
+
+## Anh tự làm trước
+- Tạo repo GitHub và đẩy bộ khung này lên (xem `docs/HUONG-DAN-GIT-GITHUB.md`).
+- Cài `uv` (`brew install uv`), `gh` (`brew install gh`), Claude Code.
+
+## 0.1 — Claude đọc và hiểu dự án
+```
+Đọc CLAUDE.md, toàn bộ docs/adr/, docs/spec/00-overview.md, docs/spec/tesira-template.md,
+docs/spec/device-protocols.md và docs/phases/phase-0-foundation.md.
+CHƯA viết code. Hãy:
+1. Tóm tắt lại bằng tiếng Việt: sản phẩm, kiến trúc, quy tắc quan trọng nhất.
+2. Liệt kê những điểm chưa rõ hoặc mâu thuẫn trong tài liệu.
+3. Đề xuất bổ sung cho CLAUDE.md nếu thấy thiếu (chỉ đề xuất, không sửa).
+```
+
+## 0.2 — Khung engine
+```
+/task 0.2
+Tạo khung package engine/src/clarivo theo CLAUDE.md §2: domain, dsp, model, ports,
+application, adapters (với các package con audio_dvs, tesira_ttp, shure_mxa, sqlite_repo, sim),
+api, cli, bootstrap.py. Mỗi package có __init__.py và docstring mô tả trách nhiệm; thêm py.typed.
+Tạo tests/ với các thư mục unit, property, contract, integration, hardware và conftest.py.
+Viết 1 smoke test. Đảm bảo `make check` xanh (ruff, mypy strict, lint-imports, pytest).
+Viết thêm một test chứng minh import-linter bắt được vi phạm (vd chạy lint-imports trên một
+module tạm vi phạm trong thư mục tmp, hoặc mô tả cách kiểm tay nếu không làm được tự động).
+```
+
+## 0.3 — Đơn vị đo và hình học
+```
+/task 0.3
+Trong domain/, viết value object theo ADR-0004:
+- Length (lưu mét; from_m, from_ft, from_ft_in; to_m, to_ft, to_ft_in; cộng/trừ/so sánh;
+  format hiển thị theo UnitSystem METRIC | IMPERIAL với độ chính xác cấu hình được).
+- Point3D (x, y, z là Length; distance_to), Angle (độ, chuẩn hoá), Vector hướng chiếu.
+Test trước: unit test + property test (hypothesis) cho round-trip m ↔ ft ↔ ft-in không cộng dồn sai số,
+khoảng cách đối xứng, bất đẳng thức tam giác. Không dùng numpy trong domain.
+```
+
+## 0.4 — Domain model phòng
+```
+/task 0.4
+Trong domain/, viết entity theo docs/spec/00-overview.md §3: Project, Room, Seat, SpeakerZone,
+Speaker, MicArray (MXA920, tối đa 8 CoverageArea), CoverageArea (đa giác 2D + cao độ),
+TalkerPosition (vị trí, cao độ miệng, hướng, mức giọng), MeasurementPoint, ChannelMap
+(coverage → Tesira input, speaker → Tesira output).
+Quy tắc nghiệp vụ có test: N MXA920 trong 1..10, M loa trong 4..40, không trùng kênh input/output,
+coverage area phải thuộc một MicArray, tên ghế duy nhất, tạo dãy ghế theo hàng (thẳng và cung tròn)
+bằng một factory thuần. Số loa/mic đếm từ layout; cảnh báo nếu lệch số theo thiết kế.
+Dùng ID kiểu NewType/UUID; entity bất biến khi hợp lý, thay đổi bằng phương thức trả bản mới.
+```
+
+## 0.5 — CI trên GitHub
+```
+/task 0.5
+Kiểm tra .github/workflows/ci.yml chạy được trên ubuntu, macos, windows với khung hiện tại.
+Sửa nếu cần (không giảm mức nghiêm ngặt). Tạo PR, đợi CI xanh, báo kết quả `gh pr checks`.
+```
+
+## Cổng nghiệm thu
+- [ ] CI xanh trên cả 3 hệ điều hành
+- [ ] `lint-imports` báo đủ 4 contract và bắt được vi phạm có chủ ý
+- [ ] Coverage domain ≥ 90 %
+- [ ] Anh Hiển đọc domain model, thấy khớp với cách anh nghĩ về một phòng voice lift
+- [ ] Chạy `/gate 0`, báo cáo `docs/gates/phase-0-gate.md` kết luận ĐẠT
+
+## Kết thúc
+```
+git switch main && git pull
+git tag -a v0.0-foundation -m "Phase 0 passed"
+git push origin v0.0-foundation
+```
