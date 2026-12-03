@@ -56,7 +56,8 @@ class RunAnalysis:
             FS/FS ratio against the loopback.
         linear_ir: Causal linear part of each IR, time 0 = loopback (saved as WAV).
         delay_s: Delay of each channel after the loopback (IR peak, decision 1.1-Q4).
-        pnr_db: Peak-to-noise ratio of each linear IR.
+        pnr_db: Peak-to-noise ratio of each linear IR; the SNR of the report
+            (PENDING-DECISION(task-1.3, Q3): PNR, or a noise recording per 1/3 octave).
         peak_dbfs: Peak of each raw recording, loopback first then ``channel_names``.
         loopback_delay_s: Delay of the loopback against the played stimulus (DVS round trip).
     """
