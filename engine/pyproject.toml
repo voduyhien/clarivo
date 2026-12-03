@@ -154,3 +154,18 @@ source_modules = ["clarivo.cli"]
 forbidden_modules = ["clarivo.adapters", "clarivo.api"]
 # cli -> bootstrap -> adapters is the intended path, so only direct imports are forbidden.
 allow_indirect_imports = "True"
+
+[[tool.importlinter.contracts]]
+name = "Only the CLI entry point imports clarivo.cli (gate 0 review)"
+type = "forbidden"
+source_modules = [
+    "clarivo.bootstrap",
+    "clarivo.api",
+    "clarivo.adapters",
+    "clarivo.application",
+    "clarivo.ports",
+    "clarivo.model",
+    "clarivo.dsp",
+    "clarivo.domain",
+]
+forbidden_modules = ["clarivo.cli"]

@@ -64,6 +64,12 @@ VIOLATIONS = (
         module_path="cli/_violation.py",
         source="import clarivo.adapters\n",
     ),
+    Violation(
+        case_id="nothing-imports-cli",
+        contract_name="Only the CLI entry point imports clarivo.cli (gate 0 review)",
+        module_path="domain/_violation.py",
+        source="import clarivo.cli\n",
+    ),
 )
 
 
