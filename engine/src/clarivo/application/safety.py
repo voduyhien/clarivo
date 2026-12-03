@@ -8,8 +8,10 @@ Levels are **peak** dBFS of the digital stimulus sent from the PC (DVS). The gua
 the gain stages after that point (Tesira ``CL_MeasRouter``, ``CL_SpkLevel``, amplifiers), so these
 ceilings are the first line of protection, not a guarantee of acoustic level.
 
-Values still awaiting the product owner's decision carry the marker ``PENDING-DECISION(task-1.0)``
-(search for it); they are listed in the task 1.0 pull request.
+The default values were decided by the product owner on 2026-12-03 (questions 1.0-Q1..Q4 and
+1.0-B1 in ``docs/decisions/2026-12-03-phase1-open-questions.md``). Starting playback from
+silence is not ramped: the sweep's own fade-in does that (1.0-Q3); its level must still be within
+the ceiling.
 """
 
 from __future__ import annotations
@@ -34,15 +36,15 @@ _LOGGER = logging.getLogger(__name__)
 MAX_GAIN_STEP_DB: Final = 3.0
 
 # Lowest level treated as a real signal; ramps up from mute start here.
-# PENDING-DECISION(task-1.0, Q4): proposed as the minimum of a Tesira Level block; not yet
-# verified against Biamp documentation.
+# Decision 1.0-Q4 (2026-12-03): the minimum of a Tesira Level block; to be checked against the Biamp
+# documentation together with the TTP commands (docs/bench/device-commands-1.3.md).
 SILENCE_FLOOR_DBFS: Final = -100.0
 
 # Digital full scale; no ceiling may be above it.
 FULL_SCALE_DBFS: Final = 0.0
 
 # Default peak ceilings per output path.
-# PENDING-DECISION(task-1.0, Q1): proposed values.
+# Decision 1.0-Q1 (2026-12-03).
 # Zone stimulus goes through the real speaker chain; the electrical G test path still reaches the
 # speakers via CL_ZoneSum; the talker simulator is a small single driver (B15).
 DEFAULT_ZONE_STIMULUS_CEILING_DBFS: Final = -12.0
@@ -51,12 +53,12 @@ DEFAULT_TALKER_SIMULATOR_CEILING_DBFS: Final = -20.0
 
 # Acoustic ceiling of the talker simulator, 10 dB above the default sweep level of 75 dBA at 1 m
 # (B15). Applies only once the simulator's sensitivity is calibrated.
-# PENDING-DECISION(task-1.0, Q2): proposed value; weighting and reference signal also pending.
+# Decision 1.0-Q2 (2026-12-03): dBA; sensitivity is dBA Leq of the Clarivo sweep at 0 dBFS peak.
 MAX_TALKER_LEVEL_DBA_AT_1M: Final = 85.0
 
 # Suggested pause between ramp steps for whoever executes a ramp plan. Nothing enforces it yet;
 # the ramp executor arrives with Phase 2.3. 50 ms per 3 dB keeps a 20 dB change under 0.5 s.
-# PENDING-DECISION(task-1.0, Q4): proposed value.
+# Decision 1.0-Q4 (2026-12-03).
 RAMP_STEP_INTERVAL_MS: Final = 50.0
 
 # Largest change plan_ramp accepts. No physical gain or level change exceeds ~200 dB (the whole
@@ -187,11 +189,9 @@ class OutputCeilings:
 
         Args:
             sensitivity_dba_at_1m_per_dbfs: A-weighted Leq in dBA at 1 m on axis, measured over
-                the calibration stimulus played at 0 dBFS **peak**, so that
+                the Clarivo sweep played at 0 dBFS **peak** (decision 1.0-Q2), so that
                 ``level_dba_at_1m = sensitivity + level_dbfs`` for that same stimulus. Other
-                signals differ by their crest factor and spectrum. B15 states sensitivity in
-                unweighted dB SPL; the weighting and reference signal are
-                PENDING-DECISION(task-1.0, Q2).
+                signals differ by their crest factor and spectrum.
 
         Returns:
             New ceilings; the other paths are unchanged.
@@ -338,8 +338,8 @@ class SafetyGuard:
         """Authorise a level change on a path and plan its ramp.
 
         Both the current and the target level must be within the ceiling, so every returned level
-        is too (task 1.0 acceptance). Ramping down from above the ceiling is therefore refused;
-        whether it should instead be allowed is PENDING-DECISION(task-1.0, B1). Ramps up from mute
+        is too (task 1.0 acceptance). Ramping down from above the ceiling is therefore refused
+        (decision 1.0-B1); the caller mutes or handles it separately. Ramps up from mute
         start at ``SILENCE_FLOOR_DBFS``. The executor checks ``is_tripped()`` before each step.
 
         Args:

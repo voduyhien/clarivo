@@ -87,7 +87,7 @@ class TestPlanLevelChange:
     def test_current_level_above_ceiling_is_refused(self) -> None:
         # Task 1.0 acceptance: every level the guard returns is <= the ceiling. A ramp down from
         # above the ceiling would return such levels, so it is refused.
-        # PENDING-DECISION(task-1.0, B1): allow a ramp down instead?
+        # Decision 1.0-B1 (2026-12-03): refuse.
         with pytest.raises(LevelAboveCeilingError, match="current"):
             SafetyGuard().plan_level_change(OutputPath.TALKER_SIMULATOR, -10.0, -30.0)
 
