@@ -1,8 +1,8 @@
 # Phase 1 — Chứng minh trên bàn thử ⚠️ (cổng đi / dừng)
 
-**Mục tiêu:** trả lời sớm nhất, rẻ nhất câu hỏi quyết định cả sản phẩm: *mô hình L = H·G có dự đoán đúng
+**Mục tiêu:** trả lời sớm nhất, rẻ nhất câu hỏi quyết định cả sản phẩm: *mô hình vòng hở L_z = G·H có dự đoán đúng
 ngưỡng hồi tiếp của MXA920 + Tesira thật không?* Chưa cần giao diện, chưa cần kiến trúc đầy đủ.
-**Tag:** `v0.1-bench-proof` · **Phụ thuộc:** Phase 0 · **ADR:** 0009, 0010, 0013
+**Tag:** `v0.1-bench-proof` · **Phụ thuộc:** Phase 0 · **ADR:** 0009, 0010, 0013, 0016
 
 ## Anh tự làm trước
 - Bàn thử: 1 Tesira, 1 MXA920 (**Steerable Coverage**, 4–8 lobe), 4–8 loa chia ≥ 2 zone, M23 vào analog input,
@@ -10,6 +10,20 @@ ngưỡng hồi tiếp của MXA920 + Tesira thật không?* Chưa cần giao di
 - File Tesira tối giản theo `docs/spec/tesira-template.md` (Matrix Mixer with Delay, router đo, loopback).
 - Tra tài liệu chính thức, điền các lệnh cần dùng vào `docs/spec/device-protocols.md` và đổi sang VERIFIED.
 - Viết `docs/bench/bench-setup.md`: sơ đồ, khoảng cách, model loa, ảnh.
+- Loa giả người nói: loa một driver ≤ 100 mm, đặt đúng cao độ miệng, quay theo `facing` (quyết định B15).
+
+## 1.0 — SafetyGuard tối thiểu (code thật, có test, nằm trong src/) — làm trước 1.3
+```
+/task 1.0
+Trong application/: SafetyGuard tối thiểu, logic thuần, đồng bộ (ADR-0016, quyết định A1):
+- Giới hạn mức: mức phát tối đa theo từng đường ra (dBFS), gồm trần riêng cho loa giả người nói (sweep mặc định 75 dBA @ 1 m,
+  quyết định B15); vượt trần → từ chối, không tự hạ. Giới hạn là hằng số có tên; giá trị chốt với anh Hiển trong plan.
+- Ramp: mọi thay đổi gain > 3 dB được tách thành chuỗi bước có ramp; hàm trả kế hoạch ramp, không tự phát âm.
+- E-STOP: `trip()` an toàn luồng (`threading.Event`), `is_tripped()`; sau khi trip chỉ mở lại bằng thao tác reset rõ ràng.
+Không dùng ports, không I/O. Test trước (unit + property): không bao giờ có bước > 3 dB; mọi mức trả ra ≤ trần;
+trip từ luồng khác được thấy ngay ở lần kiểm kế tiếp. Coverage application ≥ 90 %.
+Phase 2.3 mở rộng (dò hồi tiếp, tích hợp ports). Mọi script phát âm trong spike/ phải dùng SafetyGuard này.
+```
 
 ## 1.1 — DSP tối thiểu (code thật, có test, nằm trong src/)
 ```
@@ -22,18 +36,23 @@ mic/loopback có regularization, ước lượng trễ sub-sample. TDD với tí
 ## 1.2 — Toán vòng hở tối thiểu (code thật, có test)
 ```
 /task 1.2
-Trong model/: dựng G(f) từ gain + delay điểm giao; L = H·G; biên ổn định theo tần số = −20·log10 ρ(L);
-tần số nguy hiểm nhất; regeneration ‖(I−L)⁻¹‖. Test: 1×1 khớp vòng đơn; ma trận hạng 1 có nghiệm giải tích;
+Trong model/: dựng G(f) từ gain + delay điểm giao (+ độ trễ chung của Tesira/Dante); quy ước ma trận theo CLAUDE.md §1
+(hàng = đích, cột = nguồn; G là zone × lobe, H là lobe × zone). L_z = G·H (K × K); biên ổn định theo tần số = −20·log10 ρ(L_z);
+tần số nguy hiểm nhất; regeneration = 20·log10 σ_max((I − G·H)⁻¹), kèm −20·log10(1 − ρ) để tham khảo.
+Test thêm: ρ(G·H) = ρ(H·G). Test: 1×1 khớp vòng đơn; ma trận hạng 1 có nghiệm giải tích;
 bất biến khi hoán vị kênh; đổi delay không đổi biên của hệ 1×1 nhưng đổi được biên của hệ nhiều kênh.
 ```
 
 ## 1.3 — Script đo trên bàn (spike/, không cần kiến trúc)
 ```
 /task 1.3
-Trong spike/: script dùng sounddevice mở DVS, phát sweep qua router đo tới từng zone, thu đồng thời mọi lobe +
-loopback, lưu IR (WAV float32) và H(f) (npz). Tesira và MXA920 điều khiển bằng tay hoặc bằng vài lệnh TTP đã VERIFIED.
+Trong spike/ (được import clarivo.*; mọi lần phát đi qua SafetyGuard của 1.0, hỏi trước khi phát, kiểm cờ E-STOP ở mỗi block
+và phát im lặng khi đã trip; có phím E-STOP gọi trip()): script dùng sounddevice mở DVS, phát sweep qua router đo tới từng zone, thu đồng thời mọi lobe +
+loopback (lobe thu trực tiếp từ Dante của MXA920 vào DVS; mỗi lô ≤ 62 lobe vì lobe + loopback + M23 ≤ 64 kênh), lưu IR (WAV float32) và H(f) (npz). Tesira và MXA920 điều khiển bằng tay hoặc bằng vài lệnh TTP đã VERIFIED.
 In báo cáo: trễ hệ thống, SNR từng kênh, độ lặp lại giữa 3 lần đo liên tiếp (dB, theo 1/3 octave và băng hẹp).
-Giới hạn mức phát cứng trong script; hỏi trước khi phát.
+Đo thêm đường thử điện của G (quyết định B17): kích thích DVS → `CL_GTestIn` (thay một kênh lobe) → nhánh voice lift → `CL_ZoneSum_<k>`
+→ `CL_GTestTap` → DVS, so với loopback: ra độ trễ nhận Dante + xử lý Tesira (hằng số), và kiểm một lần rằng G tính từ thông số
+đọc qua TTP khớp G đo bằng đường điện.
 ```
 
 ## 1.4 — Khảo sát MXA920
@@ -56,8 +75,9 @@ Xuất docs/bench/validation-<ngày>.md (bảng + PNG). Nếu lệch > 2 dB: ph�
 ## 1.6 — Thử vòng kín tại ghế (nếu 1.5 đạt)
 ```
 /task 1.6
-Đo D, M (loa giả), S tại 3–4 điểm ghế; dự đoán T = D + S·G·(I − H·G)⁻¹·M; bật voice lift và đo T thật.
+Đo D, M (loa giả), S tại 3–4 điểm ghế; dự đoán T = D + S·(I − G·H)⁻¹·G·M; bật voice lift và đo T thật.
 So sánh mức theo 1/3 octave và IR (thời điểm, mức các lần tới). Báo cáo sai lệch.
+So nhanh loa giả với người thật nói tại cùng vị trí (quyết định B15): ghi chênh lệch D và M như bất định đã biết của loa giả.
 ```
 
 ## Cổng nghiệm thu (QUYẾT ĐỊNH ĐI TIẾP)
@@ -65,5 +85,8 @@ So sánh mức theo 1/3 octave và IR (thời điểm, mức các lần tới). 
 - [ ] **Ngưỡng hồi tiếp: dự đoán lệch thực tế ≤ 2 dB, đúng tần số (±1/12 octave), ở cả 3 cấu hình**
 - [ ] Vòng kín tại ghế: mức 1/3 octave lệch ≤ 2 dB trong 250 Hz–4 kHz
 - [ ] Đã chốt: tên attribute delay điểm giao, tài nguyên DSP, có dùng `CL_Gate` hay không, độ trễ tổng
+- [ ] Đã đo độ trễ nền MXA920 + Dante + Tesira và độ trễ trong G (đường thử điện `CL_GTestIn` → `CL_GTestTap`); G tính khớp G đo (B17)
+- [ ] Đã xác minh Tesira cho mở thêm một kết nối TTP riêng cho an toàn song song với kết nối lệnh thường (ADR-0016)
+- [ ] SafetyGuard 1.0 được mọi script phát âm trong spike/ sử dụng
 - [ ] Không đạt → viết ADR phân tích và đổi hướng trước khi làm Phase 2
 - [ ] `/gate 1` kết luận ĐẠT

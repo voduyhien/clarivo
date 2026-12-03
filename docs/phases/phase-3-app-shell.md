@@ -21,8 +21,11 @@ Anh Hiển duyệt mockup trước khi sang 3.3.
 /task 3.2
 adapters/sqlite_repo theo ADR-0008 (thư mục .clarivo: SQLite + ir/*.wav + snapshots), migration, ghi nguyên tử, xuất/nhập zip.
 Session + StalenessTracker (dời loa/lobe/zone → số liệu liên quan cần đo lại). Workflow state machine 9 bước.
-Undo/redo (command pattern) + tự động lưu. api/: WebSocket JSON-RPC + sự kiện tiến trình + E-STOP ưu tiên cao nhất (< 100 ms),
-ghép nối LAN bằng mã PIN; sinh JSON Schema cho UI.
+Undo/redo (command pattern) + tự động lưu. api/ theo ADR-0016: asyncio; mỗi use case chạy trong một worker thread, sự kiện tiến trình
+đẩy về vòng lặp asyncio; WebSocket JSON-RPC + sự kiện tiến trình; E-STOP ưu tiên cao nhất, gọi thẳng `SafetyGuard.trip()` không xếp hàng
+sau việc khác (kích thích im ≤ 50 ms, lệnh mute Tesira gửi đi ≤ 100 ms kể từ lúc bấm). Mặc định bind 127.0.0.1; chế độ LAN bật rõ ràng,
+ghép nối bằng mã PIN, không log mã; client iPad chỉ được E-STOP, bấm Đo, xem kết quả — không đổi mức, áp thiết kế hay chạy ring-out.
+Sinh JSON Schema cho UI.
 ```
 
 ## 3.3 — Khung UI
