@@ -111,3 +111,41 @@ class TestValidation:
         data["g_test"]["crosspoint_delays_ms"] = [-1.0]
         with pytest.raises(ConfigError, match="delay"):
             parse_config(data, guard=SafetyGuard())
+
+
+class TestCrossChecks:
+    def test_g_test_branch_gain_above_limit_is_refused(self) -> None:
+        # input 0 + crosspoint -6 + master 0 + zone 0 = -6 dB in the example; +10 dB input -> +4.
+        data = _data()
+        data["g_test"]["input_gain_db"] = 10.0
+        with pytest.raises(ConfigError, match="branch gain"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_report_band_outside_the_sweep_is_refused(self) -> None:
+        data = _data()
+        data["measurement"]["report_band_hz"] = [10.0, 8_000.0]
+        with pytest.raises(ConfigError, match="sweep band"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_compare_band_outside_the_sweep_is_refused(self) -> None:
+        data = _data()
+        data["g_test"]["compare_band_hz"] = [125.0, 22_000.0]
+        with pytest.raises(ConfigError, match="sweep band"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_block_frames_must_be_positive(self) -> None:
+        data = _data()
+        data["device"]["block_frames"] = 0
+        with pytest.raises(ConfigError, match="block_frames"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_noise_window_must_follow_the_room_decay(self) -> None:
+        # 5 s sweep + 3 s tail: linear IR 5.83 s, so a 3 s noise window would start at 2.83 s,
+        # before the 3 s room decay ends.
+        data = _data()
+        data["measurement"]["noise_window_s"] = 3.0
+        with pytest.raises(ConfigError, match="noise window"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_dante_latency_is_read_in_seconds(self) -> None:
+        assert parse_config(_data(), guard=SafetyGuard()).dante_latency_s == pytest.approx(0.001)

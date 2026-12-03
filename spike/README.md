@@ -28,15 +28,25 @@ uv run --project ../engine python -m bench measure-g --config bench.local.toml  
 - **Điều khiển thiết bị bằng tay:** lệnh TTP chưa VERIFIED, nên script không gửi lệnh nào tới Tesira hay MXA920. Script in hướng dẫn
   (chọn zone trên `CL_MeasRouter`, mute `CL_Master`…) rồi chờ Enter.
 - **Hỏi trước khi phát:** mỗi zone (hoặc mỗi giá trị delay ở `measure-g`) đều hỏi `[y/N]`. Chỉ `y` mới phát.
-- **E-STOP:** trong lúc phát, nhấn Enter (macOS) hoặc phím bất kỳ (Windows), hoặc Ctrl+C.
-  - Kích thích im ngay ở block âm thanh kế tiếp: ≤ 21 ms với block 1024 @ 48 kHz.
-  - Script từ chối mở stream nếu block + độ trễ ra của thiết bị > 50 ms (ADR-0016).
-  - Chưa có kết nối TTP an toàn, nên script in **"MUTE CL_Master BẰNG TAY"**: anh phải mute trên Tesira.
+- **E-STOP:** trong lúc phát, nhấn Enter (macOS), phím bất kỳ (Windows), hoặc Ctrl+C.
+  - Kích thích từ DVS im ngay ở block âm thanh kế tiếp.
+  - Ngân sách tính từ lúc bấm phím tới lúc loa im (ADR-0016): chu kỳ đọc phím 10 ms + trễ Dante DVS -> Tesira (`dante_latency_ms`)
+    + một block (21,3 ms với 1024 @ 48 kHz) + độ trễ ra của thiết bị. Tổng > 50 ms thì script từ chối mở stream.
+  - Chưa có kết nối TTP an toàn, nên script in hướng dẫn làm bằng tay trên Tesira. Với `measure-h`: bỏ chọn `CL_MeasRouter`
+    (mute `CL_Master` **không** làm im đường đo này, vì kích thích vào sau `CL_Master`). Với `measure-g`: mute `CL_Master`.
+  - Gặp lỗi bất kỳ (mất DVS, thiết bị báo mất mẫu, stream treo quá thời lượng + 5 s…), script cũng in hướng dẫn đó rồi báo lỗi.
+- **Đường thử G** (`measure-g`): tổng gain nhánh (InGain + điểm giao + Master + ZoneLevel) phải ≤ 0 dB, vì tín hiệu thử vẫn ra loa.
 - **Kết quả** nằm trong `output_dir/<ngày-giờ>-<lệnh>/`:
-  - `<zone>_run<k>.wav`: IR tuyến tính, float32, mỗi kênh một cột (M23 rồi tới các lobe), thời điểm 0 = loopback;
-  - `<zone>_run<k>.npz`: `freqs_hz`, `values` (H phức so với loopback), `channel_names`, `delay_s`, `metadata`;
+  - `<zone>_run<k>.wav`: IR tuyến tính, float32, mỗi kênh một cột (M23 rồi tới các lobe). File bắt đầu bằng đoạn "pre-ringing"
+    trước thời điểm 0; thời điểm 0 (= loopback) nằm ở mẫu `time_zero_sample` ghi trong npz;
+  - `<zone>_run<k>.npz`: `freqs_hz`, `values` (H phức so với loopback), `channel_names`, `delay_s`, `time_zero_sample`,
+    `metadata`;
   - `report.md`: trễ hệ thống, PNR, mức đỉnh bản ghi, độ lặp giữa các lần đo (1/3 octave và băng hẹp, lớn nhất / P95).
   Dữ liệu nằm ngoài repo. Anh chọn báo cáo nào đưa vào `docs/bench/`.
+
+Giới hạn đã biết của phân tích:
+- Hài tới bậc 20 được cắt khỏi H và khỏi cửa sổ nhiễu dùng cho PNR. Hài bậc cao hơn được giả định nằm dưới nền nhiễu.
+- Phòng vang (RT60 ≥ 1 s) nên dùng sweep dài: đuôi vang của hài bậc 2 có thể lấn vào đoạn pre-ringing.
 
 Phần toán dùng lại nằm trong `engine/src/clarivo/dsp/` (`bands`, `quality`, `sweep`, `transfer`, `delay`), có test. `spike/bench`
 chỉ điều phối và có test riêng: `make spike`, nằm trong `make check`.

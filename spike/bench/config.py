@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from bench.analysis import linear_ir_length
 from clarivo.application import OutputPath, SafetyGuard
 from clarivo.dsp.errors import DspError
 from clarivo.dsp.sweep import ExponentialSweep
@@ -22,6 +23,11 @@ from clarivo.dsp.sweep import ExponentialSweep
 MAX_DVS_CHANNELS: Final = 64
 # Repeatability needs at least two runs; the phase file asks for three.
 MIN_REPEATS: Final = 2
+# PENDING-DECISION(task-1.3, Q8): largest total gain of the voice-lift branch during the G test
+# (input + crosspoint + master + zone level). The G test plays through the zone's loudspeakers
+# with CL_Master open; 0 dB keeps the Tesira side from raising the DVS level the guard allowed.
+MAX_G_TEST_BRANCH_GAIN_DB: Final = 0.0
+_MS_PER_S: Final = 1e3
 
 
 class ConfigError(ValueError):
@@ -49,6 +55,11 @@ class GTestSettings:
     zone_level_db: float
     compare_band_hz: tuple[float, float]
 
+    @property
+    def branch_gain_db(self) -> float:
+        """Total gain of the tested branch: input + crosspoint + master + zone level."""
+        return self.input_gain_db + self.crosspoint_level_db + self.master_db + self.zone_level_db
+
 
 @dataclass(frozen=True, slots=True)
 class BenchConfig:
@@ -57,6 +68,7 @@ class BenchConfig:
     device_name: str
     fs_hz: float
     block_frames: int
+    dante_latency_s: float
     stimulus_output: int
     loopback_input: int
     m23_input: int
@@ -148,6 +160,16 @@ def parse_config(data: dict[str, Any], *, guard: SafetyGuard) -> BenchConfig:
     )
     g_test_dbfs = guard.authorise_level(OutputPath.G_TEST, _number(levels, "g_test_dbfs"))
 
+    block_frames = _value(device, "block_frames", int)
+    if block_frames <= 0:
+        msg = f"block_frames must be > 0, got {block_frames}"
+        raise ConfigError(msg)
+    sweep_band = (sweep.f_start_hz, sweep.f_end_hz)
+    report_band = _band(measurement, "report_band_hz", within=sweep_band)
+    tail_s = _positive(sweep_data, "tail_s")
+    noise_window_s = _positive(measurement, "noise_window_s")
+    _require_noise_window_after_decay(sweep, tail_s=tail_s, noise_window_s=noise_window_s)
+
     n_repeats = _value(measurement, "n_repeats", int)
     if n_repeats < MIN_REPEATS:
         msg = f"n_repeats must be >= {MIN_REPEATS}, got {n_repeats}"
@@ -156,7 +178,8 @@ def parse_config(data: dict[str, Any], *, guard: SafetyGuard) -> BenchConfig:
     return BenchConfig(
         device_name=_value(device, "name", str),
         fs_hz=fs_hz,
-        block_frames=_value(device, "block_frames", int),
+        block_frames=block_frames,
+        dante_latency_s=_positive(device, "dante_latency_ms") / _MS_PER_S,
         stimulus_output=_channel(channels, "stimulus_output"),
         loopback_input=loopback,
         m23_input=m23,
@@ -164,20 +187,38 @@ def parse_config(data: dict[str, Any], *, guard: SafetyGuard) -> BenchConfig:
         lobes=lobes,
         zones=zones,
         sweep=sweep,
-        tail_s=_positive(sweep_data, "tail_s"),
+        tail_s=tail_s,
         zone_stimulus_dbfs=zone_dbfs,
         g_test_dbfs=g_test_dbfs,
         n_repeats=n_repeats,
-        noise_window_s=_positive(measurement, "noise_window_s"),
-        report_band_hz=_band(measurement, "report_band_hz"),
+        noise_window_s=noise_window_s,
+        report_band_hz=report_band,
         output_dir=Path(_value(measurement, "output_dir", str)).expanduser(),
         meas_in_gain_db=_number(measurement, "meas_in_gain_db"),
-        g_test=_g_test(data, lobes=lobes, zones=zones),
+        g_test=_g_test(data, lobes=lobes, zones=zones, sweep_band=sweep_band),
     )
 
 
+def _require_noise_window_after_decay(
+    sweep: ExponentialSweep, *, tail_s: float, noise_window_s: float
+) -> None:
+    """The PNR noise window must start after the room has decayed (``tail_s`` >= 2 x RT60)."""
+    n_samples = round((sweep.duration_s + tail_s) * sweep.fs_hz)
+    linear_s = linear_ir_length(n_samples, sweep) / sweep.fs_hz
+    if linear_s - noise_window_s < tail_s:
+        msg = (
+            f"noise window {noise_window_s} s does not fit after the {tail_s} s room decay in the "
+            f"{linear_s:.2f} s linear IR: lengthen tail_s or shorten noise_window_s"
+        )
+        raise ConfigError(msg)
+
+
 def _g_test(
-    data: dict[str, Any], *, lobes: tuple[LobeChannel, ...], zones: tuple[str, ...]
+    data: dict[str, Any],
+    *,
+    lobes: tuple[LobeChannel, ...],
+    zones: tuple[str, ...],
+    sweep_band: tuple[float, float],
 ) -> GTestSettings | None:
     if "g_test" not in data:
         return None
@@ -194,7 +235,7 @@ def _g_test(
     if not delays or not all(math.isfinite(d) and d >= 0.0 for d in delays):
         msg = "[g_test] crosspoint_delays_ms must be a non-empty list of delays >= 0"
         raise ConfigError(msg)
-    return GTestSettings(
+    settings = GTestSettings(
         lobe=lobe,
         zone=zone,
         input_gain_db=_number(section, "input_gain_db"),
@@ -202,8 +243,15 @@ def _g_test(
         crosspoint_delays_ms=delays,
         master_db=_number(section, "master_db"),
         zone_level_db=_number(section, "zone_level_db"),
-        compare_band_hz=_band(section, "compare_band_hz"),
+        compare_band_hz=_band(section, "compare_band_hz", within=sweep_band),
     )
+    if settings.branch_gain_db > MAX_G_TEST_BRANCH_GAIN_DB:
+        msg = (
+            f"[g_test] branch gain {settings.branch_gain_db:g} dB (input + crosspoint + master + "
+            f"zone) is above {MAX_G_TEST_BRANCH_GAIN_DB:g} dB; refused"
+        )
+        raise ConfigError(msg)
+    return settings
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -251,7 +299,7 @@ def _channel(section: dict[str, Any], key: str) -> int:
     return number - 1
 
 
-def _band(section: dict[str, Any], key: str) -> tuple[float, float]:
+def _band(section: dict[str, Any], key: str, *, within: tuple[float, float]) -> tuple[float, float]:
     values = _value(section, key, list)
     if len(values) != 2:  # noqa: PLR2004 - a band is (low, high)
         msg = f"{key!r} must be [low_hz, high_hz]"
@@ -259,5 +307,8 @@ def _band(section: dict[str, Any], key: str) -> tuple[float, float]:
     low, high = (float(v) for v in values)
     if not (math.isfinite(low) and math.isfinite(high) and 0.0 < low < high):
         msg = f"{key!r} must satisfy 0 < low < high, got {values!r}"
+        raise ConfigError(msg)
+    if low < within[0] or high > within[1]:
+        msg = f"{key!r} {values!r} must lie inside the sweep band {list(within)!r}"
         raise ConfigError(msg)
     return low, high

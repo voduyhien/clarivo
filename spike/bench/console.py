@@ -12,14 +12,27 @@ import select
 import sys
 from typing import Protocol, TextIO
 
-ESTOP_BANNER = (
-    "\n"
-    "############################################################\n"
-    "#  E-STOP: stimulus silenced.                              #\n"
-    "#  MUTE CL_Master ON TESIRA BY HAND NOW.                   #\n"
-    "#  (No TTP safety connection yet: device-commands-1.3 A.)  #\n"
-    "############################################################\n"
-)
+# What to do by hand on Tesira after an E-STOP or an error, per command. There is no TTP safety
+# connection yet (docs/bench/device-commands-1.3.md group A), so the DVS side goes silent by
+# itself and Tesira is put in a safe state by the operator. The H/S stimulus enters at
+# CL_ZoneSum through CL_MeasRouter, after CL_Master, so muting CL_Master does not silence it.
+SAFE_STATE_STEPS = {
+    "measure-h": "Bỏ chọn mọi đầu ra của CL_MeasRouter (hoặc mute CL_SpkLevel của zone đang đo).",
+    "measure-g": "Mute CL_Master, rồi mute CL_GTestTap và cho CL_GTestIn chọn lại lobe.",
+}
+
+
+def safe_state_banner(command: str, *, reason: str) -> str:
+    """Banner shown after an E-STOP or an error: the stimulus is off, Tesira is set by hand."""
+    return (
+        "\n############################################################\n"
+        f"#  {reason}\n"
+        "#  Kích thích từ DVS đã im.\n"
+        "#  TRÊN TESIRA, LÀM BẰNG TAY NGAY:\n"
+        f"#  {SAFE_STATE_STEPS[command]}\n"
+        "#  (Chưa có kết nối TTP an toàn: device-commands-1.3 nhóm A.)\n"
+        "############################################################\n"
+    )
 
 
 class Operator(Protocol):
@@ -81,6 +94,21 @@ class ConsoleOperator:
         return False
 
     def _read(self, prompt: str) -> str:
+        self._discard_typed_ahead()
         self._stdout.write(prompt)
         self._stdout.flush()
         return self._stdin.readline()
+
+    def _discard_typed_ahead(self) -> None:
+        """Drop keys typed before the prompt, so a stray Enter cannot skip an instruction."""
+        if not self._stdin.isatty():
+            return
+        if sys.platform == "win32":
+            import msvcrt  # noqa: PLC0415 - Windows only
+
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+        else:
+            import termios  # noqa: PLC0415 - POSIX only
+
+            termios.tcflush(self._stdin.fileno(), termios.TCIFLUSH)

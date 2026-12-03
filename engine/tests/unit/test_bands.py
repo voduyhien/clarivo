@@ -16,14 +16,14 @@ FREQS_HZ = np.fft.rfftfreq(N_FFT, d=1.0 / FS_HZ)
 
 class TestThirdOctaveBands:
     def test_centres_are_base_ten_exact_midband_frequencies(self) -> None:
-        # IEC 61260-1:2014 §5.2: f_m = 1000 · 10^(n/10) for one-third-octave bands (G = 10^(3/10)).
+        # IEC 61260-1:2014 clause 5: f_m = 1000 · 10^(n/10) for 1/3-octave bands (G = 10^(3/10)).
         bands = third_octave_bands(1_000.0, 2_000.0)
         centres = [b.center_hz for b in bands]
         expected = [1_000.0 * 10 ** (n / 10) for n in range(4)]
         assert centres == pytest.approx(expected, rel=1e-12)
 
     def test_edges_are_a_twentieth_decade_from_the_centre(self) -> None:
-        # IEC 61260-1:2014 §5.4: f_1,2 = f_m · G^(∓1/6) with G = 10^(3/10), i.e. 10^(∓1/20).
+        # IEC 61260-1:2014 clause 5: f_1,2 = f_m · G^(∓1/6) with G = 10^(3/10), i.e. 10^(∓1/20).
         (band,) = third_octave_bands(1_000.0, 1_000.0)
         assert band.lower_hz == pytest.approx(1_000.0 * 10 ** (-1 / 20), rel=1e-12)
         assert band.upper_hz == pytest.approx(1_000.0 * 10 ** (1 / 20), rel=1e-12)

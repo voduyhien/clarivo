@@ -20,11 +20,19 @@ def short_config(guard: SafetyGuard, out_dir: Path, **sweep: float) -> BenchConf
     return parse_config(data, guard=guard)
 
 
-class ScriptedOperator:
-    """Answers confirmations from a script, records what it was told, never presses E-STOP."""
+class UnexpectedConfirmationError(AssertionError):
+    """A script asked for a confirmation the test did not plan: possibly an unasked play."""
 
-    def __init__(self, *, answers: list[bool] | None = None, estop_after_polls: int = -1) -> None:
-        self._answers: Iterator[bool] = iter(answers or [])
+
+class ScriptedOperator:
+    """Answers confirmations from a script and records what it was told.
+
+    Fail-safe: a confirmation beyond the scripted answers raises, so an extra play cannot slip
+    through a test.
+    """
+
+    def __init__(self, *, answers: list[bool], estop_after_polls: int = -1) -> None:
+        self._answers: Iterator[bool] = iter(answers)
         self._estop_after = estop_after_polls
         self._polls = 0
         self.lines: list[str] = []
@@ -38,7 +46,10 @@ class ScriptedOperator:
 
     def confirm(self, question: str) -> bool:
         self.questions.append(question)
-        return next(self._answers, True)
+        try:
+            return next(self._answers)
+        except StopIteration:
+            raise UnexpectedConfirmationError(question) from None
 
     def poll_estop(self) -> bool:
         self._polls += 1

@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from bench.console import ConsoleOperator
+from bench.console import ConsoleOperator, safe_state_banner
 from bench.dvs_io import DeviceNotFoundError, select_device
 
 DEVICES = [
@@ -54,3 +54,14 @@ class TestConsoleOperator:
             writer.flush()
             assert operator.poll_estop() is True
             assert operator.poll_estop() is False
+
+
+class TestSafeStateBanner:
+    def test_measure_h_does_not_rely_on_cl_master(self) -> None:
+        # The H/S stimulus enters after CL_Master (docs/spec/tesira-template.md §1).
+        banner = safe_state_banner("measure-h", reason="E-STOP")
+        assert "CL_MeasRouter" in banner
+        assert "CL_Master" not in banner
+
+    def test_measure_g_mutes_cl_master(self) -> None:
+        assert "Mute CL_Master" in safe_state_banner("measure-g", reason="E-STOP")

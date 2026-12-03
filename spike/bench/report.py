@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Final
 
 import numpy as np
 
@@ -11,7 +12,8 @@ from bench.analysis import CLIP_WARNING_DBFS, repeatability
 from bench.config import BenchConfig
 from bench.measure_h import ZoneResult
 
-_MS_PER_S = 1e3
+_MS_PER_S: Final = 1e3
+_US_PER_S: Final = 1e6
 
 
 def h_report(results: Sequence[ZoneResult], *, config: BenchConfig, started: datetime) -> str:
@@ -60,7 +62,7 @@ def _zone_section(zone: ZoneResult, *, band_hz: tuple[float, float]) -> list[str
         peak = float(np.max(peaks[:, k + 1]))
         lines.append(
             f"| {name} | {np.mean(delays[:, k]) * _MS_PER_S:.3f} "
-            f"| {np.ptp(delays[:, k]) * 1e6:.1f} | {np.min(pnr[:, k]):.1f} | {peak:.1f} "
+            f"| {np.ptp(delays[:, k]) * _US_PER_S:.1f} | {np.min(pnr[:, k]):.1f} | {peak:.1f} "
             f"| {spread.third_octave_max_db[k]:.2f} / {spread.third_octave_p95_db[k]:.2f} "
             f"| {spread.narrow_max_db[k]:.2f} / {spread.narrow_p95_db[k]:.2f} |"
         )

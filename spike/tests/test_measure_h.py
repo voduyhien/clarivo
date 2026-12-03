@@ -30,7 +30,7 @@ def measured(
     results = measure_h(
         config,
         device=bench,
-        operator=ScriptedOperator(),
+        operator=ScriptedOperator(answers=[True, True]),
         guard=guard,
         out_dir=out_dir,
         started=STARTED,
@@ -126,7 +126,7 @@ def test_estop_stops_the_measurement(tmp_path: Path) -> None:
         measure_h(
             config,
             device=bench,
-            operator=ScriptedOperator(estop_after_polls=10),
+            operator=ScriptedOperator(answers=[True], estop_after_polls=10),
             guard=guard,
             out_dir=tmp_path,
             started=STARTED,
@@ -134,3 +134,35 @@ def test_estop_stops_the_measurement(tmp_path: Path) -> None:
     assert guard.is_tripped()
     assert bench.runs == 1
     assert not list(tmp_path.glob("*.npz"))
+
+
+def test_harmonics_stay_out_of_h(tmp_path: Path) -> None:
+    # Loudspeaker y = x + a·x³ with a = 10 at the -20 dBFS peak A = 0.1: the 3rd harmonic is
+    # a·A²/4 = -32 dB below the fundamental, and the fundamental itself rises by
+    # 20·log10(1 + 3/4·a·A²) = 0.63 dB (sin³ = 3/4·sin - 1/4·sin 3). If the harmonic cut works, H
+    # is the room path plus exactly that rise. Measured worst residual over all runs and channels:
+    # 0.016 dB with this 1 s sweep (0.004 dB with 5 s); 0.05 dB keeps a 3x margin.
+    a = 10.0
+    peak = 0.1
+    guard = SafetyGuard()
+    config = short_config(guard, tmp_path)
+    bench = SimulatedBench(config, seed=1, distortion=a)
+    results = measure_h(
+        config,
+        device=bench,
+        operator=ScriptedOperator(answers=[True, True]),
+        guard=guard,
+        out_dir=tmp_path,
+        started=STARTED,
+    )
+    assert results is not None
+    rise_db = 20 * np.log10(1 + 0.75 * a * peak**2)
+    bands = third_octave_bands(200.0, 8_000.0)
+    for zone in results:
+        for run in zone.runs:
+            n = 2 * (run.freqs_hz.size - 1)
+            for k, name in enumerate(run.channel_names):
+                true_values = np.fft.rfft(bench.acoustic_ir(zone.zone, name), n=n)
+                expected = band_levels_db(true_values.astype(np.complex128), run.freqs_hz, bands)
+                got = band_levels_db(run.values[:, k], run.freqs_hz, bands)
+                np.testing.assert_allclose(got, expected + rise_db, atol=0.05)

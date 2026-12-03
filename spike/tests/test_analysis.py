@@ -11,9 +11,9 @@ from clarivo.dsp.sweep import ExponentialSweep
 SWEEP = ExponentialSweep(f_start_hz=20.0, f_end_hz=20_000.0, duration_s=5.0, fs_hz=48_000.0)
 
 
-def test_linear_length_stops_before_the_5th_harmonic() -> None:
+def test_linear_length_stops_before_the_20th_harmonic() -> None:
     # Farina 2000: the k-th harmonic IR starts L·ln k before time 0.
-    guard = math.ceil(SWEEP.rate_s * math.log(5.0) * SWEEP.fs_hz)
+    guard = math.ceil(SWEEP.rate_s * math.log(20.0) * SWEEP.fs_hz)
     assert linear_ir_length(384_000, SWEEP) == 384_000 - guard
 
 

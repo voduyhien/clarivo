@@ -5,7 +5,9 @@
 [device]
 name = "Dante Virtual Soundcard"   # substring of the audio device name
 fs_hz = 48000
-block_frames = 1024                # 21.3 ms at 48 kHz; block + output latency must stay <= 50 ms
+block_frames = 1024                # 21.3 ms at 48 kHz
+dante_latency_ms = 1.0             # receive latency of the DVS -> Tesira flow (Dante Controller)
+# E-STOP budget (ADR-0016): key poll 10 ms + Dante + block + device output latency <= 50 ms.
 
 [channels]
 stimulus_output = 1                # DVS out -> CL_MeasRouter and CL_GTestIn

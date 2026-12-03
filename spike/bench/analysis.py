@@ -10,7 +10,10 @@ The cut keeps a window just before time 0 (the end of the circular IR): the regu
 a zero-phase band-pass around the sweep band, so the IR rings before its main peak, at the
 lowest frequencies for a long time. On the simulated bench, cutting that pre-ringing biased the
 band levels below 500 Hz by up to 0.34 dB. The window is half the distance to the 2nd harmonic,
-which lies ``L·ln 2`` before time 0, so the harmonics stay outside it.
+which lies ``L·ln 2`` before time 0, so the harmonics stay outside it. The 2nd harmonic's own
+reverberant tail reaches into the window: at ``0.5·L·ln 2`` after its onset it has decayed by
+``60 · 0.5·L·ln 2 / RT60`` dB (30 dB for a 5 s full-band sweep at RT60 = 0.5 s, 15 dB at 1 s),
+on top of the harmonic's own level below the fundamental. Use longer sweeps in reverberant rooms.
 """
 
 from __future__ import annotations
@@ -34,10 +37,11 @@ from clarivo.dsp.quality import (
 from clarivo.dsp.sweep import ExponentialSweep
 from clarivo.dsp.transfer import Regularisation, impulse_response, transfer_function
 
-# Harmonics up to this order are cut from the end of the circular IR. The 5th lies L·ln 5
-# before the linear IR; higher orders of a loudspeaker at measurement level are far below the
-# noise floor.
-HARMONIC_GUARD_ORDER: Final = 5
+# Harmonics up to this order are cut from the end of the circular IR, so they reach neither H
+# nor the PNR noise window (which ends where the cut begins). The k-th lies L·ln k before time 0;
+# above the 20th order a loudspeaker's distortion at measurement level is assumed to be below the
+# noise floor (an assumption, not measured: check the harmonic IR on the bench).
+HARMONIC_GUARD_ORDER: Final = 20
 # Share of the gap between time 0 and the 2nd harmonic (L·ln 2) kept before time 0 as linear
 # pre-ringing: the middle of the gap, as far as possible from both.
 PRE_RINGING_SHARE: Final = 0.5
@@ -54,7 +58,9 @@ class RunAnalysis:
         freqs_hz: Frequency axis of ``values``.
         values: H(f) of the linear IR (harmonic region zeroed, full circular length), complex
             FS/FS ratio against the loopback.
-        linear_ir: Causal linear part of each IR, time 0 = loopback (saved as WAV).
+        linear_ir: Linear part of each IR as saved to WAV: the pre-ringing window, then the
+            causal part; time 0 (the loopback) is at sample ``time_zero_sample``.
+        time_zero_sample: Index of time 0 in ``linear_ir``.
         delay_s: Delay of each channel after the loopback (IR peak, decision 1.1-Q4).
         pnr_db: Peak-to-noise ratio of each linear IR; the SNR of the report
             (PENDING-DECISION(task-1.3, Q3): PNR, or a noise recording per 1/3 octave).
@@ -70,6 +76,7 @@ class RunAnalysis:
     pnr_db: NDArray[np.float64]
     peak_dbfs: NDArray[np.float64]
     loopback_delay_s: float
+    time_zero_sample: int
 
 
 def linear_ir_length(n_samples: int, sweep: ExponentialSweep) -> int:
@@ -132,7 +139,8 @@ def analyse_run(
         channel_names=channel_names,
         freqs_hz=np.fft.rfftfreq(ir.shape[0], d=1.0 / fs),
         values=values,
-        linear_ir=full_ir[:n_linear],
+        linear_ir=np.concatenate([full_ir[full_ir.shape[0] - n_pre :], full_ir[:n_linear]]),
+        time_zero_sample=n_pre,
         delay_s=np.array([estimate_delay_s(ir[:, k], fs) for k in range(ir.shape[1])]),
         pnr_db=np.array(
             [

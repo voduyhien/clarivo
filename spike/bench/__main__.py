@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Final
 
 from bench.config import BenchConfig, ConfigError, load_config
-from bench.console import ESTOP_BANNER, ConsoleOperator
+from bench.console import ConsoleOperator, safe_state_banner
 from bench.devices import DuplexDevice, EmergencyStoppedError
 from bench.dvs_io import DvsDevice
 from bench.measure_g import g_report, measure_g
@@ -55,7 +55,10 @@ def main(argv: list[str] | None = None) -> int:
         SimulatedBench(config, seed=args.seed)
         if args.simulate
         else DvsDevice(
-            name=config.device_name, fs_hz=config.fs_hz, block_frames=config.block_frames
+            name=config.device_name,
+            fs_hz=config.fs_hz,
+            block_frames=config.block_frames,
+            dante_latency_s=config.dante_latency_s,
         )
     )
     try:
@@ -70,11 +73,17 @@ def main(argv: list[str] | None = None) -> int:
         )
     except (EmergencyStoppedError, KeyboardInterrupt):
         guard.trip("E-STOP or Ctrl+C")
-        operator.say(ESTOP_BANNER)
+        operator.say(safe_state_banner(args.command, reason="E-STOP"))
         return EXIT_ESTOP
     except ConfigError as exc:
         operator.say(f"Cấu hình không hợp lệ: {exc}")
         return EXIT_ABORTED
+    except Exception as exc:
+        # CLAUDE.md §6: on an unhandled error the stimulus stops and Tesira returns to a safe
+        # state. The error is shown and re-raised, never swallowed.
+        guard.trip(f"error: {exc!r}")
+        operator.say(safe_state_banner(args.command, reason=f"LỖI: {exc}"))
+        raise
     if report is None:
         return EXIT_ABORTED
     (out_dir / "report.md").write_text(report, encoding="utf-8")

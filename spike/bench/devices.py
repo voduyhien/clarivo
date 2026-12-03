@@ -44,7 +44,12 @@ class DuplexDevice(Protocol):
             poll_estop: Called between blocks; returning True trips the E-STOP.
 
         Returns:
-            Recording, shape ``(n_frames, len(inputs))``. If the E-STOP tripped, the source is
-            stopped and the caller discards the recording.
+            Recording, shape ``(n_frames, len(inputs))``. After an E-STOP this returns normally
+            with a partial recording; the caller checks ``source.stopped``, discards the recording
+            and raises ``EmergencyStoppedError``. Memory: 64 inputs x 8 s x 48 kHz in float64 is
+            about 200 MB, fine on a laptop.
+
+        Raises:
+            RecordingError: If the recording is unusable for a reason other than the E-STOP.
         """
         ...

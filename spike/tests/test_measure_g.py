@@ -20,7 +20,7 @@ def _run(config: BenchConfig, bench: SimulatedBench, guard: SafetyGuard, out_dir
     return measure_g(
         config,
         device=bench,
-        operator=ScriptedOperator(),
+        operator=ScriptedOperator(answers=[True, True]),
         guard=guard,
         out_dir=out_dir,
         started=STARTED,
@@ -37,6 +37,8 @@ def test_latency_and_g_match_on_a_consistent_bench(tmp_path: Path) -> None:
     for run in result.runs:
         # Task 1.1 delay accuracy: 0.1 sample.
         assert run.latency_ms == pytest.approx(G_PATH_LATENCY_S * 1e3, abs=0.1 / FS_HZ * 1e3)
+        # The simulator uses the same gain formula as the check, so the magnitude agreement here
+        # only shows the chain adds no error; the real check is the 1 dB typo test below.
         # The simulated path is exactly the configured gain and delay; what remains is the
         # residual of the delay estimate and the -80 dBFS noise: at most 0.008 dB and 0.08° over
         # seeds 0-2 with 1 s and 5 s sweeps. 0.05 dB and 0.5° keep a 6x margin.

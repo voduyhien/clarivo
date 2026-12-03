@@ -33,8 +33,14 @@ FIRST_REFLECTION_GAP_S: Final = 2.0e-3
 TAIL_LENGTH_S: Final = 1.0
 # Background noise at the inputs, about -80 dBFS RMS.
 NOISE_RMS: Final = 1e-4
-# Delay step between the simulated acoustic paths.
+# Delay step between the simulated acoustic paths; delays repeat after 13 steps (4..12.4 ms).
 _MS_PER_PATH_STEP: Final = 0.7
+_PATH_DELAY_STEPS: Final = 13
+# Each (zone, receiver) tail gets its own fixed seed: base + zone x stride + receiver index
+# (stride larger than any receiver count, so seeds never collide).
+_TAIL_SEED_BASE: Final = 1_000
+_TAIL_SEED_ZONE_STRIDE: Final = 97
+_MS_PER_S: Final = 1e3
 # Fractional-delay filter: windowed sinc, +-64 samples, Kaiser beta 8 (sidelobes about -80 dB).
 SINC_HALF_WIDTH_SAMPLES: Final = 64
 SINC_KAISER_BETA: Final = 8.0
@@ -64,15 +70,18 @@ def delayed_impulse(n: int, delay_samples: float) -> NDArray[np.float64]:
 class SimulatedBench:
     """In-memory ``DuplexDevice`` built from a bench configuration."""
 
-    def __init__(self, config: BenchConfig, *, seed: int = 0) -> None:
+    def __init__(self, config: BenchConfig, *, seed: int = 0, distortion: float = 0.0) -> None:
         """Build the simulated paths.
 
         Args:
             config: Bench configuration (channels, zones, G test settings).
             seed: Base seed of the background noise; run ``k`` uses ``seed + k``.
+            distortion: Coefficient ``a`` of a loudspeaker nonlinearity ``y = x + a·x³`` applied
+                to the zone stimulus before the room (not to the loopback or the G path).
         """
         self._config = config
         self._seed = seed
+        self._distortion = distortion
         self._runs = 0
         self._n_ir = round(TAIL_LENGTH_S * config.fs_hz)
         names = [lobe.name for lobe in config.lobes]
@@ -93,7 +102,7 @@ class SimulatedBench:
         step = self._config.zones.index(zone) * len(self._receivers) + self._receivers.index(
             receiver
         )
-        return ACOUSTIC_BASE_DELAY_S + (step % 13) * _MS_PER_PATH_STEP * 1e-3
+        return ACOUSTIC_BASE_DELAY_S + (step % _PATH_DELAY_STEPS) * _MS_PER_PATH_STEP / _MS_PER_S
 
     def acoustic_ir(self, zone: str, receiver: str) -> NDArray[np.float64]:
         """IR from a zone to a lobe or the M23, relative to the loopback (time 0 = loopback)."""
@@ -102,7 +111,9 @@ class SimulatedBench:
         delay = self.acoustic_delay_s(zone, receiver) * fs
         ir = ACOUSTIC_GAIN * delayed_impulse(n, delay)
         rng = np.random.default_rng(
-            1_000 + self._config.zones.index(zone) * 97 + self._receivers.index(receiver)
+            _TAIL_SEED_BASE
+            + self._config.zones.index(zone) * _TAIL_SEED_ZONE_STRIDE
+            + self._receivers.index(receiver)
         )
         t = np.arange(n) / fs
         start = math.ceil(delay + FIRST_REFLECTION_GAP_S * fs)
@@ -151,7 +162,10 @@ class SimulatedBench:
             if name == "loopback":
                 signal = loopback
             else:
-                signal = scipy.signal.fftconvolve(loopback, self._path_ir(route, name))[:n_frames]
+                drive = loopback
+                if self._distortion and not route.startswith("g_test:"):
+                    drive = loopback + self._distortion * loopback**3
+                signal = scipy.signal.fftconvolve(drive, self._path_ir(route, name))[:n_frames]
             columns.append(signal + rng.normal(0.0, NOISE_RMS, n_frames))
         return np.stack(columns, axis=1)
 
@@ -160,7 +174,7 @@ class SimulatedBench:
             if receiver != "g_tap":
                 return np.zeros(1)
             delay_ms = float(route.removeprefix("g_test:"))
-            delay = (G_PATH_LATENCY_S + delay_ms * 1e-3) * self._config.fs_hz
+            delay = (G_PATH_LATENCY_S + delay_ms / _MS_PER_S) * self._config.fs_hz
             n = math.ceil(delay) + SINC_HALF_WIDTH_SAMPLES + 1
             return self.g_path_gain() * delayed_impulse(n, delay)
         if receiver == "g_tap":

@@ -4,11 +4,15 @@ The stimulus enters the voice-lift branch at ``CL_GTestIn`` (in place of one lob
 back from ``CL_ZoneSum_<k>`` through ``CL_GTestTap``; the loopback is the reference. For each
 crosspoint delay set by hand, one run gives:
 
-- the branch latency: delay of the measured G minus the crosspoint delay. This is the
-  ``common_latency_ms`` of G (relative to the loopback; see the bookkeeping note in the report);
+- the branch latency relative to the loopback: delay of the measured G minus the crosspoint
+  delay. Both the test signal and the loopback cross the same DVS -> Tesira and Tesira -> DVS
+  Dante flows, so this is (voice-lift branch processing) - (loopback path processing). It is
+  NOT yet the ``common_latency_ms`` of B17, which also holds the Dante receive latency of the
+  MXA920 -> Tesira flow (PENDING-DECISION(task-1.3, Q7): how to measure that term);
 - G computed by ``clarivo.model.dsp_matrix.lobe_to_zone`` from the settings copied into the
-  config, with that latency, compared with the measured G in the compare band (magnitude and
-  residual phase).
+  config, with that latency, compared with the measured G per one-third octave. Magnitude is a
+  real check of the gain settings; the phase residual only checks the non-delay part (filters),
+  because the delay used for the computed G is the measured one.
 
 Across the delays the latency must stay constant: that checks that the crosspoint delay
 attribute does what G assumes. Nothing is adjusted to make the two agree (CLAUDE.md §8).
@@ -16,6 +20,7 @@ attribute does what G assumes. Nothing is adjusted to make the two agree (CLAUDE
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +34,7 @@ from bench.analysis import analyse_run
 from bench.config import BenchConfig, ConfigError, GTestSettings
 from bench.console import Operator
 from bench.devices import DuplexDevice, EmergencyStoppedError
-from bench.measure_h import save_run, stimulus
+from bench.measure_h import common_metadata, save_run, stimulus
 from bench.safe_player import SafeBlockSource
 from clarivo.application import OutputPath, SafetyGuard
 from clarivo.domain.channels import ZoneId
@@ -43,6 +48,7 @@ from clarivo.model.dsp_matrix import Crosspoint, DspMatrixSettings, lobe_to_zone
 MAX_MAGNITUDE_DEVIATION_DB: Final = 0.5
 MAX_LATENCY_SPREAD_MS: Final = 0.05
 _MS_PER_S: Final = 1e3
+_US_PER_MS: Final = 1e3
 # Placeholder ids: G is computed for one zone and one lobe only.
 _ZONE: Final = ZoneId(UUID(int=1))
 _LOBE: Final = LobeId(UUID(int=2))
@@ -190,7 +196,16 @@ def measure_g(
             noise_window_s=config.noise_window_s,
         )
         save_run(
-            analysis, out_dir=out_dir, stem=f"g_delay{delay_ms:g}ms", config=config, started=started
+            analysis,
+            out_dir=out_dir,
+            stem=f"g_delay{delay_ms:g}ms",
+            metadata={
+                **common_metadata(config, started=started),
+                "measurement": "G electrical test path",
+                "stimulus_dbfs": config.g_test_dbfs,
+                "crosspoint_delay_ms": delay_ms,
+                "g_test": dataclasses.asdict(settings),
+            },
         )
         runs.append(
             _compare(
@@ -241,8 +256,11 @@ def g_report(result: GPathResult, *, settings: GTestSettings, started: datetime)
         "",
         f"- Lobe {settings.lobe} -> zone {settings.zone}; so theo dải 1/3 octave trong "
         f"{low:g}-{high:g} Hz.",
-        "- Trễ nhánh = trễ G đo (sau loopback) - delay điểm giao. Đây là `common_latency_ms` của G "
-        "tính so với loopback; trễ nhận Dante DVS -> Tesira triệt tiêu vì loopback cũng đi qua.",
+        "- Trễ nhánh = trễ G đo (sau loopback) - delay điểm giao, tức (xử lý nhánh voice lift) - "
+        "(xử lý đường loopback). Trễ Dante DVS -> Tesira và Tesira -> DVS triệt tiêu vì loopback "
+        "đi cùng đường. Con số này CHƯA phải `common_latency_ms` của G (B17): còn thiếu trễ nhận "
+        "Dante của luồng MXA920 -> Tesira (câu hỏi Q7, chờ anh chốt).",
+        "- Pha dư chỉ kiểm phần không phải trễ (bộ lọc), vì G tính dùng chính trễ đo được.",
         f"- Ngưỡng (đề xuất, chờ anh chốt Q4): |dG| <= {MAX_MAGNITUDE_DEVIATION_DB:g} dB, "
         f"độ lệch trễ nhánh <= {MAX_LATENCY_SPREAD_MS:g} ms.",
         "",
@@ -257,7 +275,7 @@ def g_report(result: GPathResult, *, settings: GTestSettings, started: datetime)
     ]
     lines += [
         "",
-        f"- Độ lệch trễ nhánh giữa các delay: {result.latency_spread_ms * _MS_PER_S:.1f} µs.",
+        f"- Độ lệch trễ nhánh giữa các delay: {result.latency_spread_ms * _US_PER_MS:.1f} µs.",
         f"- Kết luận: **{'ĐẠT' if result.passed else 'KHÔNG ĐẠT'}**.",
     ]
     if any(run.latency_ms < 0.0 for run in result.runs):

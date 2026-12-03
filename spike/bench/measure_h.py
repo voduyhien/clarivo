@@ -117,8 +117,7 @@ def measure_h(
                 analysis,
                 out_dir=out_dir,
                 stem=f"{zone}_run{run + 1}",
-                config=config,
-                started=started,
+                metadata=h_metadata(config, started=started, zone=zone),
             )
             runs.append(analysis)
             operator.say(f"  zone {zone}, lần {run + 1}/{config.n_repeats}: xong")
@@ -127,13 +126,15 @@ def measure_h(
     return tuple(results)
 
 
-def save_run(
-    analysis: RunAnalysis, *, out_dir: Path, stem: str, config: BenchConfig, started: datetime
-) -> None:
-    """Save the linear IRs (float32 WAV, one channel per measured channel) and H(f) (npz)."""
+def save_run(analysis: RunAnalysis, *, out_dir: Path, stem: str, metadata: dict[str, Any]) -> None:
+    """Save the linear IRs (float32 WAV, one channel per measured channel) and H(f) (npz).
+
+    The WAV starts with the pre-ringing window; time 0 is at sample ``time_zero_sample`` (stored
+    in the npz), so H recomputed from the WAV matches the stored ``values``.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     scipy.io.wavfile.write(
-        out_dir / f"{stem}.wav", round(config.fs_hz), analysis.linear_ir.astype(np.float32)
+        out_dir / f"{stem}.wav", round(metadata["fs_hz"]), analysis.linear_ir.astype(np.float32)
     )
     np.savez(
         out_dir / f"{stem}.npz",
@@ -141,12 +142,13 @@ def save_run(
         values=analysis.values,
         channel_names=np.array(analysis.channel_names),
         delay_s=analysis.delay_s,
-        metadata=json.dumps(metadata(config, started=started)),
+        time_zero_sample=analysis.time_zero_sample,
+        metadata=json.dumps(metadata),
     )
 
 
-def metadata(config: BenchConfig, *, started: datetime) -> dict[str, Any]:
-    """Settings stored with every measurement (sweep, levels, manual gains, time)."""
+def common_metadata(config: BenchConfig, *, started: datetime) -> dict[str, Any]:
+    """Settings stored with every measurement: sweep, sample rate, manual gains, time."""
     return {
         "started": started.isoformat(timespec="seconds"),
         "fs_hz": config.fs_hz,
@@ -158,7 +160,16 @@ def metadata(config: BenchConfig, *, started: datetime) -> dict[str, Any]:
             "fade_out_s": config.sweep.fade_out_s,
             "tail_s": config.tail_s,
         },
-        "zone_stimulus_dbfs": config.zone_stimulus_dbfs,
         "meas_in_gain_db": config.meas_in_gain_db,
         "reference": "loopback (CL_LoopbackRef)",
+    }
+
+
+def h_metadata(config: BenchConfig, *, started: datetime, zone: str) -> dict[str, Any]:
+    """Metadata of one H run: the common settings plus the zone and its stimulus level."""
+    return {
+        **common_metadata(config, started=started),
+        "measurement": "H",
+        "zone": zone,
+        "stimulus_dbfs": config.zone_stimulus_dbfs,
     }

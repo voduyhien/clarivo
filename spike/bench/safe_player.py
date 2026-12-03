@@ -22,6 +22,7 @@ from clarivo.application import OutputPath, SafetyGuard
 # ADR-0016: after an E-STOP the stimulus must be silent within 50 ms. The worst case is one block
 # already handed to the device plus the device's output latency.
 ESTOP_AUDIO_BUDGET_S: Final = 0.050
+_MS_PER_S: Final = 1e3
 
 
 class LatencyBudgetError(ValueError):
@@ -125,29 +126,41 @@ class SafeBlockSource:
             raise
 
 
-def check_latency_budget(*, block_frames: int, fs_hz: float, output_latency_s: float) -> None:
+def check_latency_budget(
+    *, block_frames: int, fs_hz: float, output_latency_s: float, extra_latency_s: float = 0.0
+) -> None:
     """Refuse a stream whose E-STOP silence time would exceed ADR-0016's 50 ms.
+
+    The budget runs from the key press to silence at the loudspeaker: the poll interval that
+    notices the key and the Dante/Tesira latency after the computer are passed as
+    ``extra_latency_s``; one block already handed to the device plus its output latency follow.
 
     Args:
         block_frames: Frames per audio callback block.
         fs_hz: Sample rate.
         output_latency_s: Output latency reported by the audio device.
+        extra_latency_s: Other latency on the way (key polling, Dante receive), >= 0.
 
     Raises:
-        LatencyBudgetError: If ``block_frames / fs_hz + output_latency_s`` exceeds the budget.
+        LatencyBudgetError: If the total exceeds the budget.
         ValueError: If a value is not valid.
     """
     if block_frames <= 0 or not (math.isfinite(fs_hz) and fs_hz > 0.0):
         msg = f"need block_frames > 0 and fs_hz > 0, got {block_frames!r}, {fs_hz!r}"
         raise ValueError(msg)
-    if not (math.isfinite(output_latency_s) and output_latency_s >= 0.0):
-        msg = f"output_latency_s must be finite and >= 0, got {output_latency_s!r}"
-        raise ValueError(msg)
-    total_s = block_frames / fs_hz + output_latency_s
+    for name, value in (
+        ("output_latency_s", output_latency_s),
+        ("extra_latency_s", extra_latency_s),
+    ):
+        if not (math.isfinite(value) and value >= 0.0):
+            msg = f"{name} must be finite and >= 0, got {value!r}"
+            raise ValueError(msg)
+    total_s = block_frames / fs_hz + output_latency_s + extra_latency_s
     if total_s > ESTOP_AUDIO_BUDGET_S:
         msg = (
-            f"block {block_frames / fs_hz * 1e3:.1f} ms + output latency "
-            f"{output_latency_s * 1e3:.1f} ms = {total_s * 1e3:.1f} ms exceeds the E-STOP budget "
-            f"of {ESTOP_AUDIO_BUDGET_S * 1e3:.0f} ms (ADR-0016); use a smaller block"
+            f"block {block_frames / fs_hz * _MS_PER_S:.1f} ms + output latency "
+            f"{output_latency_s * _MS_PER_S:.1f} ms + other {extra_latency_s * _MS_PER_S:.1f} ms = "
+            f"{total_s * _MS_PER_S:.1f} ms exceeds the E-STOP budget of "
+            f"{ESTOP_AUDIO_BUDGET_S * _MS_PER_S:.0f} ms (ADR-0016); use a smaller block"
         )
         raise LatencyBudgetError(msg)

@@ -1,10 +1,11 @@
 """Fractional-octave bands and band levels of a transfer function.
 
-One-third-octave bands use the base-10 system of IEC 61260-1:2014: exact mid-band frequencies
-``f_m = 1000 · 10^(n/10)`` Hz (§5.2) and band edges ``f_m · 10^(∓1/20)`` (§5.4), so adjacent bands
-share an edge. A band level is the energy mean of ``|H|²`` over the FFT bins inside the band; no
-other smoothing is applied (CLAUDE.md §4: smoothing is for display only, and the band mean is the
-display quantity here).
+One-third-octave band frequencies follow the base-10 system of IEC 61260-1:2014 clause 5: exact
+mid-band frequencies ``f_m = 1000 · 10^(n/10)`` Hz and band edges ``f_m · 10^(∓1/20)``, so
+adjacent bands share an edge (subclause numbers to be checked against the standard). Only the
+band frequencies come from IEC 61260-1: the level is a rectangular energy mean over FFT bins, not
+the output of an IEC 61260-1 filter. No other smoothing is applied (CLAUDE.md §4: smoothing is
+for display only, and the band mean is the display quantity here).
 """
 
 from __future__ import annotations
@@ -19,9 +20,9 @@ from numpy.typing import NDArray
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.signals import require_finite_non_empty
 
-# IEC 61260-1:2014 §5.2: reference frequency of the band series.
+# IEC 61260-1:2014 clause 5: reference frequency of the band series.
 REFERENCE_FREQUENCY_HZ: Final = 1_000.0
-# IEC 61260-1:2014 §5.2, §5.4: one-third-octave bands, base-10 system: centres 10^(1/10) apart,
+# IEC 61260-1:2014 clause 5: one-third-octave bands, base-10 system: centres 10^(1/10) apart,
 # edges 10^(1/20) from the centre.
 THIRD_OCTAVE_BANDS_PER_DECADE: Final = 10
 # Relative tolerance when deciding whether a computed centre lies inside a requested range, so
@@ -55,7 +56,7 @@ class Band:
 def third_octave_bands(f_low_hz: float, f_high_hz: float) -> tuple[Band, ...]:
     """Return the one-third-octave bands whose exact centre lies in ``[f_low_hz, f_high_hz]``.
 
-    Source: IEC 61260-1:2014 §5.2 (mid-band frequencies, base-10 system) and §5.4 (band edges).
+    Source: IEC 61260-1:2014 clause 5 (base-10 mid-band and band-edge frequencies).
 
     Args:
         f_low_hz: Lowest centre to include, > 0.
