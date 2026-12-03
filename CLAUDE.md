@@ -235,11 +235,17 @@ Full Vietnamese–English glossary with code names: `docs/spec/glossary.md` (pha
 - **Zone**: a group of loudspeakers fed by one matrix output; physically one or more Tesira output channels.
 - **EAD**: equivalent acoustic distance — the distance at which the unaided talker would sound equally loud/clear.
   Reference level at EAD = free-field extrapolation from the calibrated 1 m level (ADR-0012).
-- **NAG / PAG**: needed / potential acoustic gain.
+- **NAG / PAG (also called PBG, GBF)**: needed / potential acoustic gain. The UI shows four lift quantities:
+  needed (`needed_lift_db`, NAG), maximum (`potential_lift_db`, PAG: upper bound for one talker–seat pair after the
+  safety margin), designed (`designed_lift_db`) and measured (`measured_lift_db`). NAG/PAG appear only in tooltips
+  and the report glossary. Whether the system is feasible is decided by the solver over all seats at once, not by
+  PAG ≥ NAG per seat.
 - **Regeneration (coloration)**: closed-loop peaking `20·log10 σ_max((I − G·H)⁻¹)` that causes ringing before audible feedback.
 - **Open-loop matrix**: `L_z(f) = G(f)·H(f)` (zone side, K × K); `L_l = H·G` is the lobe-side form with the same non-zero eigenvalues.
 - **Feedback margin**: how far (dB) the spectral radius of the open-loop matrix is below 1.
-- **PBG**: potential acoustic gain before feedback.
+- **Talker reference** (`talker_reference_1m`): the talker simulator's direct response measured by the M23 at 1 m on
+  axis (time-windowed). D and M are normalised by it; EAD and lift use the normalised matrices. All matrices are stored
+  as dimensionless FS/FS ratios; calibration is stored separately and never multiplied into stored data.
 - **STI / STIPA**: speech transmission index (IEC 60268-16).
 - **Haas / precedence effect**: reinforced sound must arrive 5–30 ms after the direct sound to keep localisation on the talker.
 - **Talker simulator**: small single-driver loudspeaker (≤ 100 mm) at a talker position. Calibration = its

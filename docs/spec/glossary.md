@@ -1,6 +1,7 @@
 # Thuật ngữ Việt–Anh (glossary)
 
-Nguồn: `00-overview.md` §3–4, ADR-0009 … ADR-0013. Bản ngắn nằm ở `CLAUDE.md` §11.
+Nguồn: `00-overview.md` §3–4, ADR-0009 … ADR-0013 và quyết định `docs/decisions/2026-12-03-glossary-q1-q3.md`.
+Bản ngắn nằm ở `CLAUDE.md` §11.
 Mỗi mục gồm: định nghĩa, đơn vị, tên dùng trong code.
 
 Ruff bật bộ luật đặt tên `N`, nên biến và tham số Python phải viết thường. Vì vậy trong code các ma trận
@@ -31,6 +32,28 @@ Các tên đánh dấu *(đề xuất)* chưa có trong code. Chúng sẽ đư�
 | L_l = H·G | lobe × lobe | `open_loop_lobe` |
 | T | ghế × người nói | `closed_loop` |
 
+## Chuẩn hoá theo loa giả và hiệu chuẩn (quyết định Q1)
+
+- **Lưu trữ:** mọi ma trận đo (D, M, S, H) và T đều lưu dạng **tỉ số FS/FS không thứ nguyên**. **Không** lưu Pa/FS.
+- **Tham chiếu loa giả ở 1 m — R** · *talker reference at 1 m*
+  - Là đáp ứng **trực tiếp** của loa giả, đo bằng M23 cách 1 m trên trục.
+  - IR được cắt cửa sổ thời gian để bỏ phản xạ phòng.
+  - Đơn vị: FS/FS, đo qua `CL_MeasIn`. Là hàm của tần số, một bản cho mỗi loa giả.
+  - Code *(đề xuất)*: `talker_reference_1m`.
+- **Ma trận chuẩn hoá:** `D̂ = D / R`, `M̂ = M / R`, chia từng cột (người nói), từng tần số.
+  - Thay vào công thức vòng kín: `T̂ = D̂ + S·(I − G·H)⁻¹·G·M̂ = T / R`.
+  - Code *(đề xuất)*: `normalized_talker_to_seat`, `normalized_talker_to_lobe`.
+- **Dùng ở đâu:**
+  - EAD, lift cần, lift thiết kế và lift đo được tính trên ma trận chuẩn hoá, **không cần hiệu chuẩn tuyệt đối**.
+  - Trên trục, cách 1 m, `D̂` ứng với 0 dB, nên mức tham chiếu tại EAD là `−20·log10(EAD / 1 m)` dB.
+  - **dB SPL tuyệt đối chỉ dùng cho STI và báo cáo.**
+- **Hiệu chuẩn:**
+  - Lưu **riêng** và **có phiên bản**. Code *(đề xuất)*: `Calibration`, `CalibrationId`.
+  - Mỗi `Measurement` ghi preamp gain của `CL_MeasIn` lúc đo và id bản hiệu chuẩn. Code *(đề xuất)*: `meas_in_gain_db`, `calibration_id`.
+  - **Không bao giờ nhân sẵn hệ số hiệu chuẩn vào số liệu lưu.**
+- **Preamp gain:** phép đo R và phép đo D phải cùng preamp gain `CL_MeasIn`, hoặc được bù:
+  `D̂ = (D / R) · 10^((g_R − g_D) / 20)`. Các câu hỏi còn mở về điểm này nằm trong file quyết định.
+
 ---
 
 ## Bốn ma trận đo và ma trận DSP
@@ -38,15 +61,17 @@ Các tên đánh dấu *(đề xuất)* chưa có trong code. Chúng sẽ đư�
 ### D — người nói → ghế · *talker-to-seat (direct) transfer*
 - **Định nghĩa:** hàm truyền âm học từ loa giả đặt tại vị trí người nói tới M23 tại ghế. Đo khi ma trận voice lift **mute**.
   Đây là tiếng tự nhiên, chưa có trợ giúp.
-- **Đơn vị:** phức, không thứ nguyên. Là tỉ số tín hiệu thu trên tín hiệu kích thích, tham chiếu loopback.
-  Muốn đổi sang dB SPL tại ghế cần độ nhạy của M23 và độ nhạy của loa giả (dB SPL @ 1 m / dBFS). Xem câu hỏi Q1.
-- **Code:** `talker_to_seat` *(đề xuất)*. Hàng là `SeatId` hoặc `MeasurementPointId`, cột là `TalkerPositionId`.
+- **Đơn vị:** phức, không thứ nguyên (FS/FS). Là tỉ số tín hiệu thu trên tín hiệu kích thích, tham chiếu loopback.
+  Dạng chuẩn hoá `D̂ = D / R` dùng cho EAD và lift (xem phần "Chuẩn hoá theo loa giả").
+- **Code:** `talker_to_seat` *(đề xuất)*, dạng chuẩn hoá `normalized_talker_to_seat` *(đề xuất)*.
+  Hàng là `SeatId` hoặc `MeasurementPointId`, cột là `TalkerPositionId`.
 
 ### M — người nói → lobe · *talker-to-lobe transfer*
 - **Định nghĩa:** hàm truyền từ loa giả tại vị trí người nói tới output Dante của từng lobe MXA920. Cho biết mic bắt người nói tốt tới đâu.
   Kết thúc tại output Dante của MXA920 (B17).
-- **Đơn vị:** phức, không thứ nguyên (FS/FS, tham chiếu loopback).
-- **Code:** `talker_to_lobe` *(đề xuất)*. Hàng là `LobeId`, cột là `TalkerPositionId`.
+- **Đơn vị:** phức, không thứ nguyên (FS/FS, tham chiếu loopback). Dạng chuẩn hoá `M̂ = M / R`.
+- **Code:** `talker_to_lobe` *(đề xuất)*, dạng chuẩn hoá `normalized_talker_to_lobe` *(đề xuất)*.
+  Hàng là `LobeId`, cột là `TalkerPositionId`.
 
 ### S — zone → ghế · *zone-to-seat transfer*
 - **Định nghĩa:** hàm truyền từ điểm kích thích `CL_ZoneSum` của một zone tới M23 tại ghế. Gồm mọi thứ sau `CL_ZoneSum`:
@@ -89,7 +114,8 @@ Các tên đánh dấu *(đề xuất)* chưa có trong code. Chúng sẽ đư�
 - **Định nghĩa:** thứ người nghe nhận được khi voice lift chạy:
   `T(f) = D + S·(I − G·H)⁻¹·G·M`, tương đương `D + S·G·(I − H·G)⁻¹·M` theo đồng nhất thức push-through.
   Lift, precedence, STI và EAD đạt được đều tính từ T (IR vòng kín) so với D.
-- **Đơn vị:** như D (phức, không thứ nguyên; đổi sang dB SPL bằng hiệu chuẩn, xem Q1).
+- **Đơn vị:** như D: phức, không thứ nguyên. Dạng chuẩn hoá là `T̂ = T / R`.
+  Chỉ đổi sang dB SPL tuyệt đối khi tính STI và làm báo cáo.
 - **Code:** `closed_loop` *(đề xuất)*. Kích thước và id giống D.
 
 ---
@@ -112,34 +138,64 @@ Các tên đánh dấu *(đề xuất)* chưa có trong code. Chúng sẽ đư�
 
 ### EAD — khoảng cách âm học tương đương · *equivalent acoustic distance*
 - **Định nghĩa:** mỗi ghế phải nghe mỗi người nói to như thể chỉ cách người nói **EAD**. Mặc định 2,5 m, chỉnh được.
-  - Mức tham chiếu là trường tự do, ngoại suy từ mức 1 m đã hiệu chuẩn của loa giả, theo từng băng octave:
-    `L_ref(b) = L_1m(b) − 20·log10(EAD / 1 m)`. EAD 2,5 m cho −8 dB (B11).
+  - Mức tham chiếu là trường tự do, ngoại suy từ mức 1 m của loa giả, theo từng băng octave (B11).
+    - Trên ma trận chuẩn hoá (Q1), mức 1 m là 0 dB, nên `L_ref(b) = −20·log10(EAD / 1 m)` dB. EAD 2,5 m cho −8 dB.
+    - Mức này giống nhau ở mọi băng và không cần hiệu chuẩn tuyệt đối.
   - Ghế đã ở trong EAD của người nói thì không cấp tiếng. Mix-minus vì thế được suy ra từ số đo.
-- **Đơn vị:** EAD tính bằng m (`Length`); `L_ref` tính bằng dB SPL theo băng octave.
+- **Đơn vị:** EAD tính bằng m (`Length`); `L_ref` tính bằng dB, tương đối so với mức 1 m của loa giả.
 - **Code:** `ead: Length` *(đề xuất)*, hằng số `DEFAULT_EAD = Length.from_m(2.5)` *(đề xuất)*;
-  mức tham chiếu `reference_level_dbspl` *(đề xuất)*.
+  mức tham chiếu `reference_level_db` *(đề xuất)*.
 
-### NAG — độ lợi âm cần thiết · *needed acoustic gain*
+### Bốn đại lượng lift (quyết định Q2)
+
+- **Trên giao diện** dùng bốn tên: Lift cần, Lift tối đa, Lift thiết kế, Lift đo được.
+- **NAG/PAG** chỉ xuất hiện trong tooltip và trong phần thuật ngữ của báo cáo.
+- **Cách tính chung:** lift tính trên ma trận chuẩn hoá (Q1).
+  - Mức tại ghế là năng lượng sớm 0–50 ms của IR, theo từng băng.
+  - Kết quả tính cho từng (ghế, người nói, băng).
+
+| Giao diện | Thuật ngữ cổ điển | Code | Nguồn |
+|---|---|---|---|
+| Lift cần | NAG | `needed_lift_db` | `L_ref(b) − L_D̂(b)` |
+| Lift tối đa | PAG (còn gọi PBG, GBF) | `potential_lift_db` | giới hạn trên của riêng một cặp (người nói, ghế), đã trừ biên an toàn |
+| Lift thiết kế | — | `designed_lift_db` | `L_T̂(b) − L_D̂(b)`, dự đoán từ mô hình với G do solver chọn |
+| Lift đo được | — | `measured_lift_db` | mức T đo (voice lift bật) trừ mức D đo (tắt), cùng ghế, cùng người nói |
+
+### Lift cần · NAG · *needed acoustic gain*
 - **Định nghĩa cổ điển:** `NAG = 20·log10(D0 / EAD)`, với D0 là khoảng cách người nói → người nghe.
-- **Trong Clarivo:** NAG được thay bằng **lift cần**, tính từ số đo cho từng (ghế, người nói, băng):
-  `lift cần = L_ref(b) − L_D(b)`.
-  - `L_D` là mức năng lượng sớm 0–50 ms của IR D tại ghế.
+- **Trong Clarivo:** tính từ số đo: `lift cần = L_ref(b) − L_D̂(b)`.
+  - `L_D̂` là mức năng lượng sớm 0–50 ms của IR `D̂` tại ghế.
   - Kết quả âm thì ghế không cần lift.
   - Trần lift là +10 dB.
 - **Đơn vị:** dB.
-- **Code:** `needed_lift_db` *(đề xuất)*. Xem câu hỏi Q2 về việc có giữ tên "NAG" trên giao diện không.
+- **Code:** `needed_lift_db` *(đề xuất)*.
 
-### PAG / PBG — độ lợi âm tiềm năng trước hồi tiếp · *potential acoustic gain (before feedback)*
+### Lift tối đa · PAG (còn gọi PBG, GBF) · *potential acoustic gain / gain before feedback*
 - **Định nghĩa cổ điển** (một mic, một loa):
   `PAG = 20·log10((D0·D1) / (Ds·D2)) − 10·log10(NOM) − FSM` (Davis & Davis).
   - D1: mic → loa; Ds: người nói → mic; D2: loa → người nghe.
   - NOM: số mic đang mở.
   - FSM: biên ổn định mong muốn.
 - **Trong Clarivo** (nhiều lobe, nhiều zone): không dùng công thức khoảng cách.
-  PAG tại ghế là lift lớn nhất đạt được trong T khi biên ổn định vẫn ≥ mức an toàn (6 dB). Solver tính giá trị này từ D, M, S, H.
-  Hệ đủ khả năng khi PAG ≥ NAG (lift đạt được ≥ lift cần).
+  - Lift tối đa của một cặp (người nói, ghế) là **giới hạn trên khi xét riêng cặp đó**.
+  - Nó đã trừ biên an toàn và được tính từ số đo D, M, S, H.
+- **Hệ đủ khả năng hay không** do kết quả solver giải **đồng thời mọi ghế** quyết định.
+  Không so PAG ≥ NAG từng ghế, vì một G phải phục vụ mọi ghế cùng lúc.
+- **Tooltip** ghi rõ: lift tối đa đã trừ biên an toàn và được tính từ số đo.
 - **Đơn vị:** dB.
-- **Code:** `potential_lift_db` *(đề xuất)*. Xem Q2 và Q3.
+- **Code:** `potential_lift_db` *(đề xuất)*.
+
+### Lift thiết kế · *designed lift*
+- **Định nghĩa:** lift dự đoán tại ghế với ma trận G do solver chọn: `L_T̂(b) − L_D̂(b)`.
+- **Đơn vị:** dB.
+- **Code:** `designed_lift_db` *(đề xuất)*.
+
+### Lift đo được · *measured lift*
+- **Định nghĩa:** lift đo ở bước ⑧ sau khi áp G.
+  - Lấy mức năng lượng sớm của T đo khi voice lift bật, trừ mức của D đo khi voice lift tắt, cùng ghế và cùng vị trí người nói.
+  - So với lift thiết kế để kiểm chứng mô hình.
+- **Đơn vị:** dB.
+- **Code:** `measured_lift_db` *(đề xuất)*.
 
 ---
 
@@ -174,22 +230,8 @@ Các tên đánh dấu *(đề xuất)* chưa có trong code. Chúng sẽ đư�
 | Mức giọng (NHỎ / BÌNH THƯỜNG / TO / RẤT TO) | vocal effort | `VocalEffort` (TO VERIFY) |
 | Điểm đo | measurement point | `MeasurementPoint` |
 | Mix-minus | mix-minus | — (sinh ra từ G) |
-| Lift | lift | `…_lift_db` |
+| Tham chiếu loa giả ở 1 m | talker reference at 1 m | `talker_reference_1m` *(đề xuất)* |
+| Bản hiệu chuẩn | calibration | `Calibration` *(đề xuất)* |
 | Hiệu ứng ưu tiên / Haas | precedence (Haas) effect | *(Phase 2–3)* |
 | Bán kính phổ | spectral radius | `spectral_radius` *(đề xuất)* |
 | Giá trị suy biến lớn nhất | largest singular value | `largest_singular_value` *(đề xuất)* |
-
----
-
-## Câu hỏi cho anh Hiển
-
-- **Q1 — đơn vị của D, S, T.** Em đề xuất:
-  - Mô hình lưu mọi ma trận dưới dạng tỉ số FS/FS, không thứ nguyên.
-  - Chỉ khi so với EAD (dB SPL) mới nhân hiệu chuẩn, gồm độ nhạy M23 (dBFS/Pa, chụp bằng máy hiệu chuẩn) và độ nhạy loa giả.
-  - Như vậy G·H và S·G·M nhân trực tiếp được mà không phải quy đổi.
-
-  Anh có muốn D và S lưu thẳng bằng Pa/FS không?
-- **Q2 — tên trên giao diện.** Clarivo tính NAG/PAG từ số đo, không từ khoảng cách. Em đề xuất giao diện ghi
-  "lift cần / lift đạt được (≈ NAG / PAG)" để kỹ sư quen thuật ngữ cổ điển vẫn hiểu. Anh đồng ý không?
-- **Q3 — PBG.** `CLAUDE.md` §11 đang có cả "PAG" và "PBG — potential acoustic gain before feedback". Hai mục này em hiểu là cùng một khái niệm.
-  Em đề xuất gộp thành một mục "PAG (còn gọi PBG)". Anh có dùng PBG theo nghĩa khác không?
