@@ -2,6 +2,7 @@
 
 - Trạng thái: Đã chấp nhận (mở rộng ADR-0005; thay ADR-0005 ở quy ước ma trận và công thức).
   Sửa đổi 2026-12-03 theo rà soát 0.1 (quyết định A2, B16, B17 trong `docs/decisions/2026-12-03-review-0.1.md`).
+  Sửa đổi 2026-12-03 lần 2: chuẩn hoá theo loa giả và hiệu chuẩn (quyết định Q1 trong `docs/decisions/2026-12-03-glossary-q1-q3.md`).
 - Ngày: 2026-12-03
 
 ## Bối cảnh
@@ -29,6 +30,15 @@ ADR-0005 chỉ dự đoán biên hồi tiếp. Để voice lift "xuất sắc" c
   Khi kiểm chứng, đọc meter giảm gain của limiter; nếu có tác động → cảnh báo "dự đoán tuyến tính không còn đúng".
 - Lift, precedence, STI tính từ T (IR vòng kín) so với D.
 - Loa giả người nói trở thành **nguồn đo chính** (đo D và M), không chỉ để kiểm chứng.
+- **Chuẩn hoá theo loa giả** (quyết định Q1): đo R = đáp ứng trực tiếp 1 m của loa giả (M23 trên trục, cắt cửa sổ).
+  - Dùng `D̂ = D / R`, `M̂ = M / R`, `T̂ = T / R` cho EAD và lift.
+  - Trước khi chia, bỏ độ trễ thuần của R (độ trễ hệ thống + 1 m truyền âm), để trục thời gian của IR chuẩn hoá không bị dời.
+  - Phép chia chỉ làm trong băng voice lift (125 Hz – 8 kHz) và có điều chuẩn, vì loa giả phát yếu ngoài dải đó.
+    Ngưỡng điều chuẩn TO VERIFY, chốt ở Phase 1.
+  - Mỗi loa giả và mỗi mức phát có R riêng; mỗi phép đo D/M ghi id của R đã dùng.
+  - Mọi ma trận lưu FS/FS; hiệu chuẩn lưu riêng, có phiên bản, không nhân vào số liệu lưu.
+  - Mỗi phép đo ghi gain `CL_MeasIn` và id hiệu chuẩn. Các phép đo kết thúc ở M23 (D, S, T đo) phải cùng gain với R,
+    hoặc được bù `× 10^((g_R − g_đo) / 20)`.
 - Tính ổn định trên H **không làm mượt**, cửa sổ IR ≥ 2 × RT60; ngân sách bất định lấy từ các lần đo lặp.
 
 ## Hệ quả
