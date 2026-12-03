@@ -14,7 +14,7 @@ fmt:
 	cd engine && uv run ruff format . && uv run ruff check . --fix
 
 lint:
-	cd engine && uv run ruff format --check . && uv run ruff check .
+	cd engine && uv run ruff format --no-cache --check . && uv run ruff check --no-cache .
 
 type:
 	cd engine && uv run mypy src tests
