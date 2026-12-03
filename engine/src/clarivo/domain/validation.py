@@ -119,9 +119,9 @@ class ValidationReport:
         return bool(self.errors)
 
     @property
-    def codes(self) -> set[IssueCode]:
+    def codes(self) -> frozenset[IssueCode]:
         """The set of rule codes found."""
-        return {i.code for i in self.issues}
+        return frozenset(i.code for i in self.issues)
 
 
 def _error(code: IssueCode, message: str, *ids: UUID) -> Issue:
