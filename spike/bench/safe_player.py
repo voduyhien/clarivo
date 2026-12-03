@@ -67,6 +67,13 @@ class SafeBlockSource:
         self._stopped = False
 
     @property
+    def signal(self) -> NDArray[np.float64]:
+        """The whole stimulus at its authorised level, as played (read-only view)."""
+        view = self._signal.view()
+        view.setflags(write=False)
+        return view
+
+    @property
     def stopped(self) -> bool:
         """True once an E-STOP or an error has silenced the source for good."""
         return self._stopped

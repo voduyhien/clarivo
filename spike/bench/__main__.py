@@ -1,0 +1,77 @@
+"""Command line: ``uv run --project ../engine python -m bench <command> --config <file>``.
+
+Run from ``spike/``. Commands: ``measure-h`` (H and S at the M23, every zone). ``--simulate``
+replaces the DVS by the simulated bench, so the whole flow can be tried without hardware.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Final
+
+from bench.config import ConfigError, load_config
+from bench.console import ESTOP_BANNER, ConsoleOperator
+from bench.devices import DuplexDevice, EmergencyStoppedError
+from bench.dvs_io import DvsDevice
+from bench.measure_h import measure_h
+from bench.report import h_report
+from bench.simulate import SimulatedBench
+from clarivo.application import SafetyGuard
+from clarivo.application.errors import SafetyError
+
+# Exit codes: 0 done, 1 declined or invalid input, 2 E-STOP.
+EXIT_OK: Final = 0
+EXIT_ABORTED: Final = 1
+EXIT_ESTOP: Final = 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse the command line and run one bench command."""
+    parser = argparse.ArgumentParser(prog="bench", description="Phase 1 bench measurements")
+    parser.add_argument("command", choices=["measure-h"])
+    parser.add_argument("--config", type=Path, required=True, help="bench TOML file")
+    parser.add_argument("--simulate", action="store_true", help="use the simulated bench")
+    parser.add_argument("--seed", type=int, default=0, help="noise seed of the simulation")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+
+    operator = ConsoleOperator()
+    guard = SafetyGuard()
+    try:
+        config = load_config(args.config, guard=guard)
+    except (ConfigError, SafetyError) as exc:
+        operator.say(f"Cấu hình không hợp lệ: {exc}")
+        return EXIT_ABORTED
+    started = datetime.now().astimezone()
+    suffix = "-sim" if args.simulate else ""
+    out_dir = config.output_dir / f"{started:%Y%m%d-%H%M%S}-{args.command}{suffix}"
+    device: DuplexDevice = (
+        SimulatedBench(config, seed=args.seed)
+        if args.simulate
+        else DvsDevice(
+            name=config.device_name, fs_hz=config.fs_hz, block_frames=config.block_frames
+        )
+    )
+    try:
+        results = measure_h(
+            config, device=device, operator=operator, guard=guard, out_dir=out_dir, started=started
+        )
+    except (EmergencyStoppedError, KeyboardInterrupt):
+        guard.trip("E-STOP or Ctrl+C")
+        operator.say(ESTOP_BANNER)
+        return EXIT_ESTOP
+    if results is None:
+        return EXIT_ABORTED
+    report = h_report(results, config=config, started=started)
+    (out_dir / "report.md").write_text(report, encoding="utf-8")
+    operator.say(report)
+    operator.say(f"Dữ liệu và báo cáo: {out_dir}")
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())
