@@ -9,6 +9,7 @@ import pytest
 from clarivo.domain.people import SeatRole
 from clarivo.domain.room import Room
 from clarivo.domain.templates import (
+    CLASSROOM_ROW_SPACING,
     auditorium,
     classroom,
     group_training_room,
@@ -56,7 +57,7 @@ def test_every_seat_is_inside_the_room(make: Callable[[], Room]) -> None:
 @pytest.mark.parametrize(
     ("make", "seats", "role", "ceiling_m"),
     [
-        (classroom, 30, SeatRole.LISTEN, 3.0),
+        (classroom, 121, SeatRole.LISTEN, 3.0),
         (long_table_meeting_room, 16, SeatRole.SPEAK_AND_LISTEN, 2.8),
         (u_table_room, 21, SeatRole.SPEAK_AND_LISTEN, 2.8),
         (round_table_room, 8, SeatRole.SPEAK_AND_LISTEN, 2.8),
@@ -74,14 +75,33 @@ def test_template_contents(
     assert room.ceiling_height.value_m == pytest.approx(ceiling_m)
 
 
-def test_classroom_has_a_board_and_a_teacher_area() -> None:
+def test_classroom_has_led_screen_lectern_and_teacher_area() -> None:
     room = classroom()
 
-    (board,) = room.boards
+    xs = [v.x.value_m for v in room.outline.vertices]
+    ys = [v.y.value_m for v in room.outline.vertices]
+    assert (max(xs) - min(xs), max(ys) - min(ys)) == pytest.approx((10.0, 10.0))
+    (screen,) = room.boards
+    (lectern,) = room.lecterns
     (area,) = room.talker_areas
-    positions = area.representative_positions(board=board)
+    assert screen.name == "LED screen"
+    assert lectern.facing.deg == pytest.approx(270.0)
+    assert area.outline.contains(lectern.pose.position)
+    positions = area.representative_positions(board=screen)
     assert all(p.facing.deg == pytest.approx(270.0) for p in positions)
     assert all(room.outline.contains(p.position) for p in positions)
+
+
+def test_classroom_rows_of_tablet_arm_chairs() -> None:
+    # 11 rows x 11 chairs, no desks; 0.78 m row spacing approved for this template only.
+    seats = classroom().seats
+
+    assert classroom().tables == ()
+    assert [s.name for s in seats[:2]] == ["A1", "A2"]
+    assert seats[-1].name == "K11"
+    row_gap_m = seats[0].position.distance_to(seats[11].position).value_m
+    assert row_gap_m == pytest.approx(CLASSROOM_ROW_SPACING.value_m) == pytest.approx(0.78)
+    assert all(s.facing.deg == pytest.approx(90.0) for s in seats)
 
 
 def test_auditorium_stage_raises_the_talker() -> None:
