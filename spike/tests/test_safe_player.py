@@ -91,6 +91,13 @@ class TestEstop:
         assert guard.is_tripped()
         np.testing.assert_array_equal(out, 0.0)
 
+    def test_trip_from_the_device_loop(self) -> None:
+        guard = SafetyGuard()
+        source = _source(guard)
+        source.trip("keyboard E-STOP")
+        assert guard.trip_reason == "keyboard E-STOP"
+        np.testing.assert_array_equal(source.next_block(BLOCK), 0.0)
+
 
 class TestFill:
     def test_stimulus_goes_to_one_channel_others_silent(self) -> None:

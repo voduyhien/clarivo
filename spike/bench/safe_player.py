@@ -94,6 +94,11 @@ class SafeBlockSource:
         self._position += n_frames
         return block
 
+    def trip(self, reason: str) -> None:
+        """Trip the E-STOP (e.g. a key press seen by the device loop) and silence the source."""
+        self._stopped = True
+        self._guard.trip(reason)
+
     def fill(self, out: NDArray[np.float64], *, channel: int) -> None:
         """Fill an output buffer: the stimulus on one channel, silence on the others.
 
@@ -108,8 +113,7 @@ class SafeBlockSource:
             out.fill(0.0)
             out[:, channel] = self.next_block(out.shape[0])
         except Exception:
-            self._stopped = True
-            self._guard.trip("error while filling the audio output")
+            self.trip("error while filling the audio output")
             out.fill(0.0)
             raise
 

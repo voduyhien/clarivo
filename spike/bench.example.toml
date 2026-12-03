@@ -1,0 +1,50 @@
+# Example bench configuration for task 1.3 (spike/bench). Copy it, adapt the channels to your
+# Dante routing, and pass it with --config. Channel numbers are 1-based DVS channels, as shown in
+# Dante Controller. Tesira and the MXA920 are set by hand; the script tells you when.
+
+[device]
+name = "Dante Virtual Soundcard"   # substring of the audio device name
+fs_hz = 48000
+block_frames = 1024                # 21.3 ms at 48 kHz; block + output latency must stay <= 50 ms
+
+[channels]
+stimulus_output = 1                # DVS out -> CL_MeasRouter and CL_GTestIn
+loopback_input = 1                 # CL_LoopbackRef -> DVS in
+m23_input = 2                      # CL_MeasIn (M23) -> DVS in
+g_tap_input = 3                    # CL_GTestTap -> DVS in
+
+[lobes]                            # lobe name = DVS input channel (MXA920 Dante -> DVS)
+"L1" = 11
+"L2" = 12
+"L3" = 13
+"L4" = 14
+
+[zones]
+names = ["Z1", "Z2"]
+
+[sweep]
+f_start_hz = 20.0
+f_end_hz = 20000.0
+duration_s = 5.0
+tail_s = 3.0                       # silence after the sweep; >= 2 x RT60 of the room
+
+[levels]                           # peak dBFS; checked against the SafetyGuard ceilings
+zone_stimulus_dbfs = -20.0         # ceiling -12 dBFS (decision 1.0-Q1)
+g_test_dbfs = -30.0                # ceiling -20 dBFS (decision 1.0-Q1)
+
+[measurement]
+n_repeats = 3
+noise_window_s = 0.5
+report_band_hz = [200.0, 8000.0]
+output_dir = "~/ClarivoBench"
+meas_in_gain_db = 40.0             # CL_MeasIn gain set by hand, stored with every measurement
+
+[g_test]                           # settings copied by hand from Tesira for the electrical G test
+lobe = "L1"
+zone = "Z1"
+input_gain_db = 0.0
+crosspoint_level_db = -6.0
+crosspoint_delays_ms = [0.0, 10.0] # one measurement per value; the latency must not change
+master_db = 0.0
+zone_level_db = 0.0
+compare_band_hz = [125.0, 8000.0]
