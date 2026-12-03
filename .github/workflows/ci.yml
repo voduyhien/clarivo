@@ -45,6 +45,9 @@ jobs:
 
       - name: Tests (no hardware)
         run: uv run pytest -m "not hardware"
+        env:
+          # PortAudio must load on every platform here; locally a missing one only skips (C21).
+          CLARIVO_REQUIRE_PORTAUDIO: "1"
 
       # Same gate as `make coverage` (CLAUDE.md §5): >= 90 % for each pure package separately.
       - name: Coverage gate (domain, dsp, model, application)
