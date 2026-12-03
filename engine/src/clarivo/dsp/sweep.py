@@ -23,7 +23,7 @@ from clarivo.dsp.errors import InvalidParameterError
 # periods: for a 1 s, 20 Hz-20 kHz sweep the 50 ms fade-in runs from f1 to about 1.4·f1 (half an
 # octave), all below the band of interest, so the onset has no click. The 10 ms fade-out covers
 # the last ~0.1 octave at the top, i.e. hundreds of periods of a 16-20 kHz tone.
-# PENDING-DECISION(task-1.1, Q1): proposed values.
+# Decision 1.1-Q1 (2026-12-03).
 DEFAULT_FADE_IN_S: Final = 0.05
 DEFAULT_FADE_OUT_S: Final = 0.01
 

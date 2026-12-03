@@ -36,7 +36,7 @@ from clarivo.dsp.signals import (
 # spans 30 dB) and 0.086 dB at 40 dB below the peak. 0 dB out of
 # band caps |H| there at about |Y| / (2·max|X|). A 1/3-octave cos² transition avoids a sharp
 # edge in eps, which would ring in the impulse response.
-# PENDING-DECISION(task-1.1, Q3): proposed values.
+# Decision 1.1-Q3 (2026-12-03).
 DEFAULT_IN_BAND_REGULARISATION_DB: Final = -60.0
 DEFAULT_OUT_OF_BAND_REGULARISATION_DB: Final = 0.0
 DEFAULT_TRANSITION_OCTAVES: Final = 1.0 / 3.0

@@ -5,7 +5,8 @@ Its continuous-time value between samples is rebuilt by Whittaker-Shannon (sinc)
 over a window around the largest sample, and the peak of the absolute value is located with a
 bounded scalar search. For the zero-phase pulse of an electrical path (loopback, G test) the peak
 is exactly the delay. For acoustic paths it is the time of the strongest arrival, which is the
-direct sound unless a reflection is stronger (PENDING-DECISION(task-1.1, Q4): peak vs. onset).
+direct sound unless a reflection is stronger. Decision 1.1-Q4 (2026-12-03): the peak is the delay
+for Phase 1; an onset (first-arrival) method follows in Phase 2 for precedence at seats.
 
 Source: C. E. Shannon, "Communication in the presence of noise", Proc. IRE 37(1), 1949 (sampling
 theorem and its interpolation formula).

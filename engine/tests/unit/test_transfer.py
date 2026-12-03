@@ -46,8 +46,8 @@ def _comb(delay: int, reflection_delay: int, reflection_gain: float) -> np.ndarr
 
 
 class TestDefaults:
-    def test_proposed_values(self) -> None:
-        # PENDING-DECISION(task-1.1, Q3): change only when Hiển decides.
+    def test_decided_values(self) -> None:
+        # Decision 1.1-Q3 (2026-12-03).
         assert DEFAULT_IN_BAND_REGULARISATION_DB == -60.0
         assert DEFAULT_OUT_OF_BAND_REGULARISATION_DB == 0.0
         assert pytest.approx(1.0 / 3.0) == DEFAULT_TRANSITION_OCTAVES

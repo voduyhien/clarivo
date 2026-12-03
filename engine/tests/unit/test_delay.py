@@ -57,7 +57,7 @@ class TestEstimateDelay:
         reference = np.concatenate([generate_sweep(spec), np.zeros(24_000)])
         # Tail RMS -20 dB: its largest sample stays below the direct sound. At -10 dB a noise
         # sample of the tail would be the strongest arrival and the peak would move there
-        # (PENDING-DECISION(task-1.1, Q4): peak vs. onset).
+        # (decision 1.1-Q4: the delay is the peak).
         room = synthetic_room_ir(
             fs_hz=FS_HZ,
             rt60_s=0.3,

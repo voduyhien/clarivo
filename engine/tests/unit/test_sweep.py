@@ -34,8 +34,8 @@ def _octave_band_energies_db(
 
 
 class TestSpec:
-    def test_defaults_are_the_proposed_fades(self) -> None:
-        # PENDING-DECISION(task-1.1, Q1): change only when Hiển decides.
+    def test_defaults_are_the_decided_fades(self) -> None:
+        # Decision 1.1-Q1 (2026-12-03).
         assert DEFAULT_FADE_IN_S == 0.05
         assert DEFAULT_FADE_OUT_S == 0.01
         assert SPEC.fade_in_s == DEFAULT_FADE_IN_S
