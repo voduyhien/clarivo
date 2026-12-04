@@ -68,6 +68,17 @@ jobs:
             uv run coverage report --include="*/clarivo/$pkg/*" --fail-under=90
           done
 
+      # Phase 1 bench scripts (same steps as `make spike`); their E-STOP gating is tested here.
+      - name: Spike (format, lint, types, tests)
+        working-directory: spike
+        # bash stops at the first failing line on every OS; pwsh on Windows would not.
+        shell: bash -e {0}
+        run: |
+          uv run --project ../engine ruff format --check .
+          uv run --project ../engine ruff check .
+          uv run --project ../engine mypy bench tests
+          uv run --project ../engine pytest -m "not hardware"
+
   ui:
     name: UI
     runs-on: ubuntu-latest

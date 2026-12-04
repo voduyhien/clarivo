@@ -11,3 +11,46 @@ Script thử nghiệm Phase 1 (bàn thử). Xem ADR-0013 và quyết định A1 
 - `sounddevice` chỉ được import trễ (bên trong hàm cần dùng).
 - Số liệu và báo cáo bàn thử ghi vào `docs/bench/`; không commit dữ liệu đo của khách hàng.
 - Phần toán đúng sẽ được viết lại trong `dsp/`/`model/` có test; spike là code bỏ đi.
+
+## Đo trên bàn thử (task 1.3): `spike/bench`
+
+Hai lệnh, chạy từ thư mục `spike/`:
+
+```bash
+cd spike
+uv run --project ../engine python -m bench measure-h --config bench.local.toml   # H và S tại M23, mọi zone
+uv run --project ../engine python -m bench measure-g --config bench.local.toml   # đường thử điện của G (B17)
+```
+
+- **Cấu hình:** chép `bench.example.toml` thành `bench.local.toml`, sửa số kênh DVS cho khớp định tuyến Dante. Số kênh đếm từ 1, như
+  Dante Controller hiển thị. Mức phát được SafetyGuard kiểm ngay khi đọc file; vượt trần thì script từ chối và không phát gì.
+- **Thử không cần phần cứng:** thêm `--simulate`. DVS, Tesira và phòng được thay bằng bộ giả lập có trễ, IR và nhiễu biết trước.
+- **Điều khiển thiết bị bằng tay:** lệnh TTP chưa VERIFIED, nên script không gửi lệnh nào tới Tesira hay MXA920. Script in hướng dẫn
+  (chọn zone trên `CL_MeasRouter`, mute `CL_Master`…) rồi chờ Enter.
+- **Hỏi trước khi phát:** mỗi zone (hoặc mỗi giá trị delay ở `measure-g`) đều hỏi `[y/N]`. Chỉ `y` mới phát.
+- **E-STOP:** trong lúc phát, nhấn Enter (macOS), phím bất kỳ (Windows), hoặc Ctrl+C.
+  - Kích thích từ DVS im ngay ở block âm thanh kế tiếp.
+  - Ngân sách tính từ lúc bấm phím tới lúc loa im (ADR-0016): chu kỳ đọc phím 10 ms + trễ Dante DVS -> Tesira (`dante_latency_ms`)
+    + một block (21,3 ms với 1024 @ 48 kHz) + độ trễ ra của thiết bị. Tổng > 50 ms thì script từ chối mở stream.
+  - Chưa có kết nối TTP an toàn (làm ở PR riêng sau khi nhóm A được VERIFIED, quyết định 1.3-Q6), nên script in hướng dẫn
+    làm bằng tay trên Tesira. Với `measure-h`: mute `CL_MeasMute` và `CL_Master` (ADR-0017); file bàn thử chưa có
+    `CL_MeasMute` thì bỏ chọn `CL_MeasRouter` (mute `CL_Master` **không** làm im đường đo này, vì kích thích vào sau
+    `CL_Master`). Với `measure-g`: mute `CL_Master`.
+  - Gặp lỗi bất kỳ (mất DVS, thiết bị báo mất mẫu, stream treo quá thời lượng + 5 s…), script cũng in hướng dẫn đó rồi báo lỗi.
+- **Đường thử G** (`measure-g`): tổng gain nhánh (InGain + điểm giao + Master + ZoneLevel) phải ≤ 0 dB, vì tín hiệu thử vẫn ra loa.
+  `common_latency_ms` = trễ nhánh đo được + `mxa_dante_latency_ms` (latency của luồng MXA920 -> Tesira cài trong Dante Controller,
+  quyết định 1.3-Q7).
+- **Kết quả** nằm trong `output_dir/<ngày-giờ>-<lệnh>/`:
+  - `<zone>_run<k>.wav`: IR tuyến tính, float32, mỗi kênh một cột (M23 rồi tới các lobe). File bắt đầu bằng đoạn "pre-ringing"
+    trước thời điểm 0; thời điểm 0 (= loopback) nằm ở mẫu `time_zero_sample` ghi trong npz;
+  - `<zone>_run<k>.npz`: `freqs_hz`, `values` (H phức so với loopback), `channel_names`, `delay_s`, `time_zero_sample`,
+    `metadata`;
+  - `report.md`: trễ hệ thống, PNR, mức đỉnh bản ghi, độ lặp giữa các lần đo (1/3 octave và băng hẹp, lớn nhất / P95).
+  Dữ liệu nằm ngoài repo. Anh chọn báo cáo nào đưa vào `docs/bench/`.
+
+Giới hạn đã biết của phân tích:
+- Hài tới bậc 20 được cắt khỏi H và khỏi cửa sổ nhiễu dùng cho PNR. Hài bậc cao hơn được giả định nằm dưới nền nhiễu.
+- Phòng vang (RT60 ≥ 1 s) nên dùng sweep dài: đuôi vang của hài bậc 2 có thể lấn vào đoạn pre-ringing.
+
+Phần toán dùng lại nằm trong `engine/src/clarivo/dsp/` (`bands`, `quality`, `sweep`, `transfer`, `delay`), có test. `spike/bench`
+chỉ điều phối và có test riêng: `make spike`, nằm trong `make check`.

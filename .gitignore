@@ -36,5 +36,8 @@ Thumbs.db
 measurements/
 bench-data/
 
+# Local bench configuration (spike/README.md)
+spike/bench.local.toml
+
 # Claude Code local settings
 .claude/settings.local.json
