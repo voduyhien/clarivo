@@ -1,0 +1,80 @@
+"""Vietnamese Markdown report of the MXA920 survey (task 1.4), for docs/bench/."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from bench.survey_analysis import (
+    BUDGET_STEP_DB,
+    REPEATABILITY_LIMIT_DB,
+    ScenarioSummary,
+    SurveyAnalysis,
+)
+
+
+def survey_report(analysis: SurveyAnalysis, *, started: datetime) -> str:
+    """Format the survey analysis; see ``bench.survey_analysis`` for the definitions."""
+    low, high = analysis.band_hz
+    reference = analysis.scenarios[0].name
+    lines = [
+        f"# Khảo sát MXA920 — {started:%Y-%m-%d %H:%M}",
+        "",
+        f"- Băng: {low:g}-{high:g} Hz, theo dải 1/3 octave; chỉ tính các lobe (không tính M23).",
+        f"- Tham chiếu: kịch bản `{reference}`.",
+        "- Độ lặp = max - min của |H| giữa các lần đo trong cùng kịch bản. Tiêu chí cổng: P95 trên "
+        f"mọi (lobe, zone, dải) <= {REPEATABILITY_LIMIT_DB:g} dB (đề xuất, chờ anh chốt 1.4-Q1).",
+        "- |ΔH| = mức dải trung bình của kịch bản - của tham chiếu.",
+        "- Δ biên = biên ổn định nhỏ nhất trong từng dải, với G tham chiếu (mọi điểm giao 0 dB, "
+        "không delay), trừ biên trung bình của tham chiếu. Âm = biên giảm. G đều nên Δ biên không "
+        "phụ thuộc mức gain; nó thấy cả thay đổi pha tương đối giữa các đường.",
+        "- H_k ghép từ lần đo k của từng zone; các zone đo lần lượt, không đồng thời.",
+        "",
+        "## Tổng hợp",
+        "",
+        "| Kịch bản | Mức (dBFS) | Số lần | Lặp P95 / max (dB) | Lặp băng hẹp P95 / max (dB) "
+        "| abs(ΔH) P95 / max (dB) | Δ biên xấu nhất (dB @ Hz) | PNR trung vị (dB) | Ngân sách "
+        "| Lặp <= 0,5 dB |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    lines += [_summary_row(s) for s in analysis.scenarios]
+    lines += ["", "## Ngân sách bất định (đề xuất)", ""]
+    if analysis.budget_db is None:
+        lines.append("- Không có kịch bản nào được tính vào ngân sách.")
+    else:
+        counted = ", ".join(f"`{s.name}`" for s in analysis.scenarios if s.in_budget)
+        lines.append(
+            f"- **{analysis.budget_db:g} dB**: abs(Δ biên) lớn nhất trên {counted}, làm tròn lên "
+            f"bội {BUDGET_STEP_DB:g} dB. Đây là đề xuất (chờ anh chốt 1.4-Q2); Δ biên tính với "
+            "G đều, task 1.5 tính lại với 3 cấu hình G thật."
+        )
+    lines += ["", "## Chi tiết theo lobe x zone", ""]
+    for summary in analysis.scenarios:
+        lines += _detail_section(summary)
+    return "\n".join(lines) + "\n"
+
+
+def _summary_row(s: ScenarioSummary) -> str:
+    change = "-" if s.change_max_db is None else f"{s.change_p95_db:.2f} / {s.change_max_db:.2f}"
+    return (
+        f"| `{s.name}` | {s.level_dbfs:.1f} | {s.n_runs} "
+        f"| {s.repeat_third_p95_db:.2f} / {s.repeat_third_max_db:.2f} "
+        f"| {s.repeat_narrow_p95_db:.2f} / {s.repeat_narrow_max_db:.2f} | {change} "
+        f"| {s.margin_change_max_db:+.2f} @ {s.margin_change_at_hz:.0f} | {s.pnr_median_db:.1f} "
+        f"| {'có' if s.in_budget else 'không'} | {'ĐẠT' if s.repeatable else 'KHÔNG ĐẠT'} |"
+    )
+
+
+def _detail_section(s: ScenarioSummary) -> list[str]:
+    lines = [
+        f"### `{s.name}`",
+        "",
+        "| Lobe | Zone | Lặp P95 (dB) | abs(ΔH) max (dB) |",
+        "|---|---|---|---|",
+    ]
+    lines += [
+        f"| {d.lobe} | {d.zone} | {d.repeat_p95_db:.2f} "
+        f"| {'-' if d.change_max_db is None else f'{d.change_max_db:.2f}'} |"
+        for d in s.details
+    ]
+    lines.append("")
+    return lines

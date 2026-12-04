@@ -94,6 +94,17 @@ class RoomCondition:
     reflection_jitter: float = 0.0
 
 
+# Illustrative room changes for the example survey's scenarios under ``--simulate``, so the
+# report shows what each kind of change looks like. They are made up, not bench findings.
+DEMO_SURVEY_CONDITIONS: Final[Mapping[str, RoomCondition]] = {
+    "intellimix_on": RoomCondition(lobe_gain_db={"L1": -3.0, "L2": 2.0, "L3": -1.0}),
+    "people_walking": RoomCondition(
+        reflection_delay_s=3e-3, reflection_gain=0.2, reflection_jitter=0.2
+    ),
+    "door_open": RoomCondition(reflection_delay_s=6e-3, reflection_gain=0.3),
+}
+
+
 class SimulatedBench:
     """In-memory ``DuplexDevice`` built from a bench configuration."""
 

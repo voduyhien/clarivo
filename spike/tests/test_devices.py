@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from bench.console import ConsoleOperator, safe_state_banner
+from bench.console import SAFE_STATE_STEPS, ConsoleOperator, safe_state_banner
 from bench.dvs_io import DeviceNotFoundError, select_device
 
 DEVICES = [
@@ -66,3 +66,6 @@ class TestSafeStateBanner:
 
     def test_measure_g_mutes_cl_master(self) -> None:
         assert "Mute CL_Master" in safe_state_banner("measure-g", reason="E-STOP")
+
+    def test_survey_mutes_the_measurement_path_like_measure_h(self) -> None:
+        assert SAFE_STATE_STEPS["survey"] == SAFE_STATE_STEPS["measure-h"]

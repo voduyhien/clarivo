@@ -1,8 +1,9 @@
 """Command line: ``uv run --project ../engine python -m bench <command> --config <file>``.
 
-Run from ``spike/``. Commands: ``measure-h`` (H and S at the M23, every zone) and
-``measure-g`` (electrical G test path). ``--simulate`` replaces the DVS by the simulated bench,
-so the whole flow can be tried without hardware.
+Run from ``spike/``. Commands: ``measure-h`` (H and S at the M23, every zone),
+``measure-g`` (electrical G test path) and ``survey`` (MXA920 survey, task 1.4).
+``--simulate`` replaces the DVS by the simulated bench, so the whole flow can be tried without
+hardware.
 """
 
 from __future__ import annotations
@@ -15,13 +16,16 @@ from pathlib import Path
 from typing import Final
 
 from bench.config import BenchConfig, ConfigError, load_config
-from bench.console import ConsoleOperator, safe_state_banner
+from bench.console import ConsoleOperator, Operator, safe_state_banner
 from bench.devices import DuplexDevice, EmergencyStoppedError
 from bench.dvs_io import DvsDevice
 from bench.measure_g import g_report, measure_g
 from bench.measure_h import measure_h
 from bench.report import h_report
-from bench.simulate import SimulatedBench
+from bench.simulate import DEMO_SURVEY_CONDITIONS, SimulatedBench
+from bench.survey import run_survey
+from bench.survey_analysis import analyse_survey, scenario_runs
+from bench.survey_report import survey_report
 from clarivo.application import SafetyGuard
 from clarivo.application.errors import SafetyError
 
@@ -31,17 +35,22 @@ EXIT_ABORTED: Final = 1
 EXIT_ESTOP: Final = 2
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Parse the command line and run one bench command."""
+def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> int:
+    """Parse the command line and run one bench command.
+
+    Args:
+        argv: Arguments (default: the process's).
+        operator: The person at the bench (default: this terminal); tests pass a scripted one.
+    """
     parser = argparse.ArgumentParser(prog="bench", description="Phase 1 bench measurements")
-    parser.add_argument("command", choices=["measure-h", "measure-g"])
+    parser.add_argument("command", choices=["measure-h", "measure-g", "survey"])
     parser.add_argument("--config", type=Path, required=True, help="bench TOML file")
     parser.add_argument("--simulate", action="store_true", help="use the simulated bench")
     parser.add_argument("--seed", type=int, default=0, help="noise seed of the simulation")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
-    operator = ConsoleOperator()
+    operator = operator or ConsoleOperator()
     guard = SafetyGuard()
     try:
         config = load_config(args.config, guard=guard)
@@ -52,7 +61,11 @@ def main(argv: list[str] | None = None) -> int:
     suffix = "-sim" if args.simulate else ""
     out_dir = config.output_dir / f"{started:%Y%m%d-%H%M%S}-{args.command}{suffix}"
     device: DuplexDevice = (
-        SimulatedBench(config, seed=args.seed)
+        SimulatedBench(
+            config,
+            seed=args.seed,
+            conditions=DEMO_SURVEY_CONDITIONS if args.command == "survey" else None,
+        )
         if args.simulate
         else DvsDevice(
             name=config.device_name,
@@ -97,12 +110,22 @@ def _run(
     config: BenchConfig,
     *,
     device: DuplexDevice,
-    operator: ConsoleOperator,
+    operator: Operator,
     guard: SafetyGuard,
     out_dir: Path,
     started: datetime,
 ) -> str | None:
     """Run one command and return its report, or None if the operator declined."""
+    if command == "survey":
+        results = run_survey(
+            config, device=device, operator=operator, guard=guard, out_dir=out_dir, started=started
+        )
+        if not results:
+            return None
+        analysis = analyse_survey(
+            [scenario_runs(r.scenario, r.zones) for r in results], band_hz=config.report_band_hz
+        )
+        return survey_report(analysis, started=started)
     if command == "measure-g":
         g_result = measure_g(
             config, device=device, operator=operator, guard=guard, out_dir=out_dir, started=started

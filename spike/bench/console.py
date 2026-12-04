@@ -22,6 +22,10 @@ SAFE_STATE_STEPS = {
         "Mute CL_MeasMute và CL_Master (ADR-0017). File bàn thử chưa có CL_MeasMute: "
         "bỏ chọn mọi đầu ra của CL_MeasRouter."
     ),
+    "survey": (
+        "Mute CL_MeasMute và CL_Master (ADR-0017). File bàn thử chưa có CL_MeasMute: "
+        "bỏ chọn mọi đầu ra của CL_MeasRouter."
+    ),
     "measure-g": "Mute CL_Master, rồi mute CL_GTestTap và cho CL_GTestIn chọn lại lobe.",
 }
 
