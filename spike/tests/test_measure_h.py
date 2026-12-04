@@ -1,5 +1,6 @@
 """End-to-end test of measure-h on the simulated bench (task 1.3)."""
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -8,9 +9,9 @@ import pytest
 import scipy.io.wavfile
 
 from bench.devices import EmergencyStoppedError
-from bench.measure_h import ZoneResult, measure_h
+from bench.measure_h import ZoneResult, measure_h, measure_zones
 from bench.report import h_report
-from bench.simulate import LOOPBACK_DELAY_S, SimulatedBench
+from bench.simulate import LOOPBACK_DELAY_S, RoomCondition, SimulatedBench
 from clarivo.application import SafetyGuard
 from clarivo.dsp.bands import band_levels_db, third_octave_bands
 from tests.bench_fixtures import ScriptedOperator, short_config
@@ -166,3 +167,40 @@ def test_harmonics_stay_out_of_h(tmp_path: Path) -> None:
                 expected = band_levels_db(true_values.astype(np.complex128), run.freqs_hz, bands)
                 got = band_levels_db(run.values[:, k], run.freqs_hz, bands)
                 np.testing.assert_allclose(got, expected + rise_db, atol=0.05)
+
+
+def test_measure_zones_passes_scenario_level_and_repeats(tmp_path: Path) -> None:
+    guard = SafetyGuard()
+    config = short_config(guard, tmp_path)
+    # +6.02 dB on L1 in scenario "up": seen only if the route carries the scenario.
+    bench = SimulatedBench(config, conditions={"up": RoomCondition(lobe_gain_db={"L1": 6.0206})})
+    results = measure_zones(
+        config,
+        level_dbfs=-30.0,
+        n_repeats=2,
+        scenario="up",
+        device=bench,
+        operator=ScriptedOperator(answers=[True, True]),
+        guard=guard,
+        out_dir=tmp_path,
+        started=STARTED,
+    )
+    assert results is not None
+    assert [len(zone.runs) for zone in results] == [2, 2]
+    with np.load(tmp_path / "Z1_run2.npz") as data:
+        metadata = json.loads(str(data["metadata"]))
+    assert metadata["scenario"] == "up"
+    assert metadata["stimulus_dbfs"] == -30.0
+    run = results[0].runs[0]
+    l1 = run.channel_names.index("L1")
+    bands = third_octave_bands(200.0, 8_000.0)
+    n = 2 * (run.freqs_hz.size - 1)
+    true_values = np.fft.rfft(bench.acoustic_ir("Z1", "L1"), n=n).astype(np.complex128)
+    # H is measured against the loopback, so the level does not change it; the scenario adds
+    # 6.02 dB. 0.05 dB: as in test_h_matches_the_simulated_path_in_third_octaves.
+    np.testing.assert_allclose(
+        band_levels_db(run.values[:, l1], run.freqs_hz, bands)
+        - band_levels_db(true_values, run.freqs_hz, bands),
+        6.0206,
+        atol=0.05,
+    )

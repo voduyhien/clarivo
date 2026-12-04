@@ -66,9 +66,6 @@ def measure_h(
     Raises:
         EmergencyStoppedError: If the E-STOP stopped a stimulus.
     """
-    signal = stimulus(config)
-    inputs = [config.loopback_input, config.m23_input, *(lobe.input for lobe in config.lobes)]
-    names = ("M23", *(lobe.name for lobe in config.lobes))
     operator.say(
         f"Đo H: {len(config.zones)} zone x {config.n_repeats} lần, sweep "
         f"{config.zone_stimulus_dbfs:.1f} dBFS đỉnh. "
@@ -78,30 +75,75 @@ def measure_h(
         "Trên Tesira: mute CL_Master (tắt voice lift), bỏ chọn mọi đầu ra của CL_MeasRouter, "
         f"gain CL_MeasIn = {config.meas_in_gain_db:.1f} dB. Trên MXA920: IntelliMix tắt/bypass."
     )
+    return measure_zones(
+        config,
+        level_dbfs=config.zone_stimulus_dbfs,
+        n_repeats=config.n_repeats,
+        scenario=None,
+        device=device,
+        operator=operator,
+        guard=guard,
+        out_dir=out_dir,
+        started=started,
+    )
+
+
+def measure_zones(
+    config: BenchConfig,
+    *,
+    level_dbfs: float,
+    n_repeats: int,
+    scenario: str | None,
+    device: DuplexDevice,
+    operator: Operator,
+    guard: SafetyGuard,
+    out_dir: Path,
+    started: datetime,
+) -> tuple[ZoneResult, ...] | None:
+    """Measure H zone by zone: route by hand, confirm, play ``n_repeats`` times, save each run.
+
+    Args:
+        config: Bench configuration.
+        level_dbfs: Peak stimulus level; authorised again by the guard for every run.
+        n_repeats: Runs per zone.
+        scenario: Survey scenario name (task 1.4), stored in the metadata and passed to the
+            device as ``"<zone>@<scenario>"``; None for a plain ``measure-h``.
+        device: Real or simulated full-duplex device.
+        operator: The person at the bench.
+        guard: Session safety guard.
+        out_dir: Directory for the files.
+        started: Time stamp for the metadata.
+
+    Returns:
+        Results per zone, or None if the operator declined to play.
+
+    Raises:
+        EmergencyStoppedError: If the E-STOP stopped a stimulus.
+    """
+    signal = stimulus(config)
+    inputs = [config.loopback_input, config.m23_input, *(lobe.input for lobe in config.lobes)]
+    names = ("M23", *(lobe.name for lobe in config.lobes))
     results = []
     for zone in config.zones:
         operator.wait(f"Trên CL_MeasRouter: chỉ chọn zone {zone}.")
-        question = (
-            f"Phát sweep {config.zone_stimulus_dbfs:.1f} dBFS đỉnh tới zone {zone}, "
-            f"{config.n_repeats} lần?"
-        )
+        question = f"Phát sweep {level_dbfs:.1f} dBFS đỉnh tới zone {zone}, {n_repeats} lần?"
         if not operator.confirm(question):
             operator.say("Đã huỷ, không phát gì thêm.")
             return None
         runs = []
-        for run in range(config.n_repeats):
+        for run in range(n_repeats):
             source = SafeBlockSource(
                 signal,
                 guard=guard,
                 path=OutputPath.ZONE_STIMULUS,
-                level_dbfs=config.zone_stimulus_dbfs,
+                level_dbfs=level_dbfs,
             )
             recording = device.play_and_record(
                 source,
                 output=config.stimulus_output,
                 inputs=inputs,
                 n_frames=signal.size,
-                route=zone,
+                route=zone if scenario is None else f"{zone}@{scenario}",
                 poll_estop=operator.poll_estop,
             )
             if source.stopped:
@@ -117,10 +159,12 @@ def measure_h(
                 analysis,
                 out_dir=out_dir,
                 stem=f"{zone}_run{run + 1}",
-                metadata=h_metadata(config, started=started, zone=zone),
+                metadata=h_metadata(
+                    config, started=started, zone=zone, level_dbfs=level_dbfs, scenario=scenario
+                ),
             )
             runs.append(analysis)
-            operator.say(f"  zone {zone}, lần {run + 1}/{config.n_repeats}: xong")
+            operator.say(f"  zone {zone}, lần {run + 1}/{n_repeats}: xong")
         results.append(ZoneResult(zone=zone, runs=tuple(runs)))
         operator.wait(f"Trên CL_MeasRouter: bỏ chọn zone {zone}.")
     return tuple(results)
@@ -165,11 +209,19 @@ def common_metadata(config: BenchConfig, *, started: datetime) -> dict[str, Any]
     }
 
 
-def h_metadata(config: BenchConfig, *, started: datetime, zone: str) -> dict[str, Any]:
-    """Metadata of one H run: the common settings plus the zone and its stimulus level."""
+def h_metadata(
+    config: BenchConfig,
+    *,
+    started: datetime,
+    zone: str,
+    level_dbfs: float,
+    scenario: str | None = None,
+) -> dict[str, Any]:
+    """Metadata of one H run: the common settings, the zone, its level and the scenario."""
     return {
         **common_metadata(config, started=started),
         "measurement": "H",
         "zone": zone,
-        "stimulus_dbfs": config.zone_stimulus_dbfs,
+        "stimulus_dbfs": level_dbfs,
+        "scenario": scenario,
     }
