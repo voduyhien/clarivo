@@ -23,6 +23,8 @@ def survey_report(analysis: SurveyAnalysis, *, started: datetime) -> str:
         f"- Tham chiếu: kịch bản `{reference}`.",
         "- Độ lặp = max - min của |H| giữa các lần đo trong cùng kịch bản. Tiêu chí cổng: P95 trên "
         f"mọi (lobe, zone, dải) <= {REPEATABILITY_LIMIT_DB:g} dB (đề xuất, chờ anh chốt 1.4-Q1).",
+        "- Lặp băng hẹp: cùng độ trải nhưng theo từng bin FFT, không làm mượt. Giá trị max bị chi "
+        "phối bởi các điểm lõm sâu của H (mức gần nhiễu), nên chỉ để tham khảo; P95 mới có nghĩa.",
         "- |ΔH| = mức dải trung bình của kịch bản - của tham chiếu.",
         "- Δ biên = biên ổn định nhỏ nhất trong từng dải, với G tham chiếu (mọi điểm giao 0 dB, "
         "không delay), trừ biên trung bình của tham chiếu. Âm = biên giảm. G đều nên Δ biên không "
@@ -33,7 +35,7 @@ def survey_report(analysis: SurveyAnalysis, *, started: datetime) -> str:
         "",
         "| Kịch bản | Mức (dBFS) | Số lần | Lặp P95 / max (dB) | Lặp băng hẹp P95 / max (dB) "
         "| abs(ΔH) P95 / max (dB) | Δ biên xấu nhất (dB @ Hz) | PNR trung vị (dB) | Ngân sách "
-        "| Lặp <= 0,5 dB |",
+        f"| Lặp <= {REPEATABILITY_LIMIT_DB:g} dB |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     lines += [_summary_row(s) for s in analysis.scenarios]

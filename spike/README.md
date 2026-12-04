@@ -52,5 +52,23 @@ Giới hạn đã biết của phân tích:
 - Hài tới bậc 20 được cắt khỏi H và khỏi cửa sổ nhiễu dùng cho PNR. Hài bậc cao hơn được giả định nằm dưới nền nhiễu.
 - Phòng vang (RT60 ≥ 1 s) nên dùng sweep dài: đuôi vang của hài bậc 2 có thể lấn vào đoạn pre-ringing.
 
-Phần toán dùng lại nằm trong `engine/src/clarivo/dsp/` (`bands`, `quality`, `sweep`, `transfer`, `delay`), có test. `spike/bench`
+## Khảo sát MXA920 (task 1.4): `survey`
+
+```bash
+uv run --project ../engine python -m bench survey --config bench.local.toml
+uv run --project ../engine python -m bench survey-report --dir ~/ClarivoBench/<ngày-giờ>-survey   # dựng lại báo cáo, không phát
+```
+
+- Chạy lần lượt các kịch bản `[[survey.scenario]]` trong file cấu hình: in hướng dẫn, chờ Enter, rồi đo H mọi zone như
+  `measure-h` (vẫn hỏi `[y/N]` trước mỗi zone). Kịch bản đầu tiên là tham chiếu.
+- `level_offset_db` chỉ được ≤ 0. Mức sau khi cộng offset vẫn được SafetyGuard kiểm khi đọc file.
+- Kết quả: `survey.json`, một thư mục con cho mỗi kịch bản (WAV và npz như `measure-h`, npz có thêm `pnr_db`, `peak_dbfs`), và
+  `report.md`.
+- Báo cáo gồm độ lặp, |ΔH| so với tham chiếu, Δ biên với G đều và ngân sách bất định đề xuất. Cách đọc báo cáo:
+  `docs/bench/mxa920-findings.md`.
+- Với `--simulate`, phòng giả lập có sẵn thay đổi minh hoạ cho `intellimix_on`, `people_walking` và `door_open`
+  (`DEMO_SURVEY_CONDITIONS`). Các thay đổi này là bịa để minh hoạ, **không phải** số đo.
+- Trả lời bằng pipe (`yes y | …`) sẽ kích E-STOP: mọi dòng có trên stdin trong lúc phát đều được coi là phím E-STOP.
+
+Phần toán dùng lại nằm trong `engine/src/clarivo/dsp/` (`bands`, `quality`, `sweep`, `transfer`, `delay`) và `model/` (`dsp_matrix`, `open_loop`), có test. `spike/bench`
 chỉ điều phối và có test riêng: `make spike`, nằm trong `make check`.
