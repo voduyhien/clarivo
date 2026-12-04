@@ -209,7 +209,7 @@ def parse_config(data: dict[str, Any], *, guard: SafetyGuard) -> BenchConfig:
         device_name=_value(device, "name", str),
         fs_hz=fs_hz,
         block_frames=block_frames,
-        dante_latency_s=_positive(device, "dante_latency_ms") / _MS_PER_S,
+        dante_latency_s=_non_negative(device, "dante_latency_ms") / _MS_PER_S,
         stimulus_output=_channel(channels, "stimulus_output"),
         loopback_input=loopback,
         m23_input=m23,
@@ -358,6 +358,15 @@ def _number(section: dict[str, Any], key: str) -> float:
     value = _value(section, key, float)
     if not math.isfinite(value):
         msg = f"{key!r} must be finite, got {value!r}"
+        raise ConfigError(msg)
+    return value
+
+
+def _non_negative(section: dict[str, Any], key: str) -> float:
+    """A value >= 0; 0 is meaningful (e.g. no Dante hop on a dry-run interface)."""
+    value = _number(section, key)
+    if value < 0.0:
+        msg = f"{key!r} must be >= 0, got {value}"
         raise ConfigError(msg)
     return value
 

@@ -233,3 +233,33 @@ class TestSurvey:
         data["survey"]["scenario"][0]["in_budget"] = "yes"
         with pytest.raises(ConfigError, match="in_budget"):
             parse_config(data, guard=SafetyGuard())
+
+
+SCARLETT = Path(__file__).resolve().parents[1] / "bench.scarlett.example.toml"
+
+
+class TestScarlettDryRun:
+    """The dry-run profile: Scarlett 18i20 + M23 + one loudspeaker, no Tesira, no Dante."""
+
+    def test_scarlett_example_loads(self) -> None:
+        config = load_config(SCARLETT, guard=SafetyGuard())
+        assert config.device_name == "Scarlett 18i20"
+        assert config.dante_latency_s == 0.0
+        assert config.block_frames == 512
+        assert config.zones == ("Z1",)
+        assert [lobe.name for lobe in config.lobes] == ["L1"]
+        assert config.g_test is None
+        assert config.g_tap_input is None
+        assert config.survey is not None
+        assert "intellimix_on" not in [s.name for s in config.survey]
+
+    def test_zero_dante_latency_means_no_dante(self) -> None:
+        data = _data()
+        data["device"]["dante_latency_ms"] = 0.0
+        assert parse_config(data, guard=SafetyGuard()).dante_latency_s == 0.0
+
+    def test_negative_dante_latency_is_refused(self) -> None:
+        data = _data()
+        data["device"]["dante_latency_ms"] = -1.0
+        with pytest.raises(ConfigError, match="dante_latency_ms"):
+            parse_config(data, guard=SafetyGuard())

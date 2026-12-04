@@ -1,0 +1,71 @@
+# Dry-run profile: Focusrite Scarlett 18i20 + Earthworks M23 + one powered loudspeaker, no Tesira,
+# no MXA920, no Dante. It exercises the real audio path, deconvolution, delays, repeatability
+# and the survey scenarios before the Tesira bench exists; it is not gate evidence (ADR-0002:
+# the M23 enters through Tesira). Copy to bench.local.toml and pass it with --config.
+#
+# Wiring (spike/README.md, "Chạy thử với Scarlett 18i20"):
+#   Focusrite Control: route Playback 1 to Output 1 AND Output 2.
+#   Output 1 -> powered loudspeaker (the zone).  Output 2 -> cable -> Line In 3 (loopback).
+#   Input 1: M23, 48 V on.  Input 2: any second microphone, standing in for an MXA920 lobe.
+# Channel numbers are 1-based, as Focusrite Control shows them. The scripts still print the
+# Tesira steps of the real bench; with the Scarlett just press Enter.
+# SAFETY: the dBFS ceilings only limit the digital signal. The loudspeaker level is set by the
+# Monitor knob and the loudspeaker's volume: start low, raise slowly.
+
+[device]
+name = "Scarlett 18i20"            # substring of the audio device name
+fs_hz = 48000
+block_frames = 512                 # 10.7 ms at 48 kHz, to keep the E-STOP budget comfortable
+dante_latency_ms = 0.0             # no Dante on this path
+# E-STOP budget (ADR-0016): key poll 10 ms + block + device output latency <= 50 ms.
+
+[channels]
+stimulus_output = 1                # Playback 1 -> Output 1 (loudspeaker) and Output 2 (loopback)
+loopback_input = 3                 # Output 2 -> cable -> Line In 3
+m23_input = 1                      # M23 on mic input 1, 48 V
+
+[lobes]                            # a second microphone in place of an MXA920 lobe
+"L1" = 2
+
+[zones]
+names = ["Z1"]                     # the one loudspeaker
+
+[sweep]
+f_start_hz = 20.0
+f_end_hz = 20000.0
+duration_s = 5.0
+tail_s = 3.0                       # silence after the sweep; >= 2 x RT60 of the room
+
+[levels]                           # peak dBFS; checked against the SafetyGuard ceilings
+zone_stimulus_dbfs = -20.0         # ceiling -12 dBFS (decision 1.0-Q1)
+g_test_dbfs = -30.0                # unused here (no G test path), still checked
+
+[measurement]
+n_repeats = 3
+noise_window_s = 0.5
+report_band_hz = [200.0, 8000.0]
+output_dir = "~/ClarivoBench"      # outside the repo (decision task-1.3 Q5)
+meas_in_gain_db = 40.0             # Scarlett input 1 gain set by hand (Focusrite Control)
+
+# Survey scenarios (task 1.4) that make sense without an MXA920: no IntelliMix scenario.
+[[survey.scenario]]
+name = "ref"
+instruction = "Cửa đóng, phòng trống, không ai đi lại. Giữ nguyên vị trí loa, M23 và mic thứ hai suốt khảo sát."
+in_budget = true
+
+[[survey.scenario]]
+name = "people_walking"
+instruction = "1-2 người đi lại liên tục giữa loa và hai mic trong suốt lúc đo."
+n_repeats = 5
+in_budget = true
+
+[[survey.scenario]]
+name = "door_open"
+instruction = "Như ref, nhưng MỞ cửa phòng."
+in_budget = true
+
+[[survey.scenario]]
+name = "level_minus_10"
+instruction = "Như ref. Lần này sweep phát thấp hơn 10 dB (kiểm tuyến tính của loa)."
+level_offset_db = -10.0
+in_budget = false
