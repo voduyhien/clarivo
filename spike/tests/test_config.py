@@ -162,3 +162,74 @@ def test_mxa_dante_latency_must_be_positive() -> None:
     data["g_test"]["mxa_dante_latency_ms"] = 0.0
     with pytest.raises(ConfigError, match="mxa_dante_latency_ms"):
         parse_config(data, guard=SafetyGuard())
+
+
+class TestSurvey:
+    def test_example_scenarios_load(self) -> None:
+        config = parse_config(_data(), guard=SafetyGuard())
+        assert config.survey is not None
+        names = [s.name for s in config.survey]
+        assert names == ["ref", "intellimix_on", "people_walking", "door_open", "level_minus_10"]
+        ref, _, walking, _, quiet = config.survey
+        assert ref.n_repeats == config.n_repeats  # default from [measurement]
+        assert walking.n_repeats == 5
+        assert ref.level_dbfs == config.zone_stimulus_dbfs
+        assert quiet.level_dbfs == pytest.approx(config.zone_stimulus_dbfs - 10.0)
+        assert [s.in_budget for s in config.survey] == [True, False, True, True, False]
+        assert "IntelliMix" in ref.instruction
+
+    def test_survey_section_is_optional(self) -> None:
+        data = _data()
+        del data["survey"]
+        assert parse_config(data, guard=SafetyGuard()).survey is None
+
+    def test_positive_level_offset_is_refused(self) -> None:
+        # The guard authorised zone_stimulus_dbfs; a scenario may only play below it.
+        data = _data()
+        data["survey"]["scenario"][1]["level_offset_db"] = 1.0
+        with pytest.raises(ConfigError, match="level_offset_db"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_duplicate_scenario_name_is_refused(self) -> None:
+        data = _data()
+        data["survey"]["scenario"][1]["name"] = "ref"
+        with pytest.raises(ConfigError, match="unique"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_scenario_name_must_be_a_plain_word(self) -> None:
+        # It names a directory and is joined to the zone in the device route with "@".
+        data = _data()
+        data["survey"]["scenario"][1]["name"] = "door@open"
+        with pytest.raises(ConfigError, match="name"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_too_few_repeats_is_refused(self) -> None:
+        data = _data()
+        data["survey"]["scenario"][2]["n_repeats"] = 1
+        with pytest.raises(ConfigError, match="n_repeats"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_empty_scenario_list_is_refused(self) -> None:
+        data = _data()
+        data["survey"]["scenario"] = []
+        with pytest.raises(ConfigError, match="scenario"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_every_scenario_level_is_authorised_by_the_guard(self) -> None:
+        guard = SafetyGuard()
+        calls: list[float] = []
+        original = guard.authorise_level
+
+        def spy(path: object, level_dbfs: float) -> float:
+            calls.append(level_dbfs)
+            return original(path, level_dbfs)  # type: ignore[arg-type]
+
+        guard.authorise_level = spy  # type: ignore[method-assign]
+        parse_config(_data(), guard=guard)
+        assert -30.0 in calls  # level_minus_10 = -20 - 10
+
+    def test_in_budget_must_be_a_boolean(self) -> None:
+        data = _data()
+        data["survey"]["scenario"][0]["in_budget"] = "yes"
+        with pytest.raises(ConfigError, match="in_budget"):
+            parse_config(data, guard=SafetyGuard())

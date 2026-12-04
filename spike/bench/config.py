@@ -8,6 +8,7 @@ configuration above a ceiling is refused before anything plays.
 from __future__ import annotations
 
 import math
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,8 @@ MIN_REPEATS: Final = 2
 # side from raising the DVS level the guard allowed.
 MAX_G_TEST_BRANCH_GAIN_DB: Final = 0.0
 _MS_PER_S: Final = 1e3
+# A scenario name names a directory and is joined to the zone in the device route with "@".
+_SCENARIO_NAME: Final = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class ConfigError(ValueError):
@@ -68,6 +71,26 @@ class GTestSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class SurveyScenario:
+    """One condition of the MXA920 survey (task 1.4), set by hand before its measurements.
+
+    Attributes:
+        name: Plain word; names the scenario's directory.
+        instruction: What the operator sets up (Vietnamese), shown before the measurements.
+        level_dbfs: Peak stimulus level, ``zone_stimulus_dbfs`` plus a non-positive offset,
+            authorised by the guard.
+        n_repeats: Runs per zone.
+        in_budget: The scenario counts towards the uncertainty budget.
+    """
+
+    name: str
+    instruction: str
+    level_dbfs: float
+    n_repeats: int
+    in_budget: bool
+
+
+@dataclass(frozen=True, slots=True)
 class BenchConfig:
     """Everything a bench measurement needs. Channels are zero-based."""
 
@@ -91,6 +114,7 @@ class BenchConfig:
     output_dir: Path
     meas_in_gain_db: float
     g_test: GTestSettings | None
+    survey: tuple[SurveyScenario, ...] | None = None
 
 
 def load_config(path: Path, *, guard: SafetyGuard) -> BenchConfig:
@@ -202,7 +226,47 @@ def parse_config(data: dict[str, Any], *, guard: SafetyGuard) -> BenchConfig:
         output_dir=Path(_value(measurement, "output_dir", str)).expanduser(),
         meas_in_gain_db=_number(measurement, "meas_in_gain_db"),
         g_test=_g_test(data, lobes=lobes, zones=zones, sweep_band=sweep_band),
+        survey=_survey(data, guard=guard, zone_dbfs=zone_dbfs, default_repeats=n_repeats),
     )
+
+
+def _survey(
+    data: dict[str, Any], *, guard: SafetyGuard, zone_dbfs: float, default_repeats: int
+) -> tuple[SurveyScenario, ...] | None:
+    if "survey" not in data:
+        return None
+    items = _value(_section(data, "survey"), "scenario", list)
+    if not items or not all(isinstance(item, dict) for item in items):
+        msg = "[survey] needs at least one [[survey.scenario]] table"
+        raise ConfigError(msg)
+    scenarios = []
+    for item in items:
+        name = _value(item, "name", str)
+        if not _SCENARIO_NAME.fullmatch(name):
+            msg = f"[[survey.scenario]] name {name!r} must use only letters, digits, _ and -"
+            raise ConfigError(msg)
+        offset_db = _number(item, "level_offset_db") if "level_offset_db" in item else 0.0
+        if offset_db > 0.0:
+            msg = f"scenario {name!r}: level_offset_db must be <= 0, got {offset_db:g}"
+            raise ConfigError(msg)
+        n_repeats = _value(item, "n_repeats", int) if "n_repeats" in item else default_repeats
+        if n_repeats < MIN_REPEATS:
+            msg = f"scenario {name!r}: n_repeats must be >= {MIN_REPEATS}, got {n_repeats}"
+            raise ConfigError(msg)
+        scenarios.append(
+            SurveyScenario(
+                name=name,
+                instruction=_value(item, "instruction", str),
+                level_dbfs=guard.authorise_level(OutputPath.ZONE_STIMULUS, zone_dbfs + offset_db),
+                n_repeats=n_repeats,
+                in_budget=_flag(item, "in_budget"),
+            )
+        )
+    names = [scenario.name for scenario in scenarios]
+    if len(set(names)) != len(names):
+        msg = "[[survey.scenario]] names must be unique"
+        raise ConfigError(msg)
+    return tuple(scenarios)
 
 
 def _require_noise_window_after_decay(
@@ -276,6 +340,14 @@ def _value[T](section: dict[str, Any], key: str, kind: type[T]) -> T:
     value = section[key]
     if not isinstance(value, kind) or isinstance(value, bool):
         msg = f"{key!r} must be {kind.__name__}, got {value!r}"
+        raise ConfigError(msg)
+    return value
+
+
+def _flag(section: dict[str, Any], key: str) -> bool:
+    value = section.get(key)
+    if not isinstance(value, bool):
+        msg = f"{key!r} must be true or false, got {value!r}"
         raise ConfigError(msg)
     return value
 
