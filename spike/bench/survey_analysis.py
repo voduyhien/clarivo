@@ -9,9 +9,13 @@ For every scenario, over the lobes only (the M23 is not part of H) and the repor
   that of the reference, per (lobe, zone, band).
 - **Margin change**: the stability margin ``-20·log10 rho(G·H)`` of each run with a reference
   G (every crosspoint 0 dB, no delay), reduced to its minimum per band (the loop rings at its
-  worst bin), minus the mean of the reference runs. With a uniform G, rho is proportional to
-  the common gain, so this change does not depend on the gain chosen for G; unlike |H| it also
-  sees changes of the relative phase between paths (``model/open_loop.py``).
+  worst bin), minus the mean of the reference runs. The uniform G is ``g·1_K·1_Lᵀ`` (rank one),
+  so ``G·H`` has a single non-zero eigenvalue ``g·Σ_{l,z} H_lz`` and the margin is exactly
+  ``-20·log10 |g·Σ H|``: the coherent sum of every path, the "everything to everything, no
+  mix-minus" case. A common gain or phase ``g`` cancels in the change; unlike |H| the change
+  still sees the relative phase between paths (``model/open_loop.py``). It weights paths
+  differently from a real mix-minus G and cannot tell lobes from zones: task 1.5 recomputes the
+  margin change with the real G configurations, from the H measured here.
 
 H_k is assembled from run k of every zone. The zones are measured one after the other, not at
 the same time.
@@ -272,7 +276,9 @@ def _summarise(
     spread = level_spread_db(third)  # (n_bands, n_paths)
     third_max, third_p95 = spread_summary_db(spread.reshape(-1))
     _, path_p95 = spread_summary_db(spread)
-    narrow_db = _DB_PER_DECADE_AMPLITUDE * np.log10(np.abs(runs.h[:, in_band]))
+    # Floor at the smallest normal float so an exactly-zero bin cannot abort the analysis.
+    magnitude = np.maximum(np.abs(runs.h[:, in_band]), np.finfo(np.float64).tiny)
+    narrow_db = _DB_PER_DECADE_AMPLITUDE * np.log10(magnitude)
     narrow_max, narrow_p95 = spread_summary_db(level_spread_db(narrow_db.reshape(n_runs, -1)))
     change_p95: float | None = None
     change_max: float | None = None

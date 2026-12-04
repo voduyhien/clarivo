@@ -82,6 +82,7 @@ class RoomCondition:
 
     Attributes:
         lobe_gain_db: Gain offset per receiver name (a lobe or ``M23``), e.g. a lobe gain change.
+        zone_gain_db: Gain offset per zone name, on every path from that zone.
         reflection_delay_s: Delay of an extra reflection after the direct sound (an open door).
         reflection_gain: Amplitude of that reflection relative to the direct sound.
         reflection_jitter: Standard deviation of a random change of the reflection amplitude,
@@ -89,6 +90,7 @@ class RoomCondition:
     """
 
     lobe_gain_db: Mapping[str, float] = field(default_factory=dict)
+    zone_gain_db: Mapping[str, float] = field(default_factory=dict)
     reflection_delay_s: float = 0.0
     reflection_gain: float = 0.0
     reflection_jitter: float = 0.0
@@ -126,12 +128,14 @@ class SimulatedBench:
             conditions: Room change per survey scenario name.
 
         Raises:
-            ValueError: If a condition names a receiver that is not a lobe or the M23.
+            ValueError: If a condition names a receiver or zone the configuration lacks.
         """
         self._conditions = dict(conditions or {})
         receivers = {lobe.name for lobe in config.lobes} | {"M23"}
         for name, condition in self._conditions.items():
-            unknown = set(condition.lobe_gain_db) - receivers
+            unknown = (set(condition.lobe_gain_db) - receivers) | (
+                set(condition.zone_gain_db) - set(config.zones)
+            )
             if unknown:
                 msg = f"condition {name!r} names unknown receivers {sorted(unknown)}"
                 raise ValueError(msg)
@@ -194,7 +198,9 @@ class SimulatedBench:
                 self._config.fs_hz
             )
             ir = ir + ACOUSTIC_GAIN * gain * delayed_impulse(ir.size, delay)
-        offset_db = condition.lobe_gain_db.get(receiver, 0.0)
+        offset_db = condition.lobe_gain_db.get(receiver, 0.0) + condition.zone_gain_db.get(
+            zone, 0.0
+        )
         return ir * 10 ** (offset_db / _DB_PER_AMPLITUDE_DECADE)
 
     def g_path_gain(self) -> float:

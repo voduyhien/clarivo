@@ -140,9 +140,13 @@ def band_minimum(
         Minimum per band, shape ``(n_bands,)`` or ``(n_bands, n_channels)``.
 
     Raises:
-        InvalidSignalError: If the shapes disagree or the values are not finite.
+        InvalidSignalError: If the values are complex, the shapes disagree, or a value is not
+            finite (an open loop's margin of ``+inf`` included: drop those bins first).
         InvalidParameterError: If a band contains no frequency bin.
     """
+    if np.iscomplexobj(values):
+        msg = "band_minimum needs real values (e.g. a margin in dB), got complex"
+        raise InvalidSignalError(msg)
     minima = [np.min(values[inside], axis=0) for inside in _band_masks(values, freqs_hz, bands)]
     return np.asarray(minima, dtype=np.float64)
 

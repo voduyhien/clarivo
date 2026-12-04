@@ -1,5 +1,6 @@
 """Tests for the simulated bench (it must behave like the real one for the safety paths)."""
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,7 @@ from clarivo.application import OutputPath, SafetyGuard
 from clarivo.dsp.delay import estimate_delay_samples
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "bench.example.toml"
+DOUBLE_DB = 20 * math.log10(2.0)  # amplitude x 2
 
 
 def _bench() -> tuple[SimulatedBench, SafetyGuard]:
@@ -112,7 +114,7 @@ class TestRoomConditions:
     def test_route_selects_the_scenario(self) -> None:
         # Same noise seed, +6 dB on L1: the recorded L1 doubles, apart from the -80 dBFS noise.
         guard = SafetyGuard()
-        plain, louder = self._bench(), self._bench(up=RoomCondition(lobe_gain_db={"L1": 6.0206}))
+        plain, louder = self._bench(), self._bench(up=RoomCondition(lobe_gain_db={"L1": DOUBLE_DB}))
         recs = []
         for bench, route in ((plain, "Z1@ref"), (louder, "Z1@up")):
             recs.append(
@@ -127,6 +129,21 @@ class TestRoomConditions:
             )
         ratio = np.sqrt(np.mean(recs[1] ** 2) / np.mean(recs[0] ** 2))
         assert ratio == pytest.approx(2.0, rel=0.01)  # noise is ~40 dB below the signal
+
+    def test_zone_gain_scales_every_path_of_that_zone(self) -> None:
+        bench = self._bench(z2=RoomCondition(zone_gain_db={"Z2": -2.0}))
+        for receiver in ("L1", "M23"):
+            np.testing.assert_allclose(
+                bench.scenario_ir("Z2", receiver, "z2", run=0),
+                10 ** (-2.0 / 20) * bench.acoustic_ir("Z2", receiver),
+            )
+            np.testing.assert_array_equal(
+                bench.scenario_ir("Z1", receiver, "z2", run=0), bench.acoustic_ir("Z1", receiver)
+            )
+
+    def test_unknown_zone_in_a_condition_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="Z9"):
+            self._bench(bad=RoomCondition(zone_gain_db={"Z9": 1.0}))
 
     def test_unknown_lobe_in_a_condition_is_refused(self) -> None:
         with pytest.raises(ValueError, match="L9"):

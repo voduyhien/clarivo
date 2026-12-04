@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
+from bench.config import SCENARIO_NAME
 from bench.survey import SURVEY_FILE
 from bench.survey_analysis import M23_NAME, ScenarioRuns
 
@@ -58,7 +60,13 @@ def load_survey(survey_dir: Path) -> StoredSurvey:
         raise SurveyFilesError(msg) from exc
     runs, incomplete = [], []
     for scenario in scenarios:
-        loaded = _load_scenario(survey_dir / scenario["name"], scenario, zones)
+        try:
+            loaded = _load_scenario(survey_dir / str(scenario["name"]), scenario, zones)
+        except (KeyError, TypeError, ValueError) as exc:
+            if isinstance(exc, SurveyFilesError):
+                raise
+            msg = f"invalid scenario entry in {index_path}: {exc!r}"
+            raise SurveyFilesError(msg) from exc
         if loaded is None:
             incomplete.append(str(scenario["name"]))
         else:
@@ -77,33 +85,77 @@ def load_survey(survey_dir: Path) -> StoredSurvey:
 def _load_scenario(
     directory: Path, scenario: dict[str, Any], zones: list[str]
 ) -> ScenarioRuns | None:
+    """Read one scenario; None if a file is missing.
+
+    Every file must have the channel names and frequency axis of the first one, and metadata
+    that agrees with its file name and ``survey.json``; otherwise H could be assembled with
+    swapped columns without any error.
+    """
+    name = str(scenario["name"])
+    if not SCENARIO_NAME.fullmatch(name):
+        msg = f"invalid scenario name {name!r} in {SURVEY_FILE}"
+        raise SurveyFilesError(msg)
     n_runs = int(scenario["n_repeats"])
+    level_dbfs = float(scenario["level_dbfs"])
+    if n_runs < 1:
+        msg = f"scenario {name!r}: n_repeats must be >= 1, got {n_runs}"
+        raise SurveyFilesError(msg)
     paths = [[directory / f"{zone}_run{k + 1}.npz" for zone in zones] for k in range(n_runs)]
     if not all(path.exists() for row in paths for path in row):
         return None
+    first = _read_run(paths[0][0])
+    lobe_index = [k for k, channel in enumerate(first.channel_names) if channel != M23_NAME]
     h_runs, pnr_runs = [], []
-    freqs = None
-    lobes: tuple[str, ...] = ()
     for row in paths:
         h_zones, pnr_zones = [], []
-        for path in row:
-            with np.load(path) as data:
-                names = [str(name) for name in data["channel_names"]]
-                lobe_index = [k for k, name in enumerate(names) if name != M23_NAME]
-                lobes = tuple(names[k] for k in lobe_index)
-                freqs = np.asarray(data["freqs_hz"], dtype=np.float64)
-                h_zones.append(np.asarray(data["values"])[:, lobe_index])
-                pnr_zones.append(np.asarray(data["pnr_db"])[lobe_index])
+        for zone, path in zip(zones, row, strict=True):
+            run = _read_run(path)
+            if run.channel_names != first.channel_names:
+                msg = f"{path}: channel names {run.channel_names} differ from {first.channel_names}"
+                raise SurveyFilesError(msg)
+            if not np.array_equal(run.freqs_hz, first.freqs_hz):
+                msg = f"{path}: freqs_hz differs from {paths[0][0].name}"
+                raise SurveyFilesError(msg)
+            expected = {"zone": zone, "scenario": name, "stimulus_dbfs": level_dbfs}
+            for key, value in expected.items():
+                if run.metadata.get(key) != value:
+                    msg = f"{path}: metadata {key}={run.metadata.get(key)!r}, expected {value!r}"
+                    raise SurveyFilesError(msg)
+            h_zones.append(run.values[:, lobe_index])
+            pnr_zones.append(run.pnr_db[lobe_index])
         h_runs.append(np.stack(h_zones, axis=-1))
         pnr_runs.append(np.stack(pnr_zones, axis=-1))
-    assert freqs is not None  # n_runs >= 1 and every path exists
     return ScenarioRuns(
-        name=str(scenario["name"]),
+        name=name,
         in_budget=bool(scenario["in_budget"]),
-        level_dbfs=float(scenario["level_dbfs"]),
-        freqs_hz=freqs,
-        lobes=lobes,
+        level_dbfs=level_dbfs,
+        freqs_hz=first.freqs_hz,
+        lobes=tuple(first.channel_names[k] for k in lobe_index),
         zones=tuple(zones),
-        h=np.stack(h_runs).astype(np.complex128),
-        pnr_db=np.stack(pnr_runs).astype(np.float64),
+        h=np.stack(h_runs),
+        pnr_db=np.stack(pnr_runs),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredRun:
+    channel_names: tuple[str, ...]
+    freqs_hz: NDArray[np.float64]
+    values: NDArray[np.complex128]
+    pnr_db: NDArray[np.float64]
+    metadata: dict[str, Any]
+
+
+def _read_run(path: Path) -> _StoredRun:
+    try:
+        with np.load(path) as data:
+            return _StoredRun(
+                channel_names=tuple(str(c) for c in data["channel_names"]),
+                freqs_hz=np.asarray(data["freqs_hz"], dtype=np.float64),
+                values=np.asarray(data["values"], dtype=np.complex128),
+                pnr_db=np.asarray(data["pnr_db"], dtype=np.float64),
+                metadata=dict(json.loads(str(data["metadata"]))),
+            )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        msg = f"cannot read {path}: {exc!r}"
+        raise SurveyFilesError(msg) from exc

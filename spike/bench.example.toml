@@ -60,6 +60,7 @@ name = "ref"
 instruction = "MXA920: IntelliMix (AGC, NR, automix, AEC) tắt/bypass trên mọi lobe. Cửa đóng, phòng trống, không ai đi lại."
 in_budget = true
 
+# PENDING-DECISION(task-1.4, Q3): one scenario with AGC + NR + automix together.
 [[survey.scenario]]
 name = "intellimix_on"
 instruction = "MXA920: BẬT AGC, NR và automix trên mọi lobe (AEC để tắt: không có tín hiệu tham chiếu xa). Cửa đóng, phòng trống."
@@ -68,13 +69,13 @@ in_budget = false
 [[survey.scenario]]
 name = "people_walking"
 instruction = "MXA920: IntelliMix tắt lại như ref. 1-2 người đi lại liên tục giữa loa và MXA920 trong suốt lúc đo."
-n_repeats = 5
+n_repeats = 5                      # PENDING-DECISION(task-1.4, Q4)
 in_budget = true
 
 [[survey.scenario]]
 name = "door_open"
 instruction = "Như ref, nhưng MỞ cửa phòng (mọi cửa ra vào thường mở trong giờ học)."
-in_budget = true
+in_budget = true                   # PENDING-DECISION(task-1.4, Q5)
 
 [[survey.scenario]]
 name = "level_minus_10"

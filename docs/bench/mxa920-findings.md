@@ -52,7 +52,10 @@ Mọi chỉ số chỉ tính trên các lobe (M23 không thuộc H) và trong b�
   - Biên ổn định −20·log10 ρ(G·H) được tính với G tham chiếu: mọi điểm giao 0 dB, không delay.
   - Lấy giá trị nhỏ nhất trong từng dải, vì vòng hú ở bin xấu nhất.
   - Trừ biên trung bình của tham chiếu. Giá trị âm nghĩa là biên giảm.
-  - G đều nên ρ tỉ lệ thuận với gain, và Δ biên không phụ thuộc mức gain chọn cho G.
+  - G đều có hạng 1 (g·1·1ᵀ), nên G·H chỉ có một trị riêng khác 0 là g·Σ H_lz. Vì vậy biên đúng bằng **−20·log10 |Σ H|**:
+    tổng đồng pha của mọi đường lobe × zone, ứng với trường hợp "mọi lobe tới mọi zone, không mix-minus".
+  - Δ biên không phụ thuộc mức gain hay trễ chung chọn cho G, và vẫn thấy thay đổi pha tương đối giữa các đường. Nhưng nó
+    đánh trọng số các đường khác với G mix-minus thật, và không phân biệt lobe với zone.
 - **PNR trung vị:** khi hạ mức 10 dB, PNR phải giảm **ít nhất** 10 dB.
   - Trên bàn thử giả lập nó giảm khoảng 12 dB. Phần dư đến từ các bin gần mép băng sweep, nơi nhiễu loopback vượt ngưỡng
     điều chuẩn −60 dB.
@@ -87,4 +90,5 @@ gain MXA920.)
 
 - Ghi cấu hình MXA920 đã chọn vào ADR-0009 (mục cổng Phase 1: "cấu hình đó ghi vào ADR-0009").
 - Ghi ngân sách vào `docs/spec/00-overview.md`.
-- Chốt các câu hỏi 1.4-Q1..Q5 (`PENDING-DECISION(task-1.4, Qn)` trong code).
+- Chốt các câu hỏi 1.4-Q1..Q5 (`PENDING-DECISION(task-1.4, Qn)`: Q1, Q2 trong `spike/bench/survey_analysis.py`; Q3–Q5 trong
+  `spike/bench.example.toml`).

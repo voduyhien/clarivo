@@ -31,7 +31,7 @@ MIN_REPEATS: Final = 2
 MAX_G_TEST_BRANCH_GAIN_DB: Final = 0.0
 _MS_PER_S: Final = 1e3
 # A scenario name names a directory and is joined to the zone in the device route with "@".
-_SCENARIO_NAME: Final = re.compile(r"[A-Za-z0-9_-]+")
+SCENARIO_NAME: Final = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class ConfigError(ValueError):
@@ -242,7 +242,7 @@ def _survey(
     scenarios = []
     for item in items:
         name = _value(item, "name", str)
-        if not _SCENARIO_NAME.fullmatch(name):
+        if not SCENARIO_NAME.fullmatch(name):
             msg = f"[[survey.scenario]] name {name!r} must use only letters, digits, _ and -"
             raise ConfigError(msg)
         offset_db = _number(item, "level_offset_db") if "level_offset_db" in item else 0.0

@@ -137,6 +137,15 @@ class TestBandMinimum:
         with pytest.raises(InvalidSignalError):
             band_minimum(values, FREQS_HZ, third_octave_bands(1_000.0, 1_000.0))
 
+    def test_complex_values_are_refused(self) -> None:
+        # numpy orders complex numbers lexicographically, which is no minimum of a margin.
+        with pytest.raises(InvalidSignalError, match="real"):
+            band_minimum(
+                np.zeros(FREQS_HZ.size, dtype=np.complex128),
+                FREQS_HZ,
+                third_octave_bands(1_000.0, 1_000.0),
+            )
+
     def test_shape_mismatch_is_refused(self) -> None:
         with pytest.raises(InvalidSignalError):
             band_minimum(np.zeros(10), FREQS_HZ, third_octave_bands(1_000.0, 1_000.0))

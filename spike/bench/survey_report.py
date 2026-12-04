@@ -27,8 +27,10 @@ def survey_report(analysis: SurveyAnalysis, *, started: datetime) -> str:
         "phối bởi các điểm lõm sâu của H (mức gần nhiễu), nên chỉ để tham khảo; P95 mới có nghĩa.",
         "- |ΔH| = mức dải trung bình của kịch bản - của tham chiếu.",
         "- Δ biên = biên ổn định nhỏ nhất trong từng dải, với G tham chiếu (mọi điểm giao 0 dB, "
-        "không delay), trừ biên trung bình của tham chiếu. Âm = biên giảm. G đều nên Δ biên không "
-        "phụ thuộc mức gain; nó thấy cả thay đổi pha tương đối giữa các đường.",
+        "không delay), trừ biên trung bình của tham chiếu. Âm = biên giảm. Với G đều, biên "
+        "đúng bằng -20·log10 |Σ H| (tổng đồng pha mọi đường lobe x zone): không phụ thuộc mức "
+        "gain, thấy cả thay đổi pha tương đối, nhưng khác trọng số của G mix-minus thật "
+        '(task 1.5 tính lại). Cột "Δ biên xấu nhất" lấy lần đo và dải xấu nhất.',
         "- H_k ghép từ lần đo k của từng zone; các zone đo lần lượt, không đồng thời.",
         "",
         "## Tổng hợp",

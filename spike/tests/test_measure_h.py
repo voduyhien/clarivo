@@ -1,6 +1,7 @@
 """End-to-end test of measure-h on the simulated bench (task 1.3)."""
 
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -172,8 +173,10 @@ def test_harmonics_stay_out_of_h(tmp_path: Path) -> None:
 def test_measure_zones_passes_scenario_level_and_repeats(tmp_path: Path) -> None:
     guard = SafetyGuard()
     config = short_config(guard, tmp_path)
-    # +6.02 dB on L1 in scenario "up": seen only if the route carries the scenario.
-    bench = SimulatedBench(config, conditions={"up": RoomCondition(lobe_gain_db={"L1": 6.0206})})
+    # +6.02 dB (amplitude x 2) on L1 in scenario "up": seen only if the route carries the scenario.
+    bench = SimulatedBench(
+        config, conditions={"up": RoomCondition(lobe_gain_db={"L1": 20 * math.log10(2.0)})}
+    )
     results = measure_zones(
         config,
         level_dbfs=-30.0,
@@ -201,6 +204,6 @@ def test_measure_zones_passes_scenario_level_and_repeats(tmp_path: Path) -> None
     np.testing.assert_allclose(
         band_levels_db(run.values[:, l1], run.freqs_hz, bands)
         - band_levels_db(true_values, run.freqs_hz, bands),
-        6.0206,
+        20 * math.log10(2.0),
         atol=0.05,
     )

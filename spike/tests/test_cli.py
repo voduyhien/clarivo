@@ -75,3 +75,17 @@ def test_missing_arguments_are_refused(tmp_path: Path) -> None:
     for argv in (["survey"], ["survey-report"]):
         with pytest.raises(SystemExit):
             main(argv, operator=ScriptedOperator(answers=[]))
+
+
+def test_survey_report_with_inconsistent_files_aborts_cleanly(tmp_path: Path) -> None:
+    config = _config_file(tmp_path)
+    main(
+        ["survey", "--config", str(config), "--simulate"],
+        operator=ScriptedOperator(answers=[True] * 10),
+    )
+    (run_dir,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    (run_dir / "survey.json").write_text("{}", encoding="utf-8")
+    operator = ScriptedOperator(answers=[])
+    code = main(["survey-report", "--dir", str(run_dir)], operator=operator)
+    assert code == EXIT_ABORTED
+    assert any("Không dựng được" in line for line in operator.lines)

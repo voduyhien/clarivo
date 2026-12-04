@@ -5,6 +5,7 @@ checks that the analysis finds it, and nothing else.
 """
 
 import dataclasses
+import json
 import math
 from datetime import datetime
 from pathlib import Path
@@ -304,3 +305,76 @@ def test_an_unfinished_scenario_is_left_out_of_the_rebuilt_report(tmp_path: Path
 def test_loading_a_directory_without_a_survey_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SurveyFilesError, match=r"survey\.json"):
         load_survey(tmp_path)
+
+
+def _stored_survey(tmp_path: Path) -> Path:
+    guard = SafetyGuard()
+    config = _config(guard, tmp_path, _scenario("ref"), _scenario("door"))
+    run_survey(
+        config,
+        device=SimulatedBench(config),
+        operator=ScriptedOperator(answers=[True] * 4),
+        guard=guard,
+        out_dir=tmp_path,
+        started=STARTED,
+    )
+    return tmp_path
+
+
+def _rewrite(path: Path, **changes: object) -> None:
+    with np.load(path) as data:
+        arrays = {key: data[key] for key in data.files}
+    arrays.update(changes)
+    np.savez(path, **arrays)
+
+
+def test_permuted_channels_in_one_file_are_refused(tmp_path: Path) -> None:
+    survey_dir = _stored_survey(tmp_path)
+    path = survey_dir / "door" / "Z2_run1.npz"
+    with np.load(path) as data:
+        names = list(data["channel_names"])
+    names[1], names[2] = names[2], names[1]
+    _rewrite(path, channel_names=np.array(names))
+    with pytest.raises(SurveyFilesError, match="channel"):
+        load_survey(survey_dir)
+
+
+def test_a_different_frequency_axis_is_refused(tmp_path: Path) -> None:
+    survey_dir = _stored_survey(tmp_path)
+    path = survey_dir / "ref" / "Z1_run2.npz"
+    with np.load(path) as data:
+        freqs = data["freqs_hz"] * 2.0  # same bin count, another sample rate
+    _rewrite(path, freqs_hz=freqs)
+    with pytest.raises(SurveyFilesError, match="freqs_hz"):
+        load_survey(survey_dir)
+
+
+def test_metadata_that_contradicts_the_file_name_is_refused(tmp_path: Path) -> None:
+    survey_dir = _stored_survey(tmp_path)
+    path = survey_dir / "ref" / "Z1_run1.npz"
+    with np.load(path) as data:
+        metadata = json.loads(str(data["metadata"]))
+    metadata["zone"] = "Z2"
+    _rewrite(path, metadata=json.dumps(metadata))
+    with pytest.raises(SurveyFilesError, match="zone"):
+        load_survey(survey_dir)
+
+
+def test_a_file_without_pnr_is_refused(tmp_path: Path) -> None:
+    survey_dir = _stored_survey(tmp_path)
+    path = survey_dir / "ref" / "Z1_run1.npz"
+    with np.load(path) as data:
+        arrays = {key: data[key] for key in data.files if key != "pnr_db"}
+    np.savez(path, **arrays)
+    with pytest.raises(SurveyFilesError, match="pnr_db"):
+        load_survey(survey_dir)
+
+
+def test_a_zone_change_is_found_on_that_zone_only(tmp_path: Path) -> None:
+    # Exercises the zone axis of H and the (lobe, zone) mapping of the details.
+    analysis = _survey(
+        tmp_path, _scenario("ref"), _scenario("z2"), z2=RoomCondition(zone_gain_db={"Z2": 1.0})
+    )
+    for detail in _by_name(analysis, "z2").details:
+        expected = 1.0 if detail.zone == "Z2" else 0.0
+        assert detail.change_max_db == pytest.approx(expected, abs=NOISE_BOUND_DB)

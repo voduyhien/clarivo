@@ -67,5 +67,8 @@ class TestSafeStateBanner:
     def test_measure_g_mutes_cl_master(self) -> None:
         assert "Mute CL_Master" in safe_state_banner("measure-g", reason="E-STOP")
 
-    def test_survey_mutes_the_measurement_path_like_measure_h(self) -> None:
-        assert SAFE_STATE_STEPS["survey"] == SAFE_STATE_STEPS["measure-h"]
+    def test_survey_mutes_the_measurement_path_and_restores_the_mxa920(self) -> None:
+        # A survey may stop with IntelliMix still on (scenario intellimix_on).
+        steps = SAFE_STATE_STEPS["survey"]
+        assert steps.startswith(SAFE_STATE_STEPS["measure-h"])
+        assert "IntelliMix" in steps

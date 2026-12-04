@@ -26,10 +26,11 @@ from bench.report import h_report
 from bench.runs_io import SurveyFilesError, load_survey
 from bench.simulate import DEMO_SURVEY_CONDITIONS, SimulatedBench
 from bench.survey import run_survey
-from bench.survey_analysis import analyse_survey, scenario_runs
+from bench.survey_analysis import SurveyAnalysisError, analyse_survey, scenario_runs
 from bench.survey_report import survey_report
 from clarivo.application import SafetyGuard
 from clarivo.application.errors import SafetyError
+from clarivo.dsp.errors import DspError
 
 # Exit codes: 0 done, 1 declined or invalid input, 2 E-STOP.
 EXIT_OK: Final = 0
@@ -118,12 +119,11 @@ def _rebuild_survey_report(survey_dir: Path, *, operator: Operator) -> int:
     """Rebuild ``report.md`` of a stored survey; plays nothing."""
     try:
         stored = load_survey(survey_dir)
-    except SurveyFilesError as exc:
-        operator.say(f"Không đọc được khảo sát: {exc}")
+        analysis = analyse_survey(stored.runs, band_hz=stored.report_band_hz)
+    except (SurveyFilesError, SurveyAnalysisError, DspError) as exc:
+        operator.say(f"Không dựng được báo cáo khảo sát: {exc}")
         return EXIT_ABORTED
-    report = survey_report(
-        analyse_survey(stored.runs, band_hz=stored.report_band_hz), started=stored.started
-    )
+    report = survey_report(analysis, started=stored.started)
     (survey_dir / "report.md").write_text(report, encoding="utf-8")
     operator.say(report)
     if stored.incomplete:
