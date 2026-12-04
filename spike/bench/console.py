@@ -80,18 +80,20 @@ class ConsoleOperator:
 
     def poll_estop(self) -> bool:
         """Non-blocking check for a key press; consumes the pressed line or key."""
+        # if/else rather than an early return: mypy exempts the other branch of a platform check
+        # from the unreachable warning, but not code that follows it.
         if sys.platform == "win32":
             import msvcrt  # noqa: PLC0415 - Windows only
 
-            if msvcrt.kbhit():
+            pressed = msvcrt.kbhit()
+            if pressed:
                 msvcrt.getwch()
-                return True
-            return False
-        ready, _, _ = select.select([self._stdin], [], [], 0.0)
-        if ready:
-            self._stdin.readline()
-            return True
-        return False
+        else:
+            ready, _, _ = select.select([self._stdin], [], [], 0.0)
+            pressed = bool(ready)
+            if pressed:
+                self._stdin.readline()
+        return pressed
 
     def _read(self, prompt: str) -> str:
         self._discard_typed_ahead()
