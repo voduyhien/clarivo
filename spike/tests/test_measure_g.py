@@ -44,10 +44,15 @@ def test_latency_and_g_match_on_a_consistent_bench(tmp_path: Path) -> None:
         # seeds 0-2 with 1 s and 5 s sweeps. 0.05 dB and 0.5° keep a 6x margin.
         assert run.max_magnitude_deviation_db < 0.05
         assert run.max_phase_deviation_deg < 0.5
+        # Decision task-1.3 Q7: common_latency_ms = branch latency + the MXA920 -> Tesira Dante
+        # latency set in Dante Controller (1 ms in the example).
+        assert run.common_latency_ms == pytest.approx(run.latency_ms + 1.0)
     assert result.passed
     assert (tmp_path / "g_delay10ms.npz").exists()
     report = g_report(result, settings=config.g_test, started=STARTED)  # type: ignore[arg-type]
     assert "**ĐẠT**" in report
+    assert "common_latency_ms" in report
+    assert "PENDING" not in report and "chờ anh chốt" not in report
 
 
 def test_a_wrong_level_in_the_settings_fails(tmp_path: Path) -> None:

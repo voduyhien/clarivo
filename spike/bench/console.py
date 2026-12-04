@@ -15,9 +15,13 @@ from typing import Protocol, TextIO
 # What to do by hand on Tesira after an E-STOP or an error, per command. There is no TTP safety
 # connection yet (docs/bench/device-commands-1.3.md group A), so the DVS side goes silent by
 # itself and Tesira is put in a safe state by the operator. The H/S stimulus enters at
-# CL_ZoneSum through CL_MeasRouter, after CL_Master, so muting CL_Master does not silence it.
+# CL_ZoneSum through CL_MeasRouter, after CL_Master, so muting CL_Master does not silence it:
+# ADR-0017 adds CL_MeasMute after CL_MeasRouter, and the E-STOP mutes both.
 SAFE_STATE_STEPS = {
-    "measure-h": "Bỏ chọn mọi đầu ra của CL_MeasRouter (hoặc mute CL_SpkLevel của zone đang đo).",
+    "measure-h": (
+        "Mute CL_MeasMute và CL_Master (ADR-0017). File bàn thử chưa có CL_MeasMute: "
+        "bỏ chọn mọi đầu ra của CL_MeasRouter."
+    ),
     "measure-g": "Mute CL_Master, rồi mute CL_GTestTap và cho CL_GTestIn chọn lại lobe.",
 }
 

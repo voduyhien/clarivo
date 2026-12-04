@@ -6,9 +6,11 @@ crosspoint delay set by hand, one run gives:
 
 - the branch latency relative to the loopback: delay of the measured G minus the crosspoint
   delay. Both the test signal and the loopback cross the same DVS -> Tesira and Tesira -> DVS
-  Dante flows, so this is (voice-lift branch processing) - (loopback path processing). It is
-  NOT yet the ``common_latency_ms`` of B17, which also holds the Dante receive latency of the
-  MXA920 -> Tesira flow (PENDING-DECISION(task-1.3, Q7): how to measure that term);
+  Dante flows, so this is (voice-lift branch processing) - (loopback path processing);
+- the ``common_latency_ms`` of B17: the branch latency plus the receive latency of the
+  MXA920 -> Tesira Dante flow as set in Dante Controller (decision task-1.3 Q7). A Dante
+  receiver plays out at its configured latency after the source time stamp, so the set value
+  stands for the measured one; the end-to-end acoustic check is task 1.6;
 - G computed by ``clarivo.model.dsp_matrix.lobe_to_zone`` from the settings copied into the
   config, with that latency, compared with the measured G per one-third octave. Magnitude is a
   real check of the gain settings; the phase residual only checks the non-delay part (filters),
@@ -42,7 +44,7 @@ from clarivo.domain.devices import LobeId
 from clarivo.dsp.bands import band_levels_db, third_octave_bands
 from clarivo.model.dsp_matrix import Crosspoint, DspMatrixSettings, lobe_to_zone
 
-# PENDING-DECISION(task-1.3, Q4): pass thresholds of the computed-vs-measured G check.
+# Pass thresholds of the computed-vs-measured G check (decision task-1.3 Q4).
 # 0.5 dB is a quarter of the Phase 1 gate's 2 dB threshold budget; 0.05 ms is about 2 samples at
 # 48 kHz, far below the 1/12-octave frequency tolerance's equivalent phase error at 8 kHz.
 MAX_MAGNITUDE_DEVIATION_DB: Final = 0.5
@@ -62,6 +64,7 @@ class GPathRun:
         crosspoint_delay_ms: Delay set on the crosspoint.
         measured_delay_ms: Delay of the measured G after the loopback.
         latency_ms: ``measured_delay_ms - crosspoint_delay_ms``.
+        common_latency_ms: ``latency_ms`` plus the MXA920 -> Tesira Dante latency (B17, Q7).
         max_magnitude_deviation_db: Largest ``| |G_meas| - |G_calc| |`` in dB over the
             one-third-octave bands of the compare band (energy means).
         max_phase_deviation_deg: Largest ``|angle(mean(G_meas / G_calc))|`` over those bands.
@@ -70,6 +73,7 @@ class GPathRun:
     crosspoint_delay_ms: float
     measured_delay_ms: float
     latency_ms: float
+    common_latency_ms: float
     max_magnitude_deviation_db: float
     max_phase_deviation_deg: float
 
@@ -243,6 +247,7 @@ def _compare(
         crosspoint_delay_ms=delay_ms,
         measured_delay_ms=measured_delay_ms,
         latency_ms=latency_ms,
+        common_latency_ms=latency_ms + settings.mxa_dante_latency_ms,
         max_magnitude_deviation_db=float(np.max(np.abs(magnitude_db))),
         max_phase_deviation_deg=float(np.max(np.abs(phase_deg))),
     )
@@ -258,19 +263,22 @@ def g_report(result: GPathResult, *, settings: GTestSettings, started: datetime)
         f"{low:g}-{high:g} Hz.",
         "- Trễ nhánh = trễ G đo (sau loopback) - delay điểm giao, tức (xử lý nhánh voice lift) - "
         "(xử lý đường loopback). Trễ Dante DVS -> Tesira và Tesira -> DVS triệt tiêu vì loopback "
-        "đi cùng đường. Con số này CHƯA phải `common_latency_ms` của G (B17): còn thiếu trễ nhận "
-        "Dante của luồng MXA920 -> Tesira (câu hỏi Q7, chờ anh chốt).",
+        "đi cùng đường.",
+        "- `common_latency_ms` của G (B17) = trễ nhánh + trễ nhận Dante của luồng MXA920 -> Tesira "
+        f"cài trong Dante Controller ({settings.mxa_dante_latency_ms:g} ms; quyết định 1.3-Q7). "
+        "Task 1.6 kiểm lại bằng phép đo âm học toàn vòng.",
         "- Pha dư chỉ kiểm phần không phải trễ (bộ lọc), vì G tính dùng chính trễ đo được.",
-        f"- Ngưỡng (đề xuất, chờ anh chốt Q4): |dG| <= {MAX_MAGNITUDE_DEVIATION_DB:g} dB, "
+        f"- Ngưỡng (quyết định 1.3-Q4): |dG| <= {MAX_MAGNITUDE_DEVIATION_DB:g} dB, "
         f"độ lệch trễ nhánh <= {MAX_LATENCY_SPREAD_MS:g} ms.",
         "",
-        "| Delay điểm giao (ms) | Trễ G đo (ms) | Trễ nhánh (ms) | max abs(dG) (dB) "
-        "| max abs(dphase) (°) |",
-        "|---|---|---|---|---|",
+        "| Delay điểm giao (ms) | Trễ G đo (ms) | Trễ nhánh (ms) | common_latency_ms "
+        "| max abs(dG) (dB) | max abs(dphase) (°) |",
+        "|---|---|---|---|---|---|",
     ]
     lines += [
         f"| {run.crosspoint_delay_ms:g} | {run.measured_delay_ms:.3f} | {run.latency_ms:.3f} "
-        f"| {run.max_magnitude_deviation_db:.3f} | {run.max_phase_deviation_deg:.1f} |"
+        f"| {run.common_latency_ms:.3f} | {run.max_magnitude_deviation_db:.3f} "
+        f"| {run.max_phase_deviation_deg:.1f} |"
         for run in result.runs
     ]
     lines += [

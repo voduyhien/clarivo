@@ -32,10 +32,14 @@ uv run --project ../engine python -m bench measure-g --config bench.local.toml  
   - Kích thích từ DVS im ngay ở block âm thanh kế tiếp.
   - Ngân sách tính từ lúc bấm phím tới lúc loa im (ADR-0016): chu kỳ đọc phím 10 ms + trễ Dante DVS -> Tesira (`dante_latency_ms`)
     + một block (21,3 ms với 1024 @ 48 kHz) + độ trễ ra của thiết bị. Tổng > 50 ms thì script từ chối mở stream.
-  - Chưa có kết nối TTP an toàn, nên script in hướng dẫn làm bằng tay trên Tesira. Với `measure-h`: bỏ chọn `CL_MeasRouter`
-    (mute `CL_Master` **không** làm im đường đo này, vì kích thích vào sau `CL_Master`). Với `measure-g`: mute `CL_Master`.
+  - Chưa có kết nối TTP an toàn (làm ở PR riêng sau khi nhóm A được VERIFIED, quyết định 1.3-Q6), nên script in hướng dẫn
+    làm bằng tay trên Tesira. Với `measure-h`: mute `CL_MeasMute` và `CL_Master` (ADR-0017); file bàn thử chưa có
+    `CL_MeasMute` thì bỏ chọn `CL_MeasRouter` (mute `CL_Master` **không** làm im đường đo này, vì kích thích vào sau
+    `CL_Master`). Với `measure-g`: mute `CL_Master`.
   - Gặp lỗi bất kỳ (mất DVS, thiết bị báo mất mẫu, stream treo quá thời lượng + 5 s…), script cũng in hướng dẫn đó rồi báo lỗi.
 - **Đường thử G** (`measure-g`): tổng gain nhánh (InGain + điểm giao + Master + ZoneLevel) phải ≤ 0 dB, vì tín hiệu thử vẫn ra loa.
+  `common_latency_ms` = trễ nhánh đo được + `mxa_dante_latency_ms` (latency của luồng MXA920 -> Tesira cài trong Dante Controller,
+  quyết định 1.3-Q7).
 - **Kết quả** nằm trong `output_dir/<ngày-giờ>-<lệnh>/`:
   - `<zone>_run<k>.wav`: IR tuyến tính, float32, mỗi kênh một cột (M23 rồi tới các lobe). File bắt đầu bằng đoạn "pre-ringing"
     trước thời điểm 0; thời điểm 0 (= loopback) nằm ở mẫu `time_zero_sample` ghi trong npz;

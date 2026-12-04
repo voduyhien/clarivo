@@ -23,9 +23,10 @@ from clarivo.dsp.sweep import ExponentialSweep
 MAX_DVS_CHANNELS: Final = 64
 # Repeatability needs at least two runs; the phase file asks for three.
 MIN_REPEATS: Final = 2
-# PENDING-DECISION(task-1.3, Q8): largest total gain of the voice-lift branch during the G test
-# (input + crosspoint + master + zone level). The G test plays through the zone's loudspeakers
-# with CL_Master open; 0 dB keeps the Tesira side from raising the DVS level the guard allowed.
+# Largest total gain of the voice-lift branch during the G test (input + crosspoint + master +
+# zone level); decision task-1.3 Q8 (docs/decisions/2026-12-04-task-1.3-open-questions.md).
+# The G test plays through the zone's loudspeakers with CL_Master open; 0 dB keeps the Tesira
+# side from raising the DVS level the guard allowed.
 MAX_G_TEST_BRANCH_GAIN_DB: Final = 0.0
 _MS_PER_S: Final = 1e3
 
@@ -44,7 +45,11 @@ class LobeChannel:
 
 @dataclass(frozen=True, slots=True)
 class GTestSettings:
-    """DSP settings copied by hand from Tesira for the electrical G test (B17)."""
+    """DSP settings copied by hand from Tesira for the electrical G test (B17).
+
+    ``mxa_dante_latency_ms`` is the receive latency of the MXA920 -> Tesira Dante flow as set in
+    Dante Controller (decision task-1.3 Q7); it completes ``common_latency_ms``.
+    """
 
     lobe: str
     zone: str
@@ -54,6 +59,7 @@ class GTestSettings:
     master_db: float
     zone_level_db: float
     compare_band_hz: tuple[float, float]
+    mxa_dante_latency_ms: float
 
     @property
     def branch_gain_db(self) -> float:
@@ -244,6 +250,7 @@ def _g_test(
         master_db=_number(section, "master_db"),
         zone_level_db=_number(section, "zone_level_db"),
         compare_band_hz=_band(section, "compare_band_hz", within=sweep_band),
+        mxa_dante_latency_ms=_positive(section, "mxa_dante_latency_ms"),
     )
     if settings.branch_gain_db > MAX_G_TEST_BRANCH_GAIN_DB:
         msg = (

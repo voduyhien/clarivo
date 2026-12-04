@@ -149,3 +149,16 @@ class TestCrossChecks:
 
     def test_dante_latency_is_read_in_seconds(self) -> None:
         assert parse_config(_data(), guard=SafetyGuard()).dante_latency_s == pytest.approx(0.001)
+
+
+def test_mxa_dante_latency_is_read_in_ms() -> None:
+    config = parse_config(_data(), guard=SafetyGuard())
+    assert config.g_test is not None
+    assert config.g_test.mxa_dante_latency_ms == pytest.approx(1.0)
+
+
+def test_mxa_dante_latency_must_be_positive() -> None:
+    data = _data()
+    data["g_test"]["mxa_dante_latency_ms"] = 0.0
+    with pytest.raises(ConfigError, match="mxa_dante_latency_ms"):
+        parse_config(data, guard=SafetyGuard())
