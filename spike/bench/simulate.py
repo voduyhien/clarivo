@@ -4,12 +4,18 @@ Every path is a known impulse response: the loopback is a pure fractional delay;
 M23 hears each zone through a direct sound plus an exponentially decaying noise tail; the G test
 tap returns the stimulus through the configured DSP gain and delays. Background noise of a known
 RMS is added, with a new seed for each run, so repeated runs differ only by that noise.
+
+For the MXA920 survey (task 1.4) a scenario can change the room: a route ``"<zone>@<scenario>"``
+applies the ``RoomCondition`` of that scenario (lobe gain offsets, an extra reflection whose gain
+may vary from run to run). A plain zone route, or a scenario without a condition, is the plain
+room.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Final
 
 import numpy as np
@@ -41,6 +47,9 @@ _PATH_DELAY_STEPS: Final = 13
 _TAIL_SEED_BASE: Final = 1_000
 _TAIL_SEED_ZONE_STRIDE: Final = 97
 _MS_PER_S: Final = 1e3
+# Each run of a jittered reflection gets its own fixed seed: base + run.
+_JITTER_SEED_BASE: Final = 5_000
+_DB_PER_AMPLITUDE_DECADE: Final = 20.0
 # Fractional-delay filter: windowed sinc, +-64 samples, Kaiser beta 8 (sidelobes about -80 dB).
 SINC_HALF_WIDTH_SAMPLES: Final = 64
 SINC_KAISER_BETA: Final = 8.0
@@ -67,10 +76,35 @@ def delayed_impulse(n: int, delay_samples: float) -> NDArray[np.float64]:
     return impulse
 
 
+@dataclass(frozen=True, slots=True)
+class RoomCondition:
+    """A change of the simulated room for one survey scenario.
+
+    Attributes:
+        lobe_gain_db: Gain offset per receiver name (a lobe or ``M23``), e.g. a lobe gain change.
+        reflection_delay_s: Delay of an extra reflection after the direct sound (an open door).
+        reflection_gain: Amplitude of that reflection relative to the direct sound.
+        reflection_jitter: Standard deviation of a random change of the reflection amplitude,
+            drawn again for every run (people walking); seeded by the run number.
+    """
+
+    lobe_gain_db: Mapping[str, float] = field(default_factory=dict)
+    reflection_delay_s: float = 0.0
+    reflection_gain: float = 0.0
+    reflection_jitter: float = 0.0
+
+
 class SimulatedBench:
     """In-memory ``DuplexDevice`` built from a bench configuration."""
 
-    def __init__(self, config: BenchConfig, *, seed: int = 0, distortion: float = 0.0) -> None:
+    def __init__(
+        self,
+        config: BenchConfig,
+        *,
+        seed: int = 0,
+        distortion: float = 0.0,
+        conditions: Mapping[str, RoomCondition] | None = None,
+    ) -> None:
         """Build the simulated paths.
 
         Args:
@@ -78,7 +112,18 @@ class SimulatedBench:
             seed: Base seed of the background noise; run ``k`` uses ``seed + k``.
             distortion: Coefficient ``a`` of a loudspeaker nonlinearity ``y = x + a·x³`` applied
                 to the zone stimulus before the room (not to the loopback or the G path).
+            conditions: Room change per survey scenario name.
+
+        Raises:
+            ValueError: If a condition names a receiver that is not a lobe or the M23.
         """
+        self._conditions = dict(conditions or {})
+        receivers = {lobe.name for lobe in config.lobes} | {"M23"}
+        for name, condition in self._conditions.items():
+            unknown = set(condition.lobe_gain_db) - receivers
+            if unknown:
+                msg = f"condition {name!r} names unknown receivers {sorted(unknown)}"
+                raise ValueError(msg)
         self._config = config
         self._seed = seed
         self._distortion = distortion
@@ -123,6 +168,24 @@ class SimulatedBench:
         ir += ACOUSTIC_GAIN * 10 ** (TAIL_LEVEL_DB / 20) * tail
         return ir
 
+    def scenario_ir(
+        self, zone: str, receiver: str, scenario: str, *, run: int
+    ) -> NDArray[np.float64]:
+        """IR from a zone to a receiver in a survey scenario, for run number ``run``."""
+        ir = self.acoustic_ir(zone, receiver)
+        condition = self._conditions.get(scenario)
+        if condition is None:
+            return ir
+        if condition.reflection_gain or condition.reflection_jitter:
+            jitter = np.random.default_rng(_JITTER_SEED_BASE + run).standard_normal()
+            gain = condition.reflection_gain + condition.reflection_jitter * jitter
+            delay = (self.acoustic_delay_s(zone, receiver) + condition.reflection_delay_s) * (
+                self._config.fs_hz
+            )
+            ir = ir + ACOUSTIC_GAIN * gain * delayed_impulse(ir.size, delay)
+        offset_db = condition.lobe_gain_db.get(receiver, 0.0)
+        return ir * 10 ** (offset_db / _DB_PER_AMPLITUDE_DECADE)
+
     def g_path_gain(self) -> float:
         """Linear gain of the configured G test path (input + crosspoint + master + zone)."""
         g = self._config.g_test
@@ -152,6 +215,7 @@ class SimulatedBench:
             stop = min(start + block, n_frames)
             played[start:stop] = chunk[: stop - start]
         rng = np.random.default_rng(self._seed + self._runs)
+        run = self._runs
         self._runs += 1
         loopback = scipy.signal.fftconvolve(
             played, delayed_impulse(self._n_ir, LOOPBACK_DELAY_S * self._config.fs_hz)
@@ -165,11 +229,11 @@ class SimulatedBench:
                 drive = loopback
                 if self._distortion and not route.startswith("g_test:"):
                     drive = loopback + self._distortion * loopback**3
-                signal = scipy.signal.fftconvolve(drive, self._path_ir(route, name))[:n_frames]
+                signal = scipy.signal.fftconvolve(drive, self._path_ir(route, name, run))[:n_frames]
             columns.append(signal + rng.normal(0.0, NOISE_RMS, n_frames))
         return np.stack(columns, axis=1)
 
-    def _path_ir(self, route: str, receiver: str) -> NDArray[np.float64]:
+    def _path_ir(self, route: str, receiver: str, run: int) -> NDArray[np.float64]:
         if route.startswith("g_test:"):
             if receiver != "g_tap":
                 return np.zeros(1)
@@ -179,4 +243,5 @@ class SimulatedBench:
             return self.g_path_gain() * delayed_impulse(n, delay)
         if receiver == "g_tap":
             return np.zeros(1)
-        return self.acoustic_ir(route, receiver)
+        zone, _, scenario = route.partition("@")
+        return self.scenario_ir(zone, receiver, scenario, run=run)

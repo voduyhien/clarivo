@@ -7,7 +7,13 @@ import pytest
 
 from bench.config import load_config
 from bench.safe_player import SafeBlockSource
-from bench.simulate import LOOPBACK_DELAY_S, SimulatedBench, delayed_impulse
+from bench.simulate import (
+    ACOUSTIC_GAIN,
+    LOOPBACK_DELAY_S,
+    RoomCondition,
+    SimulatedBench,
+    delayed_impulse,
+)
 from clarivo.application import OutputPath, SafetyGuard
 from clarivo.dsp.delay import estimate_delay_samples
 
@@ -64,3 +70,64 @@ def test_estop_key_silences_the_rest_of_the_stimulus() -> None:
     # Two blocks of 1024 played, then silence (plus the -80 dBFS simulated noise).
     late = recording[2 * 1_024 + 1_000 :, 0]
     assert np.max(np.abs(late)) < 1e-3
+
+
+class TestRoomConditions:
+    def _bench(self, **conditions: RoomCondition) -> SimulatedBench:
+        config = load_config(EXAMPLE, guard=SafetyGuard())
+        return SimulatedBench(config, seed=1, conditions=conditions)
+
+    def test_no_condition_is_the_plain_room(self) -> None:
+        bench = self._bench()
+        np.testing.assert_array_equal(
+            bench.scenario_ir("Z1", "L2", "ref", run=0), bench.acoustic_ir("Z1", "L2")
+        )
+
+    def test_lobe_gain_scales_only_that_lobe(self) -> None:
+        bench = self._bench(louder=RoomCondition(lobe_gain_db={"L2": 1.0}))
+        np.testing.assert_allclose(
+            bench.scenario_ir("Z1", "L2", "louder", run=0),
+            10 ** (1.0 / 20) * bench.acoustic_ir("Z1", "L2"),
+        )
+        np.testing.assert_array_equal(
+            bench.scenario_ir("Z1", "L1", "louder", run=0), bench.acoustic_ir("Z1", "L1")
+        )
+
+    def test_reflection_adds_a_delayed_copy_of_the_direct_sound(self) -> None:
+        bench = self._bench(door=RoomCondition(reflection_delay_s=3e-3, reflection_gain=0.5))
+        extra = bench.scenario_ir("Z2", "M23", "door", run=0) - bench.acoustic_ir("Z2", "M23")
+        fs = 48_000.0
+        delay = (bench.acoustic_delay_s("Z2", "M23") + 3e-3) * fs
+        expected = ACOUSTIC_GAIN * 0.5 * delayed_impulse(extra.size, delay)
+        np.testing.assert_allclose(extra, expected, atol=1e-15)
+
+    def test_jitter_changes_the_reflection_from_run_to_run_reproducibly(self) -> None:
+        walking = RoomCondition(reflection_delay_s=2e-3, reflection_gain=0.3, reflection_jitter=0.1)
+        bench = self._bench(walking=walking)
+        run0 = bench.scenario_ir("Z1", "L1", "walking", run=0)
+        run1 = bench.scenario_ir("Z1", "L1", "walking", run=1)
+        assert not np.allclose(run0, run1)
+        np.testing.assert_array_equal(run0, bench.scenario_ir("Z1", "L1", "walking", run=0))
+
+    def test_route_selects_the_scenario(self) -> None:
+        # Same noise seed, +6 dB on L1: the recorded L1 doubles, apart from the -80 dBFS noise.
+        guard = SafetyGuard()
+        plain, louder = self._bench(), self._bench(up=RoomCondition(lobe_gain_db={"L1": 6.0206}))
+        recs = []
+        for bench, route in ((plain, "Z1@ref"), (louder, "Z1@up")):
+            recs.append(
+                bench.play_and_record(
+                    _source(guard, 48_000),
+                    output=0,
+                    inputs=[10],
+                    n_frames=48_000,
+                    route=route,
+                    poll_estop=lambda: False,
+                )[:, 0]
+            )
+        ratio = np.sqrt(np.mean(recs[1] ** 2) / np.mean(recs[0] ** 2))
+        assert ratio == pytest.approx(2.0, rel=0.01)  # noise is ~40 dB below the signal
+
+    def test_unknown_lobe_in_a_condition_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="L9"):
+            self._bench(bad=RoomCondition(lobe_gain_db={"L9": 1.0}))
