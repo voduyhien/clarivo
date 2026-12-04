@@ -113,18 +113,56 @@ def band_levels_db(
         InvalidParameterError: If a band contains no frequency bin (the frequency resolution is
             too coarse for that band: use a longer IR window).
     """
+    power = np.abs(values) ** 2
+    levels = []
+    for inside in _band_masks(values, freqs_hz, bands):
+        with np.errstate(divide="ignore"):
+            levels.append(10.0 * np.log10(np.mean(power[inside], axis=0)))
+    return np.asarray(levels, dtype=np.float64)
+
+
+def band_minimum(
+    values: NDArray[np.float64],
+    freqs_hz: NDArray[np.float64],
+    bands: tuple[Band, ...],
+) -> NDArray[np.float64]:
+    """Smallest value of a real per-bin quantity in each band (e.g. a stability margin in dB).
+
+    A feedback loop rings at its single worst frequency, so a margin is summarised per band by
+    its minimum, not by a mean; no smoothing is applied (CLAUDE.md §4).
+
+    Args:
+        values: Real quantity per bin, shape ``(n_freqs,)`` or ``(n_freqs, n_channels)``.
+        freqs_hz: Frequency of each bin, shape ``(n_freqs,)``.
+        bands: Bands to evaluate.
+
+    Returns:
+        Minimum per band, shape ``(n_bands,)`` or ``(n_bands, n_channels)``.
+
+    Raises:
+        InvalidSignalError: If the shapes disagree or the values are not finite.
+        InvalidParameterError: If a band contains no frequency bin.
+    """
+    minima = [np.min(values[inside], axis=0) for inside in _band_masks(values, freqs_hz, bands)]
+    return np.asarray(minima, dtype=np.float64)
+
+
+def _band_masks(
+    values: NDArray[np.float64] | NDArray[np.complex128],
+    freqs_hz: NDArray[np.float64],
+    bands: tuple[Band, ...],
+) -> list[NDArray[np.bool_]]:
+    """Check the inputs and return, per band, the mask of the bins inside it."""
     require_finite_non_empty(values, "values")
     require_finite_non_empty(freqs_hz, "freqs_hz")
     if freqs_hz.ndim != 1 or values.ndim not in (1, 2) or values.shape[0] != freqs_hz.size:
         msg = f"values {values.shape} do not match freqs_hz {freqs_hz.shape}"
         raise InvalidSignalError(msg)
-    power = np.abs(values) ** 2
-    levels = []
+    masks = []
     for band in bands:
         inside = (freqs_hz >= band.lower_hz) & (freqs_hz < band.upper_hz)
         if not np.any(inside):
             msg = f"no frequency bin in the {band.center_hz:.1f} Hz band"
             raise InvalidParameterError(msg)
-        with np.errstate(divide="ignore"):
-            levels.append(10.0 * np.log10(np.mean(power[inside], axis=0)))
-    return np.asarray(levels, dtype=np.float64)
+        masks.append(inside)
+    return masks

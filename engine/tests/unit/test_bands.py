@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from clarivo.dsp.bands import Band, band_levels_db, third_octave_bands
+from clarivo.dsp.bands import Band, band_levels_db, band_minimum, third_octave_bands
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 
 FS_HZ = 48_000.0
@@ -100,3 +100,43 @@ class TestBandLevels:
         values[5] = np.nan
         with pytest.raises(InvalidSignalError):
             band_levels_db(values, FREQS_HZ, third_octave_bands(1e3, 1e3))
+
+
+class TestBandMinimum:
+    def test_returns_the_smallest_bin_value_of_each_band(self) -> None:
+        # A margin curve of 10 everywhere with one dip of 3 at 1003 Hz (inside the 1 kHz band) and
+        # one of 7 at 1250 Hz (inside the 1.25 kHz band).
+        values = np.full(FREQS_HZ.size, 10.0)
+        values[1_003] = 3.0
+        values[1_250] = 7.0
+        bands = third_octave_bands(1_000.0, 1_600.0)
+        result = band_minimum(values, FREQS_HZ, bands)
+        np.testing.assert_array_equal(result, [3.0, 7.0, 10.0])
+
+    def test_works_per_column(self) -> None:
+        values = np.stack([np.full(FREQS_HZ.size, 1.0), np.full(FREQS_HZ.size, 2.0)], axis=1)
+        values[1_000, 1] = -5.0
+        (band,) = third_octave_bands(1_000.0, 1_000.0)
+        np.testing.assert_array_equal(band_minimum(values, FREQS_HZ, (band,)), [[1.0, -5.0]])
+
+    def test_band_edges_are_lower_inclusive_upper_exclusive(self) -> None:
+        band = Band(center_hz=1_000.0, lower_hz=999.0, upper_hz=1_001.0)
+        values = np.zeros(FREQS_HZ.size)
+        values[999] = -1.0  # on the lower edge: inside
+        values[1_001] = -9.0  # on the upper edge: outside
+        np.testing.assert_array_equal(band_minimum(values, FREQS_HZ, (band,)), [-1.0])
+
+    def test_empty_band_is_refused(self) -> None:
+        band = Band(center_hz=1_000.5, lower_hz=1_000.2, upper_hz=1_000.8)
+        with pytest.raises(InvalidParameterError, match="no frequency bin"):
+            band_minimum(np.zeros(FREQS_HZ.size), FREQS_HZ, (band,))
+
+    def test_non_finite_values_are_refused(self) -> None:
+        values = np.zeros(FREQS_HZ.size)
+        values[5] = np.nan
+        with pytest.raises(InvalidSignalError):
+            band_minimum(values, FREQS_HZ, third_octave_bands(1_000.0, 1_000.0))
+
+    def test_shape_mismatch_is_refused(self) -> None:
+        with pytest.raises(InvalidSignalError):
+            band_minimum(np.zeros(10), FREQS_HZ, third_octave_bands(1_000.0, 1_000.0))
