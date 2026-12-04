@@ -8,7 +8,7 @@
 
 - Kết nối: Telnet TCP **23** (cần xử lý đàm phán Telnet IAC khi mở phiên) hoặc SSH TCP **22**.
 - **Không dùng `telnetlib`** (đã bị gỡ khỏi Python từ 3.13). Adapter `tesira_ttp` tự xử lý đàm phán Telnet IAC tối thiểu (quyết định C22).
-- Adapter giữ thêm một **kết nối riêng cho an toàn** chỉ để mute `CL_Master` khi E-STOP (ADR-0016). Tesira có cho phiên song song
+- Adapter giữ thêm một **kết nối riêng cho an toàn** chỉ để mute `CL_Master` và `CL_MeasMute` khi E-STOP (ADR-0016, ADR-0017). Tesira có cho phiên song song
   hay không: TO VERIFY ở Phase 1.
 - Dạng lệnh: `<InstanceTag> <command> <attribute> [index...] [value]` + `\n`
 - Phản hồi: `+OK` (có thể kèm `"value":...`), lỗi bắt đầu bằng `-ERR`.

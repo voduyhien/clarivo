@@ -12,13 +12,13 @@ Lobe MXA920 (Dante, IntelliMix tắt/bypass — B19) ─► [CL_GTestIn] ─► 
       ─► CL_Matrix  (Matrix Mixer WITH DELAY: level + delay từng điểm giao, lobe × zone)
       ─► CL_ZonePEQ_<k> ─► CL_ZoneLimiter_<k> ─► CL_ZoneLevel_<k> ─┐
                                                                     ├─► CL_ZoneSum_<k> ─► CL_SpkPEQ_<j> ─► CL_SpkLevel_<j> ─► loa
-DVS stimulus ─► CL_MeasRouter (chọn zone / loa / loa giả) ───────────┘
+DVS stimulus ─► CL_MeasRouter (chọn zone / loa / loa giả) ─► CL_MeasMute ─┘
 CL_Master: mute + level của toàn bộ nhánh voice lift (đứng ngay sau CL_Matrix)
 CL_ZoneSum_<k> ─► CL_GTestTap ─► Dante ─► DVS      (đường thử điện cho G — đề xuất, xem §1b)
 
 M23 ─► analog in (48V) ─► CL_MeasIn ─► Dante ─► DVS      (thẳng, không xử lý)
 Stimulus copy ─► CL_LoopbackRef ─► Dante ─► DVS          (kênh tham chiếu)
-CL_MeasRouter ─► CL_TalkerOut ─► analog out ─► loa giả người nói
+CL_MeasRouter ─► CL_MeasMute ─► CL_TalkerOut ─► analog out ─► loa giả người nói
 ```
 
 Nguyên tắc: kích thích đo S và H đi qua **đúng chuỗi xử lý loa thật** (EQ loa, level, ampli),
@@ -58,6 +58,7 @@ và `CL_GTestTap` mute.
 | `CL_ZoneLevel_<k>` | Level | Mức zone |
 | `CL_SpkPEQ_<j>`, `CL_SpkLevel_<j>` | PEQ, Level | EQ/mức từng kênh output loa; một kênh có thể nuôi một hoặc nhiều loa (§4, B18) |
 | `CL_MeasRouter` | Router/Matrix | Đưa kích thích tới zone, loa hoặc loa giả |
+| `CL_MeasMute` | Level | Mute mọi đầu ra của `CL_MeasRouter`; E-STOP mute cùng `CL_Master` (ADR-0017). Vận hành bình thường: mute |
 | `CL_MeasIn` | Analog input | Gain, phantom, mute của M23 |
 | `CL_LoopbackRef` | Level | Tham chiếu loopback |
 | `CL_TalkerOut` | Level | Loa giả người nói |

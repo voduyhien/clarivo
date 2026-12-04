@@ -19,7 +19,7 @@ Cột **Trong bảng** có ba giá trị:
 |---|---|---|---|---|
 | A1 | E-STOP: mute toàn nhánh voice lift | `CL_Master` (Level) | ✅ `set mute` | Cú pháp và index kênh của Level block |
 | A2 | E-STOP: mở **phiên TTP thứ hai** song song chỉ để mute | Thiết bị | ❌ | Tesira có cho mở phiên song song không? Lệnh mute trên phiên đó có bị trễ bởi phiên lệnh thường không? (mục trong cổng Phase 1) |
-| A3 | E-STOP: mute đường kích thích tới loa | `CL_MeasRouter`, `CL_TalkerOut` | ⚠️ Level mute có; Router chưa có | Mute `CL_TalkerOut` (Level). Router: bỏ chọn, hoặc mute đầu ra như thế nào |
+| A3 | E-STOP: mute đường kích thích tới loa | `CL_MeasMute` (Level, ADR-0017) | ✅ `set mute` | Cú pháp và index kênh; mute mọi kênh bằng một lệnh hay từng kênh |
 | A4 | Đọc lại để kiểm mute đã có tác dụng | `CL_Master` | ✅ `get` (đọc mức) | Có `get mute` không, và phản hồi `+OK "value":true` có đúng dạng không |
 
 Nếu A2 không được: E-STOP phía Tesira phải đi chung kết nối lệnh thường. Khi đó phải viết lại ADR-0016 cho Phase 1. Riêng phía
@@ -65,7 +65,7 @@ Task 1.2 đã có code tính G từ các thông số dưới đây (`model/dsp_m
 
 | # | Mục đích | Trong bảng | Cần anh xác minh |
 |---|---|---|---|
-| E1 | Khôi phục snapshot an toàn cuối khi mất kết nối hoặc gặp lỗi | ✅ `DEVICE recallPreset <id>` | Cú pháp; preset nào là "an toàn" (đề xuất: mọi zone mute, `CL_Master` mute) |
+| E1 | Khôi phục snapshot an toàn cuối khi mất kết nối hoặc gặp lỗi | ✅ `DEVICE recallPreset <id>` | Cú pháp; preset nào là "an toàn" (mọi zone mute, `CL_Master` mute, `CL_MeasMute` mute — ADR-0017) |
 | E2 | Phương án không dùng preset: đọc rồi ghi lại từng thông số | ✅ get/set | Như nhóm C |
 
 ## F. MXA920 (task 1.3 thu lobe; task 1.4 khảo sát)
