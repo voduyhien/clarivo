@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from bench.__main__ import EXIT_ABORTED, EXIT_OK, main
 from tests.bench_fixtures import EXAMPLE, ScriptedOperator
 
@@ -48,3 +50,28 @@ def test_declining_the_first_play_aborts(tmp_path: Path) -> None:
         ["survey", "--config", str(_config_file(tmp_path)), "--simulate"], operator=operator
     )
     assert code == EXIT_ABORTED
+
+
+def test_survey_report_rebuilds_the_same_report(tmp_path: Path) -> None:
+    config = _config_file(tmp_path)
+    main(
+        ["survey", "--config", str(config), "--simulate"],
+        operator=ScriptedOperator(answers=[True] * 10),
+    )
+    (run_dir,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    live = (run_dir / "report.md").read_text(encoding="utf-8")
+    (run_dir / "report.md").unlink()
+    code = main(["survey-report", "--dir", str(run_dir)], operator=ScriptedOperator(answers=[]))
+    assert code == EXIT_OK
+    assert (run_dir / "report.md").read_text(encoding="utf-8") == live
+
+
+def test_survey_report_of_an_empty_directory_aborts(tmp_path: Path) -> None:
+    code = main(["survey-report", "--dir", str(tmp_path)], operator=ScriptedOperator(answers=[]))
+    assert code == EXIT_ABORTED
+
+
+def test_missing_arguments_are_refused(tmp_path: Path) -> None:
+    for argv in (["survey"], ["survey-report"]):
+        with pytest.raises(SystemExit):
+            main(argv, operator=ScriptedOperator(answers=[]))

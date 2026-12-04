@@ -186,6 +186,8 @@ def save_run(analysis: RunAnalysis, *, out_dir: Path, stem: str, metadata: dict[
         values=analysis.values,
         channel_names=np.array(analysis.channel_names),
         delay_s=analysis.delay_s,
+        pnr_db=analysis.pnr_db,
+        peak_dbfs=analysis.peak_dbfs,
         time_zero_sample=analysis.time_zero_sample,
         metadata=json.dumps(metadata),
     )

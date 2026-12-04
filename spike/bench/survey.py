@@ -67,6 +67,7 @@ def run_survey(
             {
                 "started": started.isoformat(timespec="seconds"),
                 "report_band_hz": list(config.report_band_hz),
+                "zones": list(config.zones),
                 "scenarios": [dataclasses.asdict(s) for s in config.survey],
             },
             ensure_ascii=False,

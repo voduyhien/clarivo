@@ -14,6 +14,7 @@ import pytest
 
 from bench.config import BenchConfig, ConfigError, SurveyScenario
 from bench.devices import EmergencyStoppedError
+from bench.runs_io import SurveyFilesError, load_survey
 from bench.simulate import RoomCondition, SimulatedBench
 from bench.survey import run_survey
 from bench.survey_analysis import (
@@ -258,3 +259,48 @@ def test_a_config_without_survey_is_refused(tmp_path: Path) -> None:
             out_dir=tmp_path,
             started=STARTED,
         )
+
+
+def test_report_rebuilt_from_the_files_equals_the_live_report(tmp_path: Path) -> None:
+    guard = SafetyGuard()
+    config = _config(guard, tmp_path, _scenario("ref"), _scenario("door"))
+    door = RoomCondition(reflection_delay_s=2e-3, reflection_gain=0.5)
+    results = run_survey(
+        config,
+        device=SimulatedBench(config, seed=1, conditions={"door": door}),
+        operator=ScriptedOperator(answers=[True] * 4),
+        guard=guard,
+        out_dir=tmp_path,
+        started=STARTED,
+    )
+    live = survey_report(
+        analyse_survey([scenario_runs(r.scenario, r.zones) for r in results], band_hz=BAND_HZ),
+        started=STARTED,
+    )
+    stored = load_survey(tmp_path)
+    assert stored.started == STARTED
+    rebuilt = survey_report(
+        analyse_survey(stored.runs, band_hz=stored.report_band_hz), started=stored.started
+    )
+    assert rebuilt == live
+
+
+def test_an_unfinished_scenario_is_left_out_of_the_rebuilt_report(tmp_path: Path) -> None:
+    guard = SafetyGuard()
+    config = _config(guard, tmp_path, _scenario("ref"), _scenario("door"))
+    run_survey(
+        config,
+        device=SimulatedBench(config),
+        operator=ScriptedOperator(answers=[True, True, True, False]),  # "door" Z2 declined
+        guard=guard,
+        out_dir=tmp_path,
+        started=STARTED,
+    )
+    stored = load_survey(tmp_path)
+    assert [r.name for r in stored.runs] == ["ref"]
+    assert stored.incomplete == ("door",)
+
+
+def test_loading_a_directory_without_a_survey_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(SurveyFilesError, match=r"survey\.json"):
+        load_survey(tmp_path)

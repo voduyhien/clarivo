@@ -1,7 +1,8 @@
 """Command line: ``uv run --project ../engine python -m bench <command> --config <file>``.
 
 Run from ``spike/``. Commands: ``measure-h`` (H and S at the M23, every zone),
-``measure-g`` (electrical G test path) and ``survey`` (MXA920 survey, task 1.4).
+``measure-g`` (electrical G test path), ``survey`` (MXA920 survey, task 1.4) and
+``survey-report --dir <survey directory>`` (rebuild a survey's report from its files, no sound).
 ``--simulate`` replaces the DVS by the simulated bench, so the whole flow can be tried without
 hardware.
 """
@@ -22,6 +23,7 @@ from bench.dvs_io import DvsDevice
 from bench.measure_g import g_report, measure_g
 from bench.measure_h import measure_h
 from bench.report import h_report
+from bench.runs_io import SurveyFilesError, load_survey
 from bench.simulate import DEMO_SURVEY_CONDITIONS, SimulatedBench
 from bench.survey import run_survey
 from bench.survey_analysis import analyse_survey, scenario_runs
@@ -43,14 +45,21 @@ def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> 
         operator: The person at the bench (default: this terminal); tests pass a scripted one.
     """
     parser = argparse.ArgumentParser(prog="bench", description="Phase 1 bench measurements")
-    parser.add_argument("command", choices=["measure-h", "measure-g", "survey"])
-    parser.add_argument("--config", type=Path, required=True, help="bench TOML file")
+    parser.add_argument("command", choices=["measure-h", "measure-g", "survey", "survey-report"])
+    parser.add_argument("--config", type=Path, help="bench TOML file (measuring commands)")
+    parser.add_argument("--dir", type=Path, help="survey directory (survey-report)")
     parser.add_argument("--simulate", action="store_true", help="use the simulated bench")
     parser.add_argument("--seed", type=int, default=0, help="noise seed of the simulation")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     operator = operator or ConsoleOperator()
+    if args.command == "survey-report":
+        if args.dir is None:
+            parser.error("survey-report needs --dir")
+        return _rebuild_survey_report(args.dir, operator=operator)
+    if args.config is None:
+        parser.error(f"{args.command} needs --config")
     guard = SafetyGuard()
     try:
         config = load_config(args.config, guard=guard)
@@ -102,6 +111,24 @@ def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> 
     (out_dir / "report.md").write_text(report, encoding="utf-8")
     operator.say(report)
     operator.say(f"Dữ liệu và báo cáo: {out_dir}")
+    return EXIT_OK
+
+
+def _rebuild_survey_report(survey_dir: Path, *, operator: Operator) -> int:
+    """Rebuild ``report.md`` of a stored survey; plays nothing."""
+    try:
+        stored = load_survey(survey_dir)
+    except SurveyFilesError as exc:
+        operator.say(f"Không đọc được khảo sát: {exc}")
+        return EXIT_ABORTED
+    report = survey_report(
+        analyse_survey(stored.runs, band_hz=stored.report_band_hz), started=stored.started
+    )
+    (survey_dir / "report.md").write_text(report, encoding="utf-8")
+    operator.say(report)
+    if stored.incomplete:
+        operator.say(f"Bỏ qua các kịch bản chưa đo xong: {', '.join(stored.incomplete)}")
+    operator.say(f"Báo cáo: {survey_dir / 'report.md'}")
     return EXIT_OK
 
 
