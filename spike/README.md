@@ -46,6 +46,10 @@ uv run --project ../engine python -m bench measure-g --config bench.local.toml  
   - `<zone>_run<k>.npz`: `freqs_hz`, `values` (H phức so với loopback), `channel_names`, `delay_s`, `time_zero_sample`,
     `metadata`;
   - `report.md`: trễ hệ thống, PNR, mức đỉnh bản ghi, độ lặp giữa các lần đo (1/3 octave và băng hẹp, lớn nhất / P95).
+  - Trễ có dấu: kênh tới trước loopback (đỉnh IR nằm trong đoạn pre-ringing) có trễ âm.
+  - Kênh có PNR < 20 dB được báo "không có tín hiệu"; báo cáo không in trễ và độ lặp của kênh đó (chỉ là nhiễu).
+  - PNR < 60 dB được cảnh báo nền ồn cao: độ lặp kém lúc đó thường do ồn, không phải do hệ thống. Ngưỡng 60 dB là mục tiêu
+    làm việc của buổi chạy thử, chưa phải quyết định.
   Dữ liệu nằm ngoài repo. Anh chọn báo cáo nào đưa vào `docs/bench/`.
 
 Giới hạn đã biết của phân tích:

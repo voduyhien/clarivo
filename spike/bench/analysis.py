@@ -47,6 +47,14 @@ HARMONIC_GUARD_ORDER: Final = 20
 PRE_RINGING_SHARE: Final = 0.5
 # A recording peak at or above this level is reported as possible clipping.
 CLIP_WARNING_DBFS: Final = -1.0
+# Below this PNR a channel is reported as carrying no signal. A noise-only IR of N samples has
+# max²/mean² of about 2·ln N (Gaussian extreme value): 13.9 dB for N = 2e5, the linear IR of a
+# 5 s sweep; empty inputs on the Scarlett bench gave 12-13 dB (2026-12-06). 20 dB keeps 6 dB
+# above that; the noisiest real measurement that day still had 43 dB.
+NO_SIGNAL_PNR_DB: Final = 20.0
+# Below this PNR the report warns of a high noise floor. Working target of the dry run
+# (spike/README.md), not yet a decision: Hiển to confirm the figure for the Phase 1 bench.
+PNR_TARGET_DB: Final = 60.0
 
 
 @dataclass(frozen=True, slots=True)
