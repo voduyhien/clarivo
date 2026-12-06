@@ -61,7 +61,8 @@ class RunAnalysis:
         linear_ir: Linear part of each IR as saved to WAV: the pre-ringing window, then the
             causal part; time 0 (the loopback) is at sample ``time_zero_sample``.
         time_zero_sample: Index of time 0 in ``linear_ir``.
-        delay_s: Delay of each channel after the loopback (IR peak, decision 1.1-Q4).
+        delay_s: Delay of each channel after the loopback (IR peak, decision 1.1-Q4); negative
+            when the channel arrives before the loopback.
         pnr_db: Peak-to-noise ratio of each linear IR; the SNR of the report
             (decision task-1.3 Q3).
         peak_dbfs: Peak of each raw recording, loopback first then ``channel_names``.
@@ -101,6 +102,24 @@ def window_linear(ir: NDArray[np.float64], n_linear: int, n_pre: int) -> NDArray
     return windowed
 
 
+def signed_delay_s(linear_ir: NDArray[np.float64], time_zero_sample: int, fs_hz: float) -> float:
+    """Delay of the IR peak relative to time 0, negative when the peak lies before time 0.
+
+    A channel whose path has less latency than the loopback peaks in the pre-ringing window
+    (decision 1.1-Q4: delay = IR peak). Searching ``linear_ir`` (pre-ringing window, then the
+    causal part) keeps that peak before time 0 instead of reading it as almost a full period.
+
+    Args:
+        linear_ir: One channel of ``RunAnalysis.linear_ir``.
+        time_zero_sample: Index of time 0 in ``linear_ir``.
+        fs_hz: Sample rate.
+
+    Returns:
+        Delay in seconds; negative if the channel arrives before the loopback.
+    """
+    return estimate_delay_s(linear_ir, fs_hz) - time_zero_sample / fs_hz
+
+
 def analyse_run(
     recording: NDArray[np.float64],
     *,
@@ -135,13 +154,16 @@ def analyse_run(
     )
 
     values: NDArray[np.complex128] = np.fft.rfft(ir, axis=0)
+    linear_ir = np.concatenate([full_ir[full_ir.shape[0] - n_pre :], full_ir[:n_linear]])
     return RunAnalysis(
         channel_names=channel_names,
         freqs_hz=np.fft.rfftfreq(ir.shape[0], d=1.0 / fs),
         values=values,
-        linear_ir=np.concatenate([full_ir[full_ir.shape[0] - n_pre :], full_ir[:n_linear]]),
+        linear_ir=linear_ir,
         time_zero_sample=n_pre,
-        delay_s=np.array([estimate_delay_s(ir[:, k], fs) for k in range(ir.shape[1])]),
+        delay_s=np.array(
+            [signed_delay_s(linear_ir[:, k], n_pre, fs) for k in range(linear_ir.shape[1])]
+        ),
         pnr_db=np.array(
             [
                 ir_peak_to_noise_db(full_ir[:n_linear, k], fs_hz=fs, noise_window_s=noise_window_s)

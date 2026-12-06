@@ -1,12 +1,12 @@
-"""Unit tests for the linear-IR window of one run (harmonic cut, pre-ringing kept)."""
+"""Unit tests for the analysis of one run: linear-IR window and signed delays."""
 
 import math
 
 import numpy as np
 import pytest
 
-from bench.analysis import linear_ir_length, pre_ringing_length, window_linear
-from clarivo.dsp.sweep import ExponentialSweep
+from bench.analysis import analyse_run, linear_ir_length, pre_ringing_length, window_linear
+from clarivo.dsp.sweep import ExponentialSweep, generate_sweep
 
 SWEEP = ExponentialSweep(f_start_hz=20.0, f_end_hz=20_000.0, duration_s=5.0, fs_hz=48_000.0)
 
@@ -33,3 +33,29 @@ def test_window_zeroes_only_the_harmonic_region() -> None:
 def test_too_short_recording_is_refused() -> None:
     with pytest.raises(ValueError, match="too short"):
         linear_ir_length(1_000, SWEEP)
+
+
+def _shifted_recording(shifts_samples: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray]:
+    """Played stimulus and a recording whose columns are the stimulus delayed by each shift.
+
+    Column 0 is the loopback. A 1 s silent tail makes the circular shift a plain delay.
+    """
+    sweep = ExponentialSweep(f_start_hz=20.0, f_end_hz=20_000.0, duration_s=1.0, fs_hz=48_000.0)
+    played = np.concatenate([generate_sweep(sweep), np.zeros(48_000)])
+    recording = np.stack([np.roll(played, s) for s in shifts_samples], axis=1)
+    return played, recording
+
+
+@pytest.mark.parametrize("offset_samples", [100, -16])
+def test_delay_after_the_loopback_is_signed(offset_samples: int) -> None:
+    # A channel that arrives before the loopback (e.g. a converter path with less latency) lies
+    # in the pre-ringing window at the end of the circular IR: its delay is negative, not close
+    # to the IR length. Task 1.1 accuracy (0.1 sample) applies.
+    sweep = ExponentialSweep(f_start_hz=20.0, f_end_hz=20_000.0, duration_s=1.0, fs_hz=48_000.0)
+    loopback_shift = 200
+    played, recording = _shifted_recording((loopback_shift, loopback_shift + offset_samples))
+    run = analyse_run(
+        recording, played=played, channel_names=("A",), sweep=sweep, noise_window_s=0.1
+    )
+    assert run.delay_s[0] == pytest.approx(offset_samples / 48_000.0, abs=0.1 / 48_000.0)
+    assert run.loopback_delay_s == pytest.approx(loopback_shift / 48_000.0, abs=0.1 / 48_000.0)
