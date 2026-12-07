@@ -35,6 +35,10 @@ _MS_PER_S: Final = 1e3
 # PENDING-DECISION(task-1.5, Q4): the ring-out never raises CL_Master more than this above the
 # predicted threshold; beyond +2 dB the gate has already failed.
 MAX_RINGOUT_OVERSHOOT_DB: Final = 4.0
+# PENDING-DECISION(task-1.5, Q4): absolute ceiling of CL_Master during a ring-out, whatever the
+# prediction says (a wrong H could put master* anywhere); +12 dB is the top of a Tesira level
+# control.
+MAX_RINGOUT_MASTER_DB: Final = 12.0
 # A crosspoint left out of a G configuration (TOML has no null).
 CROSSPOINT_OFF: Final = "off"
 # A scenario name names a directory and is joined to the zone in the device route with "@".
@@ -122,6 +126,7 @@ class RingoutSettings:
         step_db: CL_Master step, at most the SafetyGuard's ramp step.
         dwell_s: Time at each step while the detector listens.
         max_overshoot_db: CL_Master never goes above the predicted threshold plus this.
+        max_master_db: Absolute ceiling of CL_Master, whatever the prediction.
         n_worst_subsets: Lobe subsets with the lowest predicted threshold rung out besides
             every lobe open and each lobe alone (decision 1.2-N1).
     """
@@ -133,6 +138,7 @@ class RingoutSettings:
     step_db: float
     dwell_s: float
     max_overshoot_db: float
+    max_master_db: float
     n_worst_subsets: int
 
 
@@ -304,6 +310,10 @@ def _ringout(
             f"{MAX_RINGOUT_OVERSHOOT_DB:g} dB"
         )
         raise ConfigError(msg)
+    max_master_db = _number(section, "max_master_db")
+    if max_master_db > MAX_RINGOUT_MASTER_DB:
+        msg = f"max_master_db {max_master_db:g} dB is above the limit {MAX_RINGOUT_MASTER_DB:g} dB"
+        raise ConfigError(msg)
     n_worst = _value(section, "n_worst_subsets", int)
     if n_worst < 0:
         msg = f"n_worst_subsets must be >= 0, got {n_worst}"
@@ -320,6 +330,7 @@ def _ringout(
         step_db=step_db,
         dwell_s=_positive(section, "dwell_s"),
         max_overshoot_db=overshoot_db,
+        max_master_db=max_master_db,
         n_worst_subsets=n_worst,
     )
 

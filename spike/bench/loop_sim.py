@@ -36,12 +36,18 @@ M23_NAME: Final = "M23"
 LOOP_NOISE_RMS: Final = 1e-3
 # Room IRs are cut here: RT60 0.5 s decays by 30 dB in 0.25 s; the prediction uses the same cut.
 LOOP_IR_LENGTH_S: Final = 0.25
+# 5.3 ms at 48 kHz: the largest power of two under the shortest simulated loop (6 ms latency +
+# 4 ms direct sound - 1.3 ms sinc half-width = 418 samples), so the block-wise loop is exact.
 LOOP_BLOCK_FRAMES: Final = 256
 # Band of the simulated loudspeaker -> microphone chain: 4th-order Butterworth band-pass applied
 # to every room IR, as real speakers and the MXA920 limit the loop's band; without it the loop
 # could ring anywhere up to fs/2, outside any prediction band.
 SIM_CHAIN_BAND_HZ: Final = (100.0, 8_000.0)
 _SIM_CHAIN_ORDER: Final = 4
+# room_response: frequencies evaluated together by the direct transform (256 x 12 000 taps x
+# 16 bytes = 49 MB), and how close to a whole bin a grid frequency must be for the rfft path.
+_DFT_CHUNK_FREQS: Final = 256
+_BIN_TOLERANCE: Final = 1e-6
 _MS_PER_S: Final = 1e3
 _DB_PER_AMPLITUDE_DECADE: Final = 20.0
 # A delay in ms must land on a sample to within this (rounding of ms values written in TOML).
@@ -185,12 +191,31 @@ class SimulatedLoop:
         return self._fs_hz
 
     def room_response(self, freqs_hz: NDArray[np.float64]) -> NDArray[np.complex128]:
-        """H(f) zone -> lobe, shape ``(freqs, lobes, zones)``, of the room paths (no latency)."""
-        n = self._room.shape[-1]
-        t = np.arange(n) / self._fs_hz
-        kernel = np.exp(-2j * np.pi * freqs_hz[:, None] * t[None, :])  # rfft convention
+        """H(f) zone -> lobe, shape ``(freqs, lobes, zones)``, of the room paths (no latency).
+
+        On a uniform grid starting at a multiple of its step (the prediction grid) this is one
+        zero-padded rfft; any other frequencies are evaluated directly, a chunk at a time, so
+        memory stays at ``_DFT_CHUNK_FREQS`` x taps.
+        """
         lobes = self._room[: len(self._lobes)]
-        response: NDArray[np.complex128] = np.einsum("lzt,ft->flz", lobes, kernel)
+        freqs = np.asarray(freqs_hz, dtype=np.float64)
+        if freqs.size > 1:
+            step = float(freqs[1] - freqs[0])
+            n_fft = round(self._fs_hz / step) if step > 0.0 else 0
+            bins = freqs * n_fft / self._fs_hz
+            if (
+                n_fft >= lobes.shape[-1]
+                and np.allclose(bins, np.round(bins), rtol=0.0, atol=_BIN_TOLERANCE)
+                and np.allclose(np.diff(freqs), step)
+            ):
+                spectrum = np.fft.rfft(lobes, n=n_fft, axis=-1)[..., np.round(bins).astype(int)]
+                return np.moveaxis(spectrum, -1, 0)
+        t = np.arange(lobes.shape[-1]) / self._fs_hz
+        response = np.empty((freqs.size, *lobes.shape[:2]), dtype=np.complex128)
+        for start in range(0, freqs.size, _DFT_CHUNK_FREQS):
+            chunk = freqs[start : start + _DFT_CHUNK_FREQS]
+            kernel = np.exp(-2j * np.pi * chunk[:, None] * t[None, :])  # rfft convention
+            response[start : start + chunk.size] = np.einsum("lzt,ft->flz", lobes, kernel)
         return response
 
     def apply_crosspoints(self, crosspoints: Mapping[tuple[str, str], tuple[float, float]]) -> None:

@@ -173,11 +173,16 @@ def _ringout(
         guard.trip("E-STOP or Ctrl+C")
         operator.say(safe_state_banner("ringout", reason="E-STOP"))
         return EXIT_ESTOP
+    except Exception as exc:
+        # CLAUDE.md §6: the ring-out has muted CL_Master; trip, show the safe state, re-raise.
+        guard.trip(f"error: {exc!r}")
+        operator.say(safe_state_banner("ringout", reason=f"LỖI: {exc}"))
+        raise
     if not results:
         return EXIT_ABORTED
     save_results(results, out_dir=out_dir)
     return _finish(
-        ringout_report(results, started=started, simulated=True),
+        ringout_report(results, started=started, simulated=True, step_db=settings.step_db),
         path=out_dir / f"validation-{started:%Y%m%d}.md",
         operator=operator,
     )

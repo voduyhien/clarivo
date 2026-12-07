@@ -21,11 +21,21 @@ from clarivo.model.ringout import RingPrediction
 # frequency within 1/12 octave.
 GATE_LEVEL_DB: Final = 2.0
 GATE_FREQUENCY_OCTAVES: Final = 1 / 12
-# The detector trips with CL_Master between 0.9 dB under and 0.7 dB over the true threshold:
-# worst cases seen on the simulated 1x1 loop with 3 s steps (engine feedback_detector docstring;
-# statistics, not bounds). The true threshold is therefore in [trip - 0.7, trip + 0.9] dB.
+# The detector can trip up to 0.9 dB under the true threshold, on the build-up of the resonance
+# after a gain step (worst case seen on the simulated 1x1 loop; engine feedback_detector
+# docstring; none seen on the MIMO loop). A statistic, not a bound.
 DETECTOR_EARLY_DB: Final = 0.9
-DETECTOR_LATE_DB: Final = 0.7
+# It can trip late by up to two steps: the step that crosses the threshold, plus one more when
+# the loop then grows too slowly (a few dB/s just above threshold) to be seen within one dwell.
+# Worst cases seen: 0.7 dB on the 1x1 loop, 0.95 dB on the MIMO loop, both with 0.5 dB steps.
+DETECTOR_LATE_STEPS: Final = 2
+
+
+def detector_late_db(step_db: float) -> float:
+    """How far over the true threshold CL_Master can be when the detector trips."""
+    return DETECTOR_LATE_STEPS * step_db
+
+
 _NO_FIGURE: Final = "—"
 RESULTS_FILE: Final = "ringout.json"
 
@@ -67,10 +77,10 @@ def _measured(result: RingoutResult) -> str:
     return f"{result.master_db:+.1f} dB @ {where} ({result.detection.kind.value})"
 
 
-def _interval(result: RingoutResult) -> str:
+def _interval(result: RingoutResult, step_db: float) -> str:
     if not result.rang:
         return f"> {result.master_db:+.1f} dB"
-    low = result.master_db - DETECTOR_LATE_DB
+    low = result.master_db - detector_late_db(step_db)
     high = result.master_db + DETECTOR_EARLY_DB
     return f"[{low:+.1f}; {high:+.1f}] dB"
 
@@ -83,7 +93,9 @@ def _verdict(result: RingoutResult, prediction: RingPrediction) -> str:
     return "ĐẠT" if passes_gate(result, prediction) else "**KHÔNG ĐẠT**"
 
 
-def ringout_report(results: Sequence[RingoutResult], *, started: datetime, simulated: bool) -> str:
+def ringout_report(
+    results: Sequence[RingoutResult], *, started: datetime, simulated: bool, step_db: float
+) -> str:
     """Format the validation report of a ring-out run."""
     lines = [
         f"# Kiểm chứng ngưỡng hú (task 1.5) — {started:%Y-%m-%d %H:%M}",
@@ -100,8 +112,10 @@ def ringout_report(results: Sequence[RingoutResult], *, started: datetime, simul
         f"- Cổng: lệch mức ≤ {GATE_LEVEL_DB:g} dB và lệch tần số ≤ 1/12 octave.",
         "- Dự đoán ρ: biên `−20·log10 ρ(L_z)` (ADR-0010). Dự đoán Nyquist: chỗ một trị riêng "
         "đi qua +1 (có xét pha). Cổng so với dự đoán nào: chờ anh chốt (Q2).",
-        f"- Khoảng ngưỡng thật: [trip − {DETECTOR_LATE_DB:g}; trip + {DETECTOR_EARLY_DB:g}] dB, "
-        "từ sai lệch của bộ dò đo trên vòng giả lập 1×1 (thống kê, không phải giới hạn).",
+        f"- Khoảng ngưỡng thật: [trip − {detector_late_db(step_db):g}; trip + "
+        f"{DETECTOR_EARLY_DB:g}] dB: bộ dò có thể trip trễ tới {DETECTOR_LATE_STEPS} bước "
+        f"({step_db:g} dB mỗi bước) và sớm tới {DETECTOR_EARLY_DB:g} dB (đo trên vòng giả lập; "
+        "thống kê, không phải giới hạn).",
         "",
         "| Cấu hình | Lobe mở | Dự đoán ρ | Dự đoán Nyquist | Đo (CL_Master lúc trip) "
         "| Ngưỡng thật trong | Δ mức (ρ) | Δ mức (Nyquist) | Δ tần số (Nyquist) "
@@ -111,7 +125,7 @@ def ringout_report(results: Sequence[RingoutResult], *, started: datetime, simul
     for r in results:
         lines.append(
             f"| `{r.config}` | {', '.join(r.open_lobes)} | {_prediction(r.rho)} "
-            f"| {_prediction(r.nyquist)} | {_measured(r)} | {_interval(r)} "
+            f"| {_prediction(r.nyquist)} | {_measured(r)} | {_interval(r, step_db)} "
             f"| {_signed(level_error_db(r, r.rho), 'dB')} "
             f"| {_signed(level_error_db(r, r.nyquist), 'dB')} "
             f"| {_signed(frequency_error_octaves(r, r.nyquist), 'oct', 3)} "

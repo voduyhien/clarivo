@@ -94,8 +94,8 @@ uv run --project ../engine python -m bench ringout --config bench.example.toml -
   3. Mở `CL_Master` ở `master* − start_offset_db`; bộ dò lấy nền ở mức này.
   4. Tăng `step_db` mỗi `dwell_s`.
   5. Khi trip: mute ngay, rồi hỏi trước khi reset guard.
-  - Không bao giờ vượt `master* + max_overshoot_db`.
-  - E-STOP: nhấn Enter.
+  - Không bao giờ vượt `master* + max_overshoot_db`, và không bao giờ vượt trần tuyệt đối `max_master_db` (≤ +12 dB).
+  - E-STOP: nhấn Enter. Vì vậy không chạy lệnh qua đường ống (`yes y | ...`): dòng được đưa vào sẽ bị coi là E-STOP.
 - **Kết quả:** `validation-<ngày>.md` (bảng dự đoán so với đo, kết luận cổng theo cả ρ và Nyquist) và `ringout.json`, trong `output_dir`.
 - **Thời gian:** cấu hình mẫu (3 cấu hình G, 21 lần ring-out) chạy khoảng 2 phút.
 

@@ -308,6 +308,7 @@ class TestRingout:
             ("start_offset_db", 0.0, "start_offset_db"),
             ("dwell_s", 0.0, "dwell_s"),
             ("n_worst_subsets", -1, "n_worst_subsets"),
+            ("max_master_db", 12.5, "max_master_db"),
         ],
     )
     def test_unsafe_procedure_settings_are_refused(

@@ -73,6 +73,7 @@ PREDICTION_FREQ_STEP_HZ: Final = 0.25
 SETTLE_S: Final = 1.0
 # Levels are compared to the cap with this tolerance (sums of 0.5 dB steps in floating point).
 _LEVEL_TOLERANCE_DB: Final = 1e-9
+# Zone ids start here so they never equal a lobe id (lobes are numbered from 1).
 _ZONE_ID_BASE: Final = 1_000
 
 
@@ -94,7 +95,7 @@ class RingoutRig(Protocol):
         ...
 
     def set_master_db(self, master_db: float) -> None:
-        """Set CL_Master and unmute it."""
+        """Set CL_Master and unmute it; the level must be set before the unmute."""
         ...
 
     def mute_master(self) -> None:
@@ -213,9 +214,15 @@ def lobe_subsets(
 
 
 def master_levels(rho_db: float, settings: RingoutSettings) -> tuple[float, ...]:
-    """CL_Master levels to try: from ``master* - start_offset`` in steps up to the cap."""
+    """CL_Master levels to try: from ``master* - start_offset`` in steps up to the cap.
+
+    The cap is ``master* + max_overshoot_db`` and never above the absolute ``max_master_db``
+    (a wrong H could put master* anywhere). Empty if even the first level is above that limit.
+    """
     start = rho_db - settings.start_offset_db
-    cap = rho_db + settings.max_overshoot_db
+    cap = min(rho_db + settings.max_overshoot_db, settings.max_master_db)
+    if start > cap:
+        return ()
     n_steps = math.floor((cap - start) / settings.step_db + _LEVEL_TOLERANCE_DB)
     return tuple(start + k * settings.step_db for k in range(n_steps + 1))
 
@@ -259,14 +266,28 @@ def run_ringouts(
                 freqs_hz=h.freqs_hz,
             )
             rho = predict_ring_threshold(g, h, band_hz=settings.band_hz)
+            if math.isinf(rho.master_db):
+                operator.say(
+                    f"Bỏ qua {config.name}, lobe {', '.join(subset)}: không có độ lợi vòng trong "
+                    "băng, vòng không thể hú."
+                )
+                continue
             nyquist = nyquist_ring_threshold(g, h, band_hz=settings.band_hz)
             levels = master_levels(rho.master_db, settings)
+            if not levels:
+                operator.say(
+                    f"Bỏ qua {config.name}, lobe {', '.join(subset)}: master* "
+                    f"{rho.master_db:+.1f} dB cần CL_Master trên giới hạn tuyệt đối "
+                    f"{settings.max_master_db:+.1f} dB. Kiểm tra lại H."
+                )
+                continue
             question = (
                 f"Ring-out {config.name}, lobe {', '.join(subset)}: dự đoán master* = "
                 f"{rho.master_db:+.1f} dB @ {rho.frequency_hz:.0f} Hz (Nyquist "
                 f"{nyquist.master_db:+.1f} dB @ {nyquist.frequency_hz:.0f} Hz). CL_Master từ "
                 f"{levels[0]:+.1f} dB, +{settings.step_db:g} dB mỗi {settings.dwell_s:g} s, "
-                f"không quá {levels[-1]:+.1f} dB. Chạy?"
+                f"không quá {levels[-1]:+.1f} dB (giới hạn tuyệt đối "
+                f"{settings.max_master_db:+.1f} dB). Chạy?"
             )
             if not operator.confirm(question):
                 operator.say("Đã huỷ ring-out, CL_Master vẫn mute.")
@@ -323,6 +344,9 @@ def _ring_out_one(
         current: float | None = None
         for level in levels:
             for step_db in (level,) if current is None else plan_ramp(current, level):
+                # SafetyGuard contract: check the trip before every ramp step.
+                if guard.is_tripped():
+                    raise EmergencyStoppedError(guard.trip_reason or "E-STOP")
                 rig.set_master_db(step_db)
             current = level
             # The first level also holds the detector's baseline.
