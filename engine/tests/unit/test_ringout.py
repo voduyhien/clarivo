@@ -14,6 +14,7 @@ import pytest
 from clarivo.domain.channels import ZoneId
 from clarivo.domain.devices import LobeId
 from clarivo.model.errors import InvalidMatrixError
+from clarivo.model.open_loop import open_loop_zone
 from clarivo.model.ringout import (
     nyquist_ring_threshold,
     predict_ring_threshold,
@@ -41,6 +42,11 @@ def _constant(matrix: object) -> np.ndarray:
     """The same matrix at every frequency."""
     values = np.array(matrix, dtype=np.complex128)
     return np.broadcast_to(values, (FREQS.size, *values.shape))
+
+
+def _off_multiple(value: float, period: float) -> float:
+    """Distance from ``value`` to the nearest multiple of ``period``."""
+    return abs(value - period * round(value / period))
 
 
 def _scalar_loop(gain: float, h_of_f: np.ndarray) -> tuple:  # type: ignore[type-arg]
@@ -110,6 +116,16 @@ class TestLobeSubsets:
         assert ranked[0].master_db == pytest.approx(0.0, abs=ROUNDING_DB)
         assert ranked[-1].master_db == pytest.approx(20.0, abs=ROUNDING_DB)
 
+    def test_a_lobe_without_crosspoints_is_still_named_in_its_subset(self) -> None:
+        # Lobe 2 has every crosspoint at zero: its subsets are silent but keep their names.
+        lobes = LOBES[:2]
+        g = _g(_constant([[0.5, 0.0]]), ZONES[:1], lobes)
+        h = _h(_constant([[1.0], [1.0]]), lobes, ZONES[:1])
+        ranked = rank_lobe_subsets(g, h, band_hz=BAND_HZ)
+        assert [p.open_lobes for p in ranked] == [(lobes[0],), lobes, (lobes[1],)]
+        assert math.isinf(ranked[-1].master_db)
+        assert math.isnan(ranked[-1].frequency_hz)
+
     def test_subset_search_is_bounded(self) -> None:
         many = tuple(LobeId(UUID(int=100 + i)) for i in range(13))
         g = _g(np.zeros((FREQS.size, 1, 13), dtype=np.complex128), ZONES[:1], many)
@@ -125,7 +141,7 @@ class TestNyquist:
         g, h = _scalar_loop(0.5, np.exp(-2j * np.pi * FREQS * 0.010))
         prediction = nyquist_ring_threshold(g, h, band_hz=BAND_HZ)
         assert prediction.master_db == pytest.approx(-20 * math.log10(0.5), abs=1e-6)
-        assert prediction.frequency_hz % 100.0 == pytest.approx(0.0, abs=0.01)
+        assert _off_multiple(prediction.frequency_hz, 100.0) == pytest.approx(0.0, abs=0.01)
 
     def test_phase_aware_threshold_is_never_below_the_rho_threshold(self) -> None:
         # rho is the worst case over phase (MacFarlane & Postlethwaite 1977): the first real
@@ -136,7 +152,9 @@ class TestNyquist:
         rho = predict_ring_threshold(g, h, band_hz=BAND_HZ)
         nyquist = nyquist_ring_threshold(g, h, band_hz=BAND_HZ)
         assert nyquist.master_db >= rho.master_db - ROUNDING_DB
-        # The crossing lies within half a phase period (1 / 2τ = 36.5 Hz) of the peak.
+        # With a single smooth |λ| bump the first crossing lies within half a phase period
+        # (1 / 2τ = 36.5 Hz) of the peak. Not true in general: another, slightly lower bump at
+        # phase 0 can ring first, far from the rho frequency.
         assert abs(nyquist.frequency_hz - rho.frequency_hz) <= 1 / (2 * delay_s) + 1.0
         # At that crossing the loop is real and positive.
         k = round(nyquist.frequency_hz)
@@ -159,10 +177,84 @@ class TestNyquist:
         h_values[:, 1, 1] = 0.8 * np.exp(-2j * np.pi * FREQS * 0.012)
         prediction = nyquist_ring_threshold(g, _h(h_values, lobes, zones), band_hz=BAND_HZ)
         assert prediction.master_db == pytest.approx(-20 * math.log10(0.8), abs=1e-6)
-        assert (prediction.frequency_hz * 0.012) % 1.0 == pytest.approx(0.0, abs=1e-3)
+        assert _off_multiple(prediction.frequency_hz, 1 / 0.012) == pytest.approx(0.0, abs=0.1)
 
 
 def test_a_band_without_frequencies_is_refused() -> None:
     g, h = _scalar_loop(0.5, np.full(FREQS.size, 0.5 + 0j))
     with pytest.raises(InvalidMatrixError, match="no frequency"):
         nyquist_ring_threshold(g, h, band_hz=(5_000.0, 6_000.0))
+
+
+class TestNyquistRobustness:
+    """Cases where eigenvalue tracking alone fails (review of PR 1)."""
+
+    def _crossing_loci(self) -> tuple[np.ndarray, np.ndarray]:
+        # Two loci 0.5·e^{∓jθ(f)} cross the positive real axis in opposite directions at the same
+        # frequencies, where the two eigenvalues coincide: nearest-neighbour tracking swaps them.
+        theta = 2 * np.pi * FREQS * 0.010
+        return 0.5 * np.exp(-1j * theta), 0.5 * np.exp(1j * theta)
+
+    def test_crossing_loci_still_ring(self) -> None:
+        a, b = self._crossing_loci()
+        lobes, zones = LOBES[:2], ZONES[:2]
+        g = _g(np.broadcast_to(np.eye(2, dtype=np.complex128), (FREQS.size, 2, 2)), zones, lobes)
+        h_values = np.zeros((FREQS.size, 2, 2), dtype=np.complex128)
+        h_values[:, 0, 0], h_values[:, 1, 1] = a, b
+        prediction = nyquist_ring_threshold(g, _h(h_values, lobes, zones), band_hz=BAND_HZ)
+        assert prediction.master_db == pytest.approx(-20 * math.log10(0.5), abs=1e-6)
+
+    def test_a_coupled_loop_rings_like_its_eigenvalues(self) -> None:
+        # G = V (a rotation), H = diag(a, b)·Vᵀ: L_z = V·diag(a, b)·Vᵀ is fully coupled (no zero
+        # element) but has the eigenvalues a and b.
+        a, b = self._crossing_loci()
+        angle = math.radians(30.0)
+        v = np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
+        lobes, zones = LOBES[:2], ZONES[:2]
+        g = _g(_constant(v), zones, lobes)
+        diag = np.zeros((FREQS.size, 2, 2), dtype=np.complex128)
+        diag[:, 0, 0], diag[:, 1, 1] = a, b
+        h = _h(diag @ v.T, lobes, zones)
+        assert np.all(np.abs(open_loop_zone(g, h).values) > 0.0)
+        prediction = nyquist_ring_threshold(g, h, band_hz=BAND_HZ)
+        assert prediction.master_db == pytest.approx(-20 * math.log10(0.5), abs=1e-6)
+
+    def test_a_grid_too_coarse_for_the_loop_delay_is_refused(self) -> None:
+        # τ = 34 ms on 7 Hz bins: the phase turns by 2π·0.034·7 = 1.50 rad per bin (> π/4, < π;
+        # a turn beyond π aliases and cannot be detected from the samples).
+        coarse = np.arange(0.0, 2_000.0, 7.0)
+        g = TransferMatrix(
+            freqs_hz=coarse,
+            values=np.full((coarse.size, 1, 1), 0.5, dtype=np.complex128),
+            row_ids=ZONES[:1],
+            column_ids=LOBES[:1],
+        )
+        h = TransferMatrix(
+            freqs_hz=coarse,
+            values=np.exp(-2j * np.pi * coarse * 0.034).reshape(-1, 1, 1),
+            row_ids=LOBES[:1],
+            column_ids=ZONES[:1],
+        )
+        with pytest.raises(InvalidMatrixError, match="too coarse"):
+            nyquist_ring_threshold(g, h, band_hz=BAND_HZ)
+
+    def test_a_crossing_between_bins_is_interpolated(self) -> None:
+        # τ = 10.3 ms puts the crossings at multiples of 97.09 Hz, between the 1 Hz bins. The
+        # chord between two bins understates |λ| by at most cos(Δφ/2), Δφ = 2π·τ·1 Hz = 0.065 rad:
+        # 0.0045 dB.
+        g, h = _scalar_loop(0.5, np.exp(-2j * np.pi * FREQS * 0.0103))
+        prediction = nyquist_ring_threshold(g, h, band_hz=BAND_HZ)
+        assert prediction.master_db == pytest.approx(-20 * math.log10(0.5), abs=0.005)
+        assert _off_multiple(prediction.frequency_hz, 1 / 0.0103) == pytest.approx(0.0, abs=0.05)
+
+
+def test_a_loop_that_never_reaches_the_positive_axis_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A constant -0.5 loop never rings (Nyquist), although rho = 0.5: suspicious for a measured
+    # H, whose delay always turns the phase, so it is logged.
+    g, h = _scalar_loop(0.5, np.full(FREQS.size, -1.0, dtype=np.complex128))
+    with caplog.at_level("WARNING", logger="clarivo.model.ringout"):
+        prediction = nyquist_ring_threshold(g, h, band_hz=BAND_HZ)
+    assert math.isinf(prediction.master_db)
+    assert "never rings" in caplog.text
