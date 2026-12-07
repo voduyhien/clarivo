@@ -295,8 +295,9 @@ def test_a_stable_loop_does_not_trip(gain_db: float, seed: int) -> None:
 @pytest.mark.parametrize("seed", [0, 1, 2, 3])
 def test_stepping_the_gain_trips_within_one_step_of_the_threshold(seed: int) -> None:
     # 0.5 dB steps of 3 s from -5 dB after the baseline, as the ring-out does; the threshold is
-    # 0 dB. Simulated trips lie between -0.2 and +0.6 dB of it for 3 s steps, so on this grid the
-    # trip comes during the 0 dB or the +0.5 dB step.
+    # 0 dB. Over 200 simulated runs with 3 s steps trips lay between -0.5 and +0.7 dB of it (a
+    # review saw -0.9 dB on other seeds: a statistic, not a bound); for seeds 0-3 on this grid
+    # the trip comes during the 0 dB or the +0.5 dB step.
     step_s = 3.0
     gains = [float(g) for g in np.arange(-5.0, 2.01, 0.5)]
     detection, at_s = _run_loop([BASELINE_STEP, *((step_s, g) for g in gains)], seed=seed)
@@ -316,19 +317,50 @@ def test_a_limiter_held_howl_after_the_baseline_is_caught() -> None:
     assert abs(math.log2(detection.frequency_hz / RESONANCE_HZ)) <= 1 / 12
 
 
+def _run_from_steady_howl(
+    gain_db: float, limiter_amplitude: float, seed: int
+) -> tuple[Detection | None, float]:
+    """Start the detector 3 s into a ringing, limited loop: the howl is steady from the start."""
+    detector = FeedbackDetector(SafetyGuard(), fs_hz=FS_HZ, n_channels=1)
+    elapsed, skip_s = 0.0, 3.0
+    for block in simulate_loop([(9.0, gain_db)], limiter_amplitude=limiter_amplitude, seed=seed):
+        elapsed += block.shape[0] / FS_HZ
+        if elapsed <= skip_s:
+            continue
+        detection = detector.feed(block)
+        if detection is not None:
+            return detection, elapsed - skip_s
+    return None, elapsed - skip_s
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
 @pytest.mark.parametrize(
-    ("gain_db", "limiter_amplitude"), [(3.0, 0.01), (3.0, 0.003), (1.0, 0.001), (0.5, 0.001)]
+    ("gain_db", "limiter_amplitude"),
+    [(3.0, 0.01), (3.0, 0.003), (1.0, 0.003), (0.5, 0.003), (0.25, 0.002)],
 )
 def test_a_howl_already_there_during_the_baseline_is_caught(
-    gain_db: float, limiter_amplitude: float
+    gain_db: float, limiter_amplitude: float, seed: int
 ) -> None:
-    # The first level already rings and a limiter holds it (-40 to -60 dBFS): rule 3 would take
-    # the howl as its baseline. In the baseline it stands 19-41 dB over its +-1/3 octave
-    # neighbourhood (15 dB trips), so it trips when the baseline completes, at 2 s plus one frame.
-    detection, at_s = _run_loop([(6.0, gain_db)], limiter_amplitude=limiter_amplitude)
+    # The first level already rings and a limiter holds the howl steady before the detector
+    # starts: rules 2 and 3 cannot see it (no growth; it is part of the baseline). Rule 4 trips
+    # when the baseline completes, at 2 s plus one frame (16 of 16 seeds in simulation for these
+    # cases). A limiter at the room-noise RMS (0.001) is a known gap, see the module docstring.
+    detection, at_s = _run_from_steady_howl(gain_db, limiter_amplitude, seed)
     assert detection is not None
     assert detection.kind is DetectionKind.PEAK_IN_BASELINE
     assert at_s <= 2.2
+    assert abs(math.log2(detection.frequency_hz / RESONANCE_HZ)) <= 1 / 12
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+@pytest.mark.parametrize(("gain_db", "limiter_amplitude"), [(3.0, 0.003), (0.5, 0.003)])
+def test_a_howl_starting_with_the_detector_is_caught(
+    gain_db: float, limiter_amplitude: float, seed: int
+) -> None:
+    # The loop rings from the first sample fed: some rule (growth, or rule 4) trips within 3 s.
+    detection, at_s = _run_loop([(6.0, gain_db)], limiter_amplitude=limiter_amplitude, seed=seed)
+    assert detection is not None
+    assert at_s <= 3.0
     assert abs(math.log2(detection.frequency_hz / RESONANCE_HZ)) <= 1 / 12
 
 

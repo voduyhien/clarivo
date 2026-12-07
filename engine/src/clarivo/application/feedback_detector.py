@@ -30,19 +30,32 @@ Four rules, per channel (``dsp.feedback``); any one trips:
 
 Measured on a simulated loop (``tests/unit/loop_fixtures.py``: 34 ms delay, 1 kHz resonance,
 threshold at 0 dB, -60 dBFS room noise), with the baseline taken at -10 dB and the gain then
-raised in 0.5 dB steps, 60 runs per step length (12 seeds x 5 positions of the threshold within a
-step): the detector trips with the gain between -0.2 and +0.6 dB of the threshold for 3 s
-steps, between -0.3 and +0.9 dB for steps of 2-10 s. Early trips come from the build-up of the
-resonance close to the threshold (rules 2 and 3); late ones from the growth just above it,
-slower than one window can see. Both are well inside the 2 dB gate. In the baseline, the
-resonance stands 2 dB above its neighbourhood at -10 dB and 9 dB at -1 dB; a limiter-held howl
-19-42 dB. ``test_feedback_detector`` pins these.
+raised in 0.5 dB steps of 3 s: over 200 runs (40 seeds x 5 positions of the threshold within a
+step) the detector tripped with the gain between -0.5 and +0.7 dB of the threshold, no run
+missed; an independent review on other seeds saw down to -0.9 dB. These are statistics of one
+simulated loop, not bounds. Early trips come from the build-up of the resonance after a gain
+step close to the threshold (rule 2, occasionally rule 3); late ones from the growth just above
+it, slower than one window can see. Both stay inside the 2 dB gate. Held 14 s at -0.5 dB or
+lower, no run tripped. In the baseline, a stable loop's resonance stands 2 dB above its
+neighbourhood at -10 dB and 9 dB at -1 dB; noise (white, pink, brown, high- or low-passed)
+about 2 dB. ``test_feedback_detector`` pins these.
 
-Known limits: a steady tone that starts after the baseline (a fan, a whistle) trips rule 3,
-which only stops the ring-out. The band median is a global floor, so rule 2 sees high-frequency
-peaks later under pink-ish noise; rule 3 compares each bin with itself and does not have this
-bias. The detector mutes nothing: whoever owns the loop (Tesira ``CL_Master`` over the safety
-TTP connection, or a software loop) must react to the trip.
+Known limits:
+
+- A howl held by a limiter at about the room-noise level (simulated: limiter at the noise RMS,
+  the howl 15-20 dB above the noise in its bin) can be missed by every rule: not by rule 3 (under
+  20 dB), and by rule 4 only when the comb of a loop near unity lifts the whole neighbourhood
+  (4 of 16 seeds missed when the howl predates the detector, 7 of 16 when it builds up during
+  the baseline). Such a howl is harmless to speakers and ears, but the ring-out would report a
+  wrong threshold. The ring-out therefore assumes the zone limiters do not act (B16); with a
+  limiter set at 0.002 or more above the noise RMS rule 4 caught 16 of 16 seeds.
+- A steady tone that starts after the baseline (a fan, a whistle) trips rule 3, and one present
+  during the baseline trips rule 4; both only stop the ring-out.
+- The band median is a global floor, so rule 2 sees high-frequency peaks later under pink-ish
+  noise; rules 3 and 4 compare each bin with itself or its neighbourhood and do not have this
+  bias.
+- The detector mutes nothing: whoever owns the loop (Tesira ``CL_Master`` over the safety TTP
+  connection, or a software loop) must react to the trip.
 
 Threads: ``feed`` does one FFT per hop for all channels (about 1 ms per 1024-sample block at 8
 channels, 6 ms at 64 on a laptop). Running it inside a PortAudio callback holds the GIL for that
@@ -165,7 +178,8 @@ class FeedbackDetectorSettings:
 # 11.7 Hz bins) every 1024 samples (21 ms). Growing peak: 12 dB above the band median, rising
 # by 6 dB or more over 1 s along a line (r >= 0.95). New sustained peak: 20 dB above its 2 s
 # baseline for 2 s. Peak in the baseline: 15 dB over its +-1/3 octave neighbourhood (simulated
-# loop: 9 dB for a stable loop at -1 dB, 19 dB or more for a limiter-held howl; noise 2 dB).
+# loop: 9 dB for a stable loop at -1 dB, noise 2 dB; a limiter-held howl is caught unless held
+# at about the room-noise level, see "Known limits").
 # Ceiling -20 dBFS on every microphone channel; a loud event in the room can trip it, which only
 # stops the ring-out (the safe direction).
 DEFAULT_DETECTOR_SETTINGS: Final = FeedbackDetectorSettings(
