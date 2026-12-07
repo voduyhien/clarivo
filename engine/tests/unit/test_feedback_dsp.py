@@ -10,7 +10,13 @@ import numpy as np
 import pytest
 
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
-from clarivo.dsp.feedback import frame_spectra_db, growth_fit, peak_frequency_hz
+from clarivo.dsp.feedback import (
+    frame_levels_db,
+    frame_spectra_db,
+    growth_fit,
+    hann_window,
+    peak_frequency_hz,
+)
 
 FS_HZ = 48_000.0
 N_FFT = 4_096
@@ -26,7 +32,9 @@ def _sine(freq_hz: float, amplitude: float, seconds: float) -> np.ndarray:
 def test_a_sine_on_a_bin_centre_reads_its_peak_level() -> None:
     # Amplitude-calibrated window sum: a sine of amplitude 0.5 reads 20·log10(0.5) = -6.02 dBFS
     # exactly on its bin (no scalloping loss on a bin centre).
-    spectra = frame_spectra_db(_sine(85 * BIN_HZ, 0.5, 0.5), fs_hz=FS_HZ, n_fft=N_FFT, hop=HOP)
+    spectra = frame_spectra_db(
+        _sine(85 * BIN_HZ, 0.5, 0.5), fs_hz=FS_HZ, n_fft=N_FFT, hop_samples=HOP
+    )
     assert spectra.levels_db.shape[1] == N_FFT // 2 + 1
     np.testing.assert_allclose(spectra.levels_db[:, 85], 20 * math.log10(0.5), atol=1e-6)
     assert spectra.freqs_hz[85] == pytest.approx(85 * BIN_HZ)
@@ -40,7 +48,7 @@ def test_peak_frequency_is_interpolated_between_bins() -> None:
     # (J. O. Smith, "Spectral Audio Signal Processing", 2011, "Quadratic Interpolation of
     # Spectral Peaks"); 0.1 bin = 1.2 Hz keeps a 2x margin.
     freq = 1_003.0
-    spectra = frame_spectra_db(_sine(freq, 0.1, 0.2), fs_hz=FS_HZ, n_fft=N_FFT, hop=HOP)
+    spectra = frame_spectra_db(_sine(freq, 0.1, 0.2), fs_hz=FS_HZ, n_fft=N_FFT, hop_samples=HOP)
     frame = spectra.levels_db[0]
     k = int(np.argmax(frame))
     assert peak_frequency_hz(frame, k, spectra.freqs_hz) == pytest.approx(freq, abs=0.1 * BIN_HZ)
@@ -76,12 +84,22 @@ def test_a_flat_level_has_no_growth() -> None:
 
 def test_invalid_inputs_are_refused() -> None:
     with pytest.raises(InvalidSignalError):
-        frame_spectra_db(np.zeros(100), fs_hz=FS_HZ, n_fft=N_FFT, hop=HOP)
-    with pytest.raises(InvalidParameterError, match="hop"):
-        frame_spectra_db(np.zeros(N_FFT), fs_hz=FS_HZ, n_fft=N_FFT, hop=0)
+        frame_spectra_db(np.zeros(100), fs_hz=FS_HZ, n_fft=N_FFT, hop_samples=HOP)
+    with pytest.raises(InvalidParameterError, match="hop_samples"):
+        frame_spectra_db(np.zeros(N_FFT), fs_hz=FS_HZ, n_fft=N_FFT, hop_samples=0)
     with pytest.raises(InvalidParameterError, match="n_fft"):
-        frame_spectra_db(np.zeros(N_FFT), fs_hz=FS_HZ, n_fft=1, hop=HOP)
+        frame_spectra_db(np.zeros(N_FFT), fs_hz=FS_HZ, n_fft=1, hop_samples=HOP)
     with pytest.raises(InvalidParameterError, match="frames"):
         growth_fit(np.array([-40.0]), frame_period_s=0.02)
     with pytest.raises(InvalidParameterError, match="frame_period_s"):
         growth_fit(np.array([-40.0, -39.0]), frame_period_s=0.0)
+
+
+def test_several_channels_are_analysed_at_once() -> None:
+    frames = np.stack([_sine(85 * BIN_HZ, 0.5, N_FFT / FS_HZ), np.zeros(N_FFT)], axis=1)
+    levels = frame_levels_db(frames, hann_window(N_FFT))
+    assert levels.shape == (2, N_FFT // 2 + 1)
+    assert levels[0, 85] == pytest.approx(20 * math.log10(0.5), abs=1e-6)
+    assert np.all(levels[1] < -200.0)  # silence floor
+    with pytest.raises(InvalidSignalError, match="shape"):
+        frame_levels_db(frames[:100], hann_window(N_FFT))

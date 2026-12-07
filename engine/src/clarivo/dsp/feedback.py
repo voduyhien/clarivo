@@ -24,6 +24,7 @@ _SILENT_LEVEL: Final = 1e-12
 _MIN_FRAMES_FOR_FIT: Final = 2
 _MIN_N_FFT: Final = 2
 _ONE_SIDED: Final = 2.0
+_FRAME_NDIM: Final = 2
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -42,44 +43,79 @@ class FrameSpectra:
     frame_period_s: float
 
 
+def hann_window(n_fft: int) -> NDArray[np.float64]:
+    """Periodic Hann window of ``n_fft`` samples (exact on bin centres), read-only.
+
+    Raises:
+        InvalidParameterError: If ``n_fft < 2``.
+    """
+    if n_fft < _MIN_N_FFT:
+        msg = f"n_fft must be >= {_MIN_N_FFT}, got {n_fft}"
+        raise InvalidParameterError(msg)
+    return read_only(np.hanning(n_fft + 1)[:-1])
+
+
+def frame_levels_db(
+    frames: NDArray[np.float64], window: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Peak-calibrated levels of one frame of several channels.
+
+    Args:
+        frames: Shape ``(n_fft, n_channels)``.
+        window: ``hann_window(n_fft)``.
+
+    Returns:
+        Shape ``(n_channels, n_fft // 2 + 1)`` in dBFS: a sine of amplitude A on a bin centre
+        reads ``20·log10 A``.
+
+    Raises:
+        InvalidSignalError: If the frame length does not match the window.
+    """
+    if frames.ndim != _FRAME_NDIM or frames.shape[0] != window.size:
+        msg = f"frames must have shape ({window.size}, n_channels), got {frames.shape}"
+        raise InvalidSignalError(msg)
+    spectrum = np.fft.rfft(frames * window[:, None], axis=0)
+    magnitude = np.abs(spectrum).T * (_ONE_SIDED / float(np.sum(window)))
+    levels: NDArray[np.float64] = _DB_PER_DECADE_AMPLITUDE * np.log10(
+        np.maximum(magnitude, _SILENT_LEVEL)
+    )
+    return levels
+
+
 def frame_spectra_db(
-    signal: NDArray[np.float64], *, fs_hz: float, n_fft: int, hop: int
+    signal: NDArray[np.float64], *, fs_hz: float, n_fft: int, hop_samples: int
 ) -> FrameSpectra:
     """Hann-windowed short-time spectra, amplitude-calibrated to the peak of a sine.
 
-    Frames start at sample ``k·hop`` and are complete (a trailing partial frame is dropped).
+    Frames start at sample ``k·hop_samples`` and are complete (a trailing partial frame is
+    dropped).
 
     Args:
         signal: Mono signal, at least ``n_fft`` samples.
         fs_hz: Sample rate.
         n_fft: Frame and FFT length.
-        hop: Samples between frame starts, ``1 <= hop``.
+        hop_samples: Samples between frame starts, ``>= 1``.
 
     Raises:
         InvalidSignalError: If the signal is shorter than one frame, not 1-D or not finite.
-        InvalidParameterError: If ``fs_hz``, ``n_fft`` or ``hop`` is invalid.
+        InvalidParameterError: If ``fs_hz``, ``n_fft`` or ``hop_samples`` is invalid.
     """
     require_valid_sample_rate(fs_hz)
-    if n_fft < _MIN_N_FFT:
-        msg = f"n_fft must be >= {_MIN_N_FFT}, got {n_fft}"
-        raise InvalidParameterError(msg)
-    if hop < 1:
-        msg = f"hop must be >= 1, got {hop}"
+    window = hann_window(n_fft)
+    if hop_samples < 1:
+        msg = f"hop_samples must be >= 1, got {hop_samples}"
         raise InvalidParameterError(msg)
     require_finite_1d(signal, "signal")
     if signal.size < n_fft:
         msg = f"signal has {signal.size} samples, fewer than one frame of {n_fft}"
         raise InvalidSignalError(msg)
-    window = np.hanning(n_fft + 1)[:-1]  # periodic Hann, exact on bin centres
-    n_frames = 1 + (signal.size - n_fft) // hop
-    starts = np.arange(n_frames) * hop
-    frames = signal[starts[:, None] + np.arange(n_fft)[None, :]] * window
-    magnitude = np.abs(np.fft.rfft(frames, axis=1)) * (_ONE_SIDED / float(np.sum(window)))
-    levels = _DB_PER_DECADE_AMPLITUDE * np.log10(np.maximum(magnitude, _SILENT_LEVEL))
+    n_frames = 1 + (signal.size - n_fft) // hop_samples
+    starts = np.arange(n_frames) * hop_samples
+    frames = signal[starts[None, :] + np.arange(n_fft)[:, None]]  # (n_fft, n_frames)
     return FrameSpectra(
         freqs_hz=read_only(np.fft.rfftfreq(n_fft, d=1.0 / fs_hz)),
-        levels_db=read_only(levels),
-        frame_period_s=hop / fs_hz,
+        levels_db=read_only(frame_levels_db(frames, window)),
+        frame_period_s=hop_samples / fs_hz,
     )
 
 
