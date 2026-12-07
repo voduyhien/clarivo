@@ -28,6 +28,9 @@ SAFE_STATE_STEPS = {
         "IntelliMix (AGC, NR, automix) tắt/bypass trên mọi lobe."
     ),
     "measure-g": "Mute CL_Master, rồi mute CL_GTestTap và cho CL_GTestIn chọn lại lobe.",
+    "ringout": (
+        "Mute CL_Master. Trước khi mở lại, lùi CL_Master về master* - 10 dB (task 1.5, Q7)."
+    ),
 }
 
 

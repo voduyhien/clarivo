@@ -2,7 +2,8 @@
 
 Run from ``spike/``. Commands: ``measure-h`` (H and S at the M23, every zone),
 ``measure-g`` (electrical G test path), ``survey`` (MXA920 survey, task 1.4) and
-``survey-report --dir <survey directory>`` (rebuild a survey's report from its files, no sound).
+``survey-report --dir <survey directory>`` (rebuild a survey's report from its files, no sound)
+and ``ringout`` (task 1.5; simulated loop only until the TTP commands are VERIFIED).
 ``--simulate`` replaces the DVS by the simulated bench, so the whole flow can be tried without
 hardware.
 """
@@ -16,13 +17,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
+import numpy as np
+
 from bench.config import BenchConfig, ConfigError, load_config
 from bench.console import ConsoleOperator, Operator, safe_state_banner
 from bench.devices import DuplexDevice, EmergencyStoppedError
 from bench.dvs_io import DvsDevice
+from bench.loop_sim import SimulatedLoop
 from bench.measure_g import g_report, measure_g
 from bench.measure_h import measure_h
 from bench.report import h_report
+from bench.ringout import PREDICTION_FREQ_STEP_HZ, h_matrix, run_ringouts
+from bench.ringout_report import ringout_report, save_results
 from bench.runs_io import SurveyFilesError, load_survey
 from bench.simulate import DEMO_SURVEY_CONDITIONS, RoomCondition, SimulatedBench
 from bench.survey import run_survey
@@ -46,7 +52,9 @@ def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> 
         operator: The person at the bench (default: this terminal); tests pass a scripted one.
     """
     parser = argparse.ArgumentParser(prog="bench", description="Phase 1 bench measurements")
-    parser.add_argument("command", choices=["measure-h", "measure-g", "survey", "survey-report"])
+    parser.add_argument(
+        "command", choices=["measure-h", "measure-g", "survey", "survey-report", "ringout"]
+    )
     parser.add_argument("--config", type=Path, help="bench TOML file (measuring commands)")
     parser.add_argument("--dir", type=Path, help="survey directory (survey-report)")
     parser.add_argument("--simulate", action="store_true", help="use the simulated bench")
@@ -70,6 +78,16 @@ def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> 
     started = datetime.now().astimezone()
     suffix = "-sim" if args.simulate else ""
     out_dir = config.output_dir / f"{started:%Y%m%d-%H%M%S}-{args.command}{suffix}"
+    if args.command == "ringout":
+        return _ringout(
+            config,
+            simulate=args.simulate,
+            seed=args.seed,
+            operator=operator,
+            guard=guard,
+            out_dir=out_dir,
+            started=started,
+        )
     device: DuplexDevice = (
         SimulatedBench(
             config,
@@ -107,12 +125,62 @@ def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> 
         guard.trip(f"error: {exc!r}")
         operator.say(safe_state_banner(args.command, reason=f"LỖI: {exc}"))
         raise
+    return _finish(report, path=out_dir / "report.md", operator=operator)
+
+
+def _finish(report: str | None, *, path: Path, operator: Operator) -> int:
+    """Write and show the report; EXIT_ABORTED if there is none (the operator declined)."""
     if report is None:
         return EXIT_ABORTED
-    (out_dir / "report.md").write_text(report, encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(report, encoding="utf-8")
     operator.say(report)
-    operator.say(f"Dữ liệu và báo cáo: {out_dir}")
+    operator.say(f"Dữ liệu và báo cáo: {path.parent}")
     return EXIT_OK
+
+
+def _ringout(
+    config: BenchConfig,
+    *,
+    simulate: bool,
+    seed: int,
+    operator: Operator,
+    guard: SafetyGuard,
+    out_dir: Path,
+    started: datetime,
+) -> int:
+    """Ring out the simulated loop (task 1.5) and write ``validation-<date>.md``."""
+    if not simulate:
+        operator.say(
+            "ringout trên Tesira thật cần các lệnh TTP nhóm A và G đã VERIFIED và kết nối TTP an "
+            "toàn (task 1.5). Hiện chỉ chạy được với --simulate."
+        )
+        return EXIT_ABORTED
+    if config.ringout is None:
+        operator.say("Cấu hình không có mục [ringout].")
+        return EXIT_ABORTED
+    settings = config.ringout
+    rig = SimulatedLoop.from_config(config, common_latency_ms=settings.common_latency_ms, seed=seed)
+    lobes = tuple(lobe.name for lobe in config.lobes)
+    low, high = settings.band_hz
+    freqs = np.arange(low, high + PREDICTION_FREQ_STEP_HZ, PREDICTION_FREQ_STEP_HZ)
+    h = h_matrix(rig.room_response(freqs), freqs_hz=freqs, lobes=lobes, zones=config.zones)
+    try:
+        results = run_ringouts(
+            settings, h=h, lobes=lobes, zones=config.zones, rig=rig, operator=operator, guard=guard
+        )
+    except (EmergencyStoppedError, KeyboardInterrupt):
+        guard.trip("E-STOP or Ctrl+C")
+        operator.say(safe_state_banner("ringout", reason="E-STOP"))
+        return EXIT_ESTOP
+    if not results:
+        return EXIT_ABORTED
+    save_results(results, out_dir=out_dir)
+    return _finish(
+        ringout_report(results, started=started, simulated=True),
+        path=out_dir / f"validation-{started:%Y%m%d}.md",
+        operator=operator,
+    )
 
 
 def _demo_conditions(config: BenchConfig) -> dict[str, RoomCondition]:
