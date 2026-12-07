@@ -131,5 +131,31 @@ uv run --project ../engine python -m bench survey --config bench.local.toml
   (343 m/s ở 20 °C).
 - **Lệnh `measure-g`** không dùng được, vì không có đường thử G qua Tesira.
 
+### Ring-out trên Scarlett (task 1.5): `ringout --scarlett`
+
+```bash
+uv run --project ../engine python -m bench ringout --config bench.local.toml --scarlett
+```
+
+- **Vòng hồi tiếp chạy trong phần mềm:** mic L1 → G → CL_Master → Output 1 → loa → phòng → L1. PC tự tính từng block, nên trip hoặc E-STOP làm loa im ở block kế tiếp (10,7 ms), không cần Tesira.
+- Đây là âm thanh thật, nhưng **không** phải bằng chứng cho cổng Phase 1 (ADR-0002: không có MXA920 và Tesira).
+- **Cách nối:** giống `measure-h` ở trên, bắt buộc có loopback (Output 2 → Line In 3). Cấu hình phải có đúng một zone. Mục `[ringout]` có sẵn trong `bench.scarlett.example.toml`: ba cấu hình G, delay điểm giao 0, 5 và 12 ms, để kiểm cả tần số hú lẫn mức.
+- **Trình tự:**
+  1. Mở stream một lần cho cả buổi.
+  2. Hỏi `[y/N]`, rồi phát sweep `n_repeats` lần với CL_Master mute, để đo H và trễ khứ hồi trong cùng stream. Các lần đo được lưu như `measure-h`.
+  3. Dự đoán ρ và Nyquist, với `common_latency_ms` = trễ khứ hồi vừa đo. Giá trị trong file cấu hình bị bỏ qua.
+  4. Ring-out từng cấu hình, giống `--simulate`.
+- **An toàn:**
+  - Trong callback:
+    - mức ra vượt trần zone (−12 dBFS) thì trip, không cắt ngọn;
+    - thiết bị báo lỗi (overflow, underflow) khi vòng đang mở thì trip;
+    - bộ dò chậm hơn 0,25 s so với âm thanh thì trip;
+    - stream không trả block trong 1 s thì trip.
+  - Sau khi trip, vòng chỉ mở lại khi ring-out đặt CL_Master lần mới.
+  - **Mức âm ra loa do núm Monitor và volume loa quyết định:** giữ nguyên như lúc chỉnh `measure-h`, đủ nhỏ để tiếng hú ở −20 dBFS tại mic (trần của bộ dò) vẫn chịu được.
+  - Ngồi cạnh, tay sẵn ở núm Monitor. E-STOP: nhấn Enter.
+- **Kết quả:** `validation-<ngày>.md` (ghi trễ khứ hồi), `ringout.json` và các file `Z1_run<k>` trong `output_dir/<ngày-giờ>-ringout-scarlett/`.
+- **Băng dò:** `band_hz = [100, 12000]`, tránh ù điện 50 Hz (Q3 chờ anh chốt). Nếu tiếng ù 100/150 Hz làm bộ dò từ chối nền ("đỉnh có sẵn trong nền"), tắt nguồn gây ù hoặc nâng mép dưới.
+
 Phần toán dùng lại nằm trong `engine/src/clarivo/dsp/` (`bands`, `quality`, `sweep`, `transfer`, `delay`) và `model/` (`dsp_matrix`, `open_loop`), có test. `spike/bench`
 chỉ điều phối và có test riêng: `make spike`, nằm trong `make check`.
