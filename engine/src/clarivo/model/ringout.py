@@ -17,6 +17,9 @@ G is linear in the master gain, so raising ``CL_Master`` by ``m`` dB raises ever
   ``τ``) from the rho peak. The loop is assumed open-loop stable (FIR paths, no gain ``> 1``
   inside G's own feedback), true for a measured H and a Tesira matrix.
 
+PENDING-DECISION(task-1.5, Q2): which prediction the Phase 1 gate compares with the measured
+ring-out; proposed: rho for the level, the phase-aware crossing for the frequency.
+
 Lobe subsets (decision 1.2-N1): with several channels, every lobe open is not the worst case,
 so ``rank_lobe_subsets`` evaluates every non-empty subset of open lobes.
 """
