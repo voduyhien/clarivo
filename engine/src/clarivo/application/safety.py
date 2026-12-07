@@ -1,8 +1,9 @@
 """Minimal SafetyGuard: per-output level ceilings, gain ramps and a thread-safe E-STOP.
 
 Phase 1 task 1.0 (ADR-0016, review 0.1 decision A1). Pure, synchronous logic with no ports and no
-I/O: it authorises levels and plans ramps, it never emits sound itself. Phase 2.3 adds the
-feedback detector and the integration with ports.
+I/O: it authorises levels and plans ramps, it never emits sound itself. The minimal feedback
+detector (task 1.5) lives in ``feedback_detector`` and trips this guard; Phase 2.3 adds the
+integration with ports.
 
 Levels are **peak** dBFS of the digital stimulus sent from the PC (DVS). The guard does not see
 the gain stages after that point (Tesira ``CL_MeasRouter``, ``CL_SpkLevel``, amplifiers), so these
