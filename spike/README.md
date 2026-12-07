@@ -49,8 +49,8 @@ uv run --project ../engine python -m bench measure-g --config bench.local.toml  
   - Trễ có dấu: kênh tới trước loopback (đỉnh IR nằm trong đoạn pre-ringing) có trễ âm. File npz đo trước 2026-12-07
     lưu trễ không dấu: kênh tới trước loopback ở đó có trễ gần bằng độ dài IR (vài giây).
   - Kênh có PNR < 20 dB ở mọi lần đo được báo "không có tín hiệu"; báo cáo không in trễ và độ lặp của kênh đó (chỉ là nhiễu).
-  - PNR < 60 dB được cảnh báo nền ồn cao: độ lặp kém lúc đó thường do ồn, không phải do hệ thống. Ngưỡng 60 dB là mục tiêu
-    làm việc của buổi chạy thử, chưa phải quyết định.
+  - PNR < 60 dB được cảnh báo nền ồn cao: độ lặp kém lúc đó thường do ồn, không phải do hệ thống. Ngưỡng 60 dB do anh Hiển
+    chốt ngày 2026-12-07 (Q9 trong `docs/decisions/2026-12-04-task-1.3-open-questions.md`).
   Dữ liệu nằm ngoài repo. Anh chọn báo cáo nào đưa vào `docs/bench/`.
 
 Giới hạn đã biết của phân tích:

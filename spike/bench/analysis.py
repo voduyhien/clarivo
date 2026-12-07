@@ -52,8 +52,8 @@ CLIP_WARNING_DBFS: Final = -1.0
 # 5 s sweep; empty inputs on the Scarlett bench gave 12-13 dB (2026-12-06). 20 dB keeps 6 dB
 # above that; the noisiest real measurement that day still had 43 dB.
 NO_SIGNAL_PNR_DB: Final = 20.0
-# Below this PNR the report warns of a high noise floor. Working target of the dry run
-# (spike/README.md), not yet a decision: Hiển to confirm the figure for the Phase 1 bench.
+# Below this PNR the report warns of a high noise floor. Decided by Hiển on 2026-12-07
+# (docs/decisions/2026-12-04-task-1.3-open-questions.md, Q9).
 PNR_TARGET_DB: Final = 60.0
 # A run whose recording peak exceeds the median of the other runs by more than this, at the same
 # stimulus level, is reported as a possible noise event. On an unchanged path the peaks agree
