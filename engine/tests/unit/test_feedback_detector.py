@@ -9,6 +9,7 @@ known rate, steady or bursting tones) and a simulated feedback loop with a known
 import dataclasses
 import math
 import threading
+from typing import Final
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from clarivo.application.feedback_detector import (
     Detection,
     DetectionKind,
     FeedbackDetector,
+    FeedbackDetectorSettings,
 )
 
 FS_HZ = 48_000.0
@@ -37,10 +39,21 @@ def _tone(seconds: float, freq_hz: float, level_db: np.ndarray | float) -> np.nd
     return 10 ** (np.asarray(level_db) / 20) * np.sin(2 * np.pi * freq_hz * t)
 
 
-def _run(signal: np.ndarray, block: int = BLOCK) -> tuple[Detection | None, SafetyGuard, float]:
+# Rule 4 (peak in the baseline) switched off, to test rules 2 and 3 on tones that are already
+# there while the baseline is taken.
+WITHOUT_BASELINE_CHECK: Final = dataclasses.replace(
+    DEFAULT_DETECTOR_SETTINGS, baseline_max_prominence_db=1_000.0
+)
+
+
+def _run(
+    signal: np.ndarray,
+    block: int = BLOCK,
+    settings: FeedbackDetectorSettings = DEFAULT_DETECTOR_SETTINGS,
+) -> tuple[Detection | None, SafetyGuard, float]:
     """Feed the signal block by block; return the detection, the guard and its time in s."""
     guard = SafetyGuard()
-    detector = FeedbackDetector(guard, fs_hz=FS_HZ, n_channels=signal.shape[1])
+    detector = FeedbackDetector(guard, fs_hz=FS_HZ, n_channels=signal.shape[1], settings=settings)
     for start in range(0, signal.shape[0], block):
         detection = detector.feed(signal[start : start + block])
         if detection is not None:
@@ -54,11 +67,23 @@ def test_a_quiet_room_does_not_trip() -> None:
     assert not guard.is_tripped()
 
 
-def test_a_steady_hum_does_not_trip() -> None:
+def test_a_steady_hum_does_not_trip_the_growth_rules() -> None:
     # Prominent (40 dB above the noise) but not growing.
     signal = _noise(4.0)
     signal[:, 0] += _tone(4.0, 100.0, -40.0)
-    assert _run(signal)[0] is None
+    assert _run(signal, settings=WITHOUT_BASELINE_CHECK)[0] is None
+
+
+def test_a_steady_hum_in_the_baseline_stops_the_ring_out() -> None:
+    # The same hum trips rule 4 when the baseline completes: a tone already there cannot be told
+    # from a howl held by a limiter (safe side; the documented price of rule 4).
+    signal = _noise(4.0)
+    signal[:, 0] += _tone(4.0, 100.0, -40.0)
+    detection, _, at_s = _run(signal)
+    assert detection is not None
+    assert detection.kind is DetectionKind.PEAK_IN_BASELINE
+    assert detection.frequency_hz == pytest.approx(100.0, abs=0.5 * FS_HZ / 4_096)
+    assert at_s <= 2.2
 
 
 def test_speech_like_bursts_do_not_trip() -> None:
@@ -68,7 +93,7 @@ def test_speech_like_bursts_do_not_trip() -> None:
     gate = (np.sin(2 * np.pi * 4.0 * t) > 0).astype(float)
     signal = _noise(4.0)
     signal[:, 1] += gate * _tone(4.0, 800.0, -35.0)
-    assert _run(signal)[0] is None
+    assert _run(signal, settings=WITHOUT_BASELINE_CHECK)[0] is None
 
 
 def test_a_level_step_does_not_trip() -> None:
@@ -78,7 +103,7 @@ def test_a_level_step_does_not_trip() -> None:
     level = np.where(t < 2.0, -45.0, -35.0)
     signal = _noise(4.0)
     signal[:, 0] += _tone(4.0, 1_200.0, level)
-    assert _run(signal)[0] is None
+    assert _run(signal, settings=WITHOUT_BASELINE_CHECK)[0] is None
 
 
 def test_growing_feedback_trips_at_its_frequency() -> None:
@@ -164,6 +189,7 @@ def test_wrong_block_shape_is_refused() -> None:
         ({"baseline_s": 0.0}, "baseline"),
         ({"new_peak_rise_db": 0.0}, "new_peak"),
         ({"sustain_s": 0.0}, "sustain"),
+        ({"baseline_max_prominence_db": 0.0}, "baseline_max_prominence"),
     ],
 )
 def test_invalid_settings_are_refused(change: dict[str, object], match: str) -> None:
@@ -186,6 +212,13 @@ def test_invalid_rate_or_channel_count_is_refused() -> None:
         FeedbackDetector(SafetyGuard(), fs_hz=FS_HZ, n_channels=0)
     with pytest.raises(ValueError, match="fs_hz"):
         FeedbackDetector(SafetyGuard(), fs_hz=math.nan, n_channels=1)
+
+
+def test_a_band_without_enough_bins_is_refused() -> None:
+    # 50-55 Hz holds no bin centre on 11.7 Hz bins (46.9 and 58.6 Hz).
+    narrow = dataclasses.replace(DEFAULT_DETECTOR_SETTINGS, band_hz=(50.0, 55.0))
+    with pytest.raises(ValueError, match="FFT bins"):
+        FeedbackDetector(SafetyGuard(), fs_hz=FS_HZ, n_channels=1, settings=narrow)
 
 
 def test_an_empty_block_is_accepted() -> None:
@@ -233,11 +266,13 @@ def test_a_howl_held_steady_by_a_limiter_is_caught() -> None:
     assert 5.0 <= at_s <= 5.3  # 3 s onset + 2 s sustain + up to one frame and one block
 
 
-def _run_loop(steps: list[tuple[float, float]], seed: int = 0) -> tuple[Detection | None, float]:
+def _run_loop(
+    steps: list[tuple[float, float]], *, limiter_amplitude: float | None = None, seed: int = 0
+) -> tuple[Detection | None, float]:
     guard = SafetyGuard()
     detector = FeedbackDetector(guard, fs_hz=FS_HZ, n_channels=1)
     elapsed = 0.0
-    for block in simulate_loop(steps, seed=seed):
+    for block in simulate_loop(steps, limiter_amplitude=limiter_amplitude, seed=seed):
         elapsed += block.shape[0] / FS_HZ
         detection = detector.feed(block)
         if detection is not None:
@@ -245,21 +280,59 @@ def _run_loop(steps: list[tuple[float, float]], seed: int = 0) -> tuple[Detectio
     return None, elapsed
 
 
-@pytest.mark.parametrize("gain_db", [-3.0, -1.0, -0.2])
-def test_a_stable_loop_does_not_trip(gain_db: float) -> None:
-    # Measured on the simulated loop: the resonance stands 10-13 dB over its baseline at -1 dB
-    # and 17-20 dB at -0.2 dB, under the 20 dB of the sustained-peak rule.
-    assert _run_loop([(14.0, gain_db)])[0] is None
+# The ring-out takes its baseline 10 dB under the prediction; the tests below do the same.
+BASELINE_STEP: Final = (4.0, -10.0)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+@pytest.mark.parametrize("gain_db", [-3.0, -1.0, -0.5])
+def test_a_stable_loop_does_not_trip(gain_db: float, seed: int) -> None:
+    # Measured on the simulated loop (60 runs per step length, see the module docstring): no trip
+    # while the gain stays 0.5 dB or more under the threshold, even held for 14 s.
+    assert _run_loop([BASELINE_STEP, (14.0, gain_db)], seed=seed)[0] is None
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2, 3])
 def test_stepping_the_gain_trips_within_one_step_of_the_threshold(seed: int) -> None:
-    # 0.5 dB steps of 3 s from -5 dB, as the ring-out does; the threshold is 0 dB. The trip comes
-    # during the 0 dB or the +0.5 dB step: the measured threshold is within one step.
+    # 0.5 dB steps of 3 s from -5 dB after the baseline, as the ring-out does; the threshold is
+    # 0 dB. Simulated trips lie between -0.2 and +0.6 dB of it for 3 s steps, so on this grid the
+    # trip comes during the 0 dB or the +0.5 dB step.
     step_s = 3.0
     gains = [float(g) for g in np.arange(-5.0, 2.01, 0.5)]
-    detection, at_s = _run_loop([(step_s, g) for g in gains], seed=seed)
+    detection, at_s = _run_loop([BASELINE_STEP, *((step_s, g) for g in gains)], seed=seed)
     assert detection is not None
-    assert gains[int(at_s // step_s)] in (0.0, 0.5)
+    assert gains[int((at_s - BASELINE_STEP[0]) // step_s)] in (0.0, 0.5)
     # It rings at a phase crossing near the resonance: within 1/12 octave (the gate tolerance).
     assert abs(math.log2(detection.frequency_hz / RESONANCE_HZ)) <= 1 / 12
+
+
+def test_a_limiter_held_howl_after_the_baseline_is_caught() -> None:
+    # A jump to +6 dB: the howl is clamped by the limiter (-50 dBFS) within a fraction of a second,
+    # too fast for the 1 s growth fit, then held. Rule 3 catches it after its 2 s sustain time.
+    detection, at_s = _run_loop([BASELINE_STEP, (6.0, 6.0)], limiter_amplitude=0.003)
+    assert detection is not None
+    assert detection.kind is DetectionKind.NEW_SUSTAINED_PEAK
+    assert at_s - BASELINE_STEP[0] < 3.0  # 2 s sustain + build-up + one frame
+    assert abs(math.log2(detection.frequency_hz / RESONANCE_HZ)) <= 1 / 12
+
+
+@pytest.mark.parametrize(
+    ("gain_db", "limiter_amplitude"), [(3.0, 0.01), (3.0, 0.003), (1.0, 0.001), (0.5, 0.001)]
+)
+def test_a_howl_already_there_during_the_baseline_is_caught(
+    gain_db: float, limiter_amplitude: float
+) -> None:
+    # The first level already rings and a limiter holds it (-40 to -60 dBFS): rule 3 would take
+    # the howl as its baseline. In the baseline it stands 19-41 dB over its +-1/3 octave
+    # neighbourhood (15 dB trips), so it trips when the baseline completes, at 2 s plus one frame.
+    detection, at_s = _run_loop([(6.0, gain_db)], limiter_amplitude=limiter_amplitude)
+    assert detection is not None
+    assert detection.kind is DetectionKind.PEAK_IN_BASELINE
+    assert at_s <= 2.2
+    assert abs(math.log2(detection.frequency_hz / RESONANCE_HZ)) <= 1 / 12
+
+
+def test_a_stable_loop_close_to_threshold_during_the_baseline_does_not_trip() -> None:
+    # Taken at -1 dB the baseline's resonance stands 9 dB over its neighbourhood, under 15 dB.
+    detection, _ = _run_loop([(2.5, -1.0)])
+    assert detection is None

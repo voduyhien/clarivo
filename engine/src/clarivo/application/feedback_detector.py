@@ -4,7 +4,7 @@ Part of the SafetyGuard duties (CLAUDE.md §6); runs on the recorded blocks and 
 ``SafetyGuard.trip()`` (ADR-0016). It is fed the microphone channels (M23 and lobes) block by
 block, from one thread (see "Threads" below).
 
-Three rules, per channel (``dsp.feedback``); any one trips:
+Four rules, per channel (``dsp.feedback``); any one trips:
 
 1. **Ceiling:** any sample at or above ``ceiling_dbfs``, or any non-finite sample, trips at once.
 2. **Growing peak:** in the latest frame a local maximum inside ``band_hz`` stands at least
@@ -14,16 +14,29 @@ Three rules, per channel (``dsp.feedback``); any one trips:
    at least ``min_correlation``. Feedback above threshold grows exponentially, a line in dB.
 3. **New sustained peak:** a bin (with its neighbours) stays at least ``new_peak_rise_db`` above
    its own level in the baseline for ``sustain_s``. The baseline is the mean level of each bin
-   over the first ``baseline_s`` fed, so the loop must be well below threshold then (the
-   ring-out starts 10 dB under the prediction). This catches what rule 2 misses: a growth slower
-   than ``min_rise_db`` per window, and a howl held steady by a zone limiter below the ceiling.
+   over the first ``baseline_s`` fed. This catches what rule 2 misses: a growth slower than
+   ``min_rise_db`` per window, and a howl held steady by a zone limiter below the ceiling. It is
+   the inter-frame persistence criterion of feedback suppressors (T. van Waterschoot and
+   M. Moonen, "Fifty years of acoustic feedback control", Proc. IEEE 99(2), 2011, §V-A).
+4. **Peak in the baseline:** when the baseline is complete, a bin standing at least
+   ``baseline_max_prominence_db`` above the median of its own +-1/3 octave neighbourhood (the
+   Hann main lobe, +-2 bins, left out) trips.
+   Rule 3 is blind to a howl that is already there while the baseline is taken (a prediction
+   more than 10 dB wrong, so the ring-out's first level already rings and a limiter holds it):
+   that howl is part of the baseline. The loop is therefore expected well below threshold during
+   the baseline (the ring-out starts 10 dB under the prediction), and this rule refuses a
+   baseline that is not. A steady tone in the room (a fan whine, mains hum at 50/100 Hz) trips it
+   too: the safe side, but the ring-out cannot start until the tone is gone or out of the band.
 
 Measured on a simulated loop (``tests/unit/loop_fixtures.py``: 34 ms delay, 1 kHz resonance,
-threshold at 0 dB, -60 dBFS room noise): a stable loop's resonance stands 10-13 dB above the
-baseline at -1 dB and 17-20 dB at -0.2 dB, so rule 3 does not trip below about -0.2 dB. Rule 2
-can trip while the loop is still stable within about 0.1 dB of the threshold, on the build-up
-of the resonance after a gain step. Both biases are on the safe side and well inside the 2 dB
-gate; ``test_feedback_detector`` pins them.
+threshold at 0 dB, -60 dBFS room noise), with the baseline taken at -10 dB and the gain then
+raised in 0.5 dB steps, 60 runs per step length (12 seeds x 5 positions of the threshold within a
+step): the detector trips with the gain between -0.2 and +0.6 dB of the threshold for 3 s
+steps, between -0.3 and +0.9 dB for steps of 2-10 s. Early trips come from the build-up of the
+resonance close to the threshold (rules 2 and 3); late ones from the growth just above it,
+slower than one window can see. Both are well inside the 2 dB gate. In the baseline, the
+resonance stands 2 dB above its neighbourhood at -10 dB and 9 dB at -1 dB; a limiter-held howl
+19-42 dB. ``test_feedback_detector`` pins these.
 
 Known limits: a steady tone that starts after the baseline (a fan, a whistle) trips rule 3,
 which only stops the ring-out. The band median is a global floor, so rule 2 sees high-frequency
@@ -64,6 +77,7 @@ class DetectionKind(Enum):
 
     GROWING_PEAK = "growing peak"
     NEW_SUSTAINED_PEAK = "new sustained peak"
+    PEAK_IN_BASELINE = "peak in the baseline"
     LEVEL_CEILING = "level ceiling"
     NON_FINITE = "non-finite sample"
 
@@ -105,6 +119,8 @@ class FeedbackDetectorSettings:
         baseline_s: New sustained peak: time at the start that sets each bin's baseline.
         new_peak_rise_db: New sustained peak: level above the bin's baseline.
         sustain_s: New sustained peak: time it must stay there.
+        baseline_max_prominence_db: Peak in the baseline: level above the median of the bin's
+            +-1/3 octave neighbourhood that trips.
     """
 
     n_fft: int
@@ -119,6 +135,7 @@ class FeedbackDetectorSettings:
     baseline_s: float
     new_peak_rise_db: float
     sustain_s: float
+    baseline_max_prominence_db: float
 
     def __post_init__(self) -> None:
         checks = [
@@ -137,6 +154,7 @@ class FeedbackDetectorSettings:
             (self.baseline_s > 0.0, "baseline_s must be > 0"),
             (self.new_peak_rise_db > 0.0, "new_peak_rise_db must be > 0"),
             (self.sustain_s > 0.0, "sustain_s must be > 0"),
+            (self.baseline_max_prominence_db > 0.0, "baseline_max_prominence_db must be > 0"),
         ]
         for ok, msg in checks:
             if not ok:
@@ -146,9 +164,10 @@ class FeedbackDetectorSettings:
 # PENDING-DECISION(task-1.5, Q3): detector parameters. 4096-sample frames (85 ms at 48 kHz,
 # 11.7 Hz bins) every 1024 samples (21 ms). Growing peak: 12 dB above the band median, rising
 # by 6 dB or more over 1 s along a line (r >= 0.95). New sustained peak: 20 dB above its 2 s
-# baseline for 2 s (from the simulated loop: a stable loop stays under that down to about
-# -0.2 dB from the threshold). Ceiling -20 dBFS on every microphone channel; a loud event in the
-# room can trip it, which only stops the ring-out (the safe direction).
+# baseline for 2 s. Peak in the baseline: 15 dB over its +-1/3 octave neighbourhood (simulated
+# loop: 9 dB for a stable loop at -1 dB, 19 dB or more for a limiter-held howl; noise 2 dB).
+# Ceiling -20 dBFS on every microphone channel; a loud event in the room can trip it, which only
+# stops the ring-out (the safe direction).
 DEFAULT_DETECTOR_SETTINGS: Final = FeedbackDetectorSettings(
     n_fft=4_096,
     hop_samples=1_024,
@@ -162,11 +181,26 @@ DEFAULT_DETECTOR_SETTINGS: Final = FeedbackDetectorSettings(
     baseline_s=2.0,
     new_peak_rise_db=20.0,
     sustain_s=2.0,
+    baseline_max_prominence_db=15.0,
 )
 
 
-def _frames_in(seconds: float, frame_period_s: float) -> int:
-    return max(1, round(seconds / frame_period_s))
+# Half-width of the neighbourhood a baseline bin is compared with (rule 4): wide enough that a
+# narrow howl does not raise its own median, narrow enough that the slope of pink-ish room noise
+# (3 dB per octave) moves the median by at most 1 dB.
+_NEIGHBOURHOOD_HALF_OCTAVES: Final = 1 / 3
+# Bins on each side of the peak left out of its neighbourhood: the Hann main lobe is 4 bins wide
+# (+-2 bins), so a tone's own leakage would otherwise raise the median it is compared with.
+_MAIN_LOBE_HALF_BINS: Final = 2
+# Fewest bins in the neighbourhood on each side beyond the main lobe, so a low-frequency bin is
+# still compared with some noise.
+_MIN_NEIGHBOURHOOD_BINS: Final = 2
+# Fewest FFT bins the detection band must hold (a peak and its two neighbours).
+_MIN_BAND_BINS: Final = 3
+
+
+def _frames_in(duration_s: float, frame_period_s: float) -> int:
+    return max(1, round(duration_s / frame_period_s))
 
 
 class FeedbackDetector:
@@ -186,8 +220,9 @@ class FeedbackDetector:
         """Create a detector with an empty history and no baseline yet.
 
         Raises:
-            InvalidDetectorInputError: If the sample rate or channel count is invalid, or the
-                growth window holds fewer than three frames.
+            InvalidDetectorInputError: If the sample rate or channel count is invalid, the
+                growth window holds fewer than three frames, or the band fewer than three FFT
+                bins.
         """
         if not (math.isfinite(fs_hz) and fs_hz > 0.0) or n_channels < 1:
             msg = f"need fs_hz > 0 and n_channels >= 1, got {fs_hz!r}, {n_channels}"
@@ -205,6 +240,12 @@ class FeedbackDetector:
         freqs = np.fft.rfftfreq(settings.n_fft, d=1.0 / fs_hz)
         self._freqs_hz = freqs
         self._band = np.flatnonzero((freqs >= settings.band_hz[0]) & (freqs <= settings.band_hz[1]))
+        if self._band.size < _MIN_BAND_BINS:
+            msg = (
+                f"band {settings.band_hz} Hz holds {self._band.size} FFT bins of "
+                f"{fs_hz / settings.n_fft:.1f} Hz, need at least {_MIN_BAND_BINS}"
+            )
+            raise InvalidDetectorInputError(msg)
         n_bins = freqs.size
         self._pending = np.zeros((0, n_channels))
         # Ring buffer of the last n_window frames: (n_window, n_channels, n_bins).
@@ -225,7 +266,7 @@ class FeedbackDetector:
 
     @property
     def baseline_ready(self) -> bool:
-        """True once ``baseline_s`` has been fed and the new-sustained-peak rule is active."""
+        """True once ``baseline_s`` has been fed and checked (rule 4); rule 3 is then active."""
         return self._baseline_count >= self._n_baseline
 
     def feed(self, block: NDArray[np.float64]) -> Detection | None:
@@ -278,6 +319,10 @@ class FeedbackDetector:
         if not self.baseline_ready:
             self._baseline_sum += levels
             self._baseline_count += 1
+            if self._baseline_count == self._n_baseline:
+                detection = self._check_baseline()
+                if detection is not None:
+                    return detection
         else:
             detection = self._check_new_peak(levels)
             if detection is not None:
@@ -310,6 +355,44 @@ class FeedbackDetector:
             frequency_hz=peak_frequency_hz(levels[channel], k, self._freqs_hz),
             growth_db_per_s=math.nan,
             level_dbfs=float(levels[channel, k]),
+        )
+
+    def _check_baseline(self) -> Detection | None:
+        baseline = self._baseline_sum / self._baseline_count
+        freqs = self._freqs_hz
+        ratio = 2.0**_NEIGHBOURHOOD_HALF_OCTAVES
+        low = np.searchsorted(freqs, freqs[self._band] / ratio, side="left")
+        high = np.searchsorted(freqs, freqs[self._band] * ratio, side="right")
+        reach = _MAIN_LOBE_HALF_BINS + _MIN_NEIGHBOURHOOD_BINS
+        low = np.minimum(low, self._band - reach).clip(0)
+        high = np.maximum(high, self._band + reach + 1)
+        medians = np.stack(
+            [
+                np.median(
+                    np.concatenate(
+                        [
+                            baseline[:, lo : max(k - _MAIN_LOBE_HALF_BINS, lo)],
+                            baseline[:, k + _MAIN_LOBE_HALF_BINS + 1 : hi],
+                        ],
+                        axis=1,
+                    ),
+                    axis=1,
+                )
+                for k, lo, hi in zip(self._band, low, high, strict=True)
+            ],
+            axis=1,
+        )
+        prominence = baseline[:, self._band] - medians
+        channel, index = np.unravel_index(int(np.argmax(prominence)), prominence.shape)
+        if float(prominence[channel, index]) < self._settings.baseline_max_prominence_db:
+            return None
+        k = self._local_peak(baseline[channel], int(self._band[index]))
+        return Detection(
+            kind=DetectionKind.PEAK_IN_BASELINE,
+            channel=int(channel),
+            frequency_hz=peak_frequency_hz(baseline[channel], k, freqs),
+            growth_db_per_s=math.nan,
+            level_dbfs=float(baseline[channel, k]),
         )
 
     @staticmethod
@@ -362,6 +445,12 @@ class FeedbackDetector:
                 f"feedback detector: channel {detection.channel} at "
                 f"{detection.level_dbfs:.1f} dBFS, above the {self._settings.ceiling_dbfs:g} "
                 "dBFS ceiling"
+            )
+        elif detection.kind is DetectionKind.PEAK_IN_BASELINE:
+            reason = (
+                f"feedback detector: channel {detection.channel}, "
+                f"{detection.frequency_hz:.0f} Hz already stands out while the baseline is "
+                "taken; the loop may be ringing already"
             )
         elif detection.kind is DetectionKind.NEW_SUSTAINED_PEAK:
             reason = (
