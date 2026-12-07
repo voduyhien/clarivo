@@ -148,6 +148,15 @@ class RoomStream:
                 self.callback(indata, outdata, block, None, next(RoomStream.status, ""))
                 self.outputs.append(outdata.copy())
                 history = np.concatenate([history[block:], outdata[:, RoomStream.output]])
+            # Once stopped, render one more block, as a real device plays out what it is given
+            # after the stop: the tests check that this block, rendered after the session
+            # muted the loop, is silent (a block already in flight at the trip may not be).
+            outdata = np.full((block, self.n_out), 9.0, dtype=np.float32)
+            indata = np.zeros((block, self.n_in), dtype=np.float32)
+            if RoomStream.bad_input:
+                indata = indata[:, :-1]
+            self.callback(indata, outdata, block, None, "")
+            self.outputs.append(outdata.copy())
         except (CallbackStop, CallbackAbort) as exc:
             self.error = exc
 

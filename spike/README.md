@@ -157,7 +157,7 @@ uv run --project ../engine python -m bench ringout --config bench.local.toml --s
     - stream không trả block trong 1 s thì trip.
   - Sau khi đo xong H, thiết bị báo lỗi bất kỳ lúc nào cũng làm trip, kể cả khi vòng đang mute, vì lỗi đó có thể làm lệch trễ khứ hồi.
   - Sau khi trip, vòng chỉ mở lại khi ring-out đặt CL_Master lần mới.
-  - CL_Master không vượt **+7 dB** (trần đầu ra −12 dBFS, trừ trần mic −20 dBFS của bộ dò, trừ 1 dB), và điểm giao không vượt 0 dB. Nhờ vậy tiếng hú làm bộ dò trip (ghi được ngưỡng) trước khi trần đầu ra dừng cả buổi.
+  - CL_Master không vượt **+7 dB** với một lobe (trần đầu ra −12 dBFS, trừ trần mic −20 dBFS của bộ dò, trừ 1 dB; mỗi lần gấp đôi số lobe trừ thêm 6 dB), và điểm giao không vượt 0 dB. Nhờ vậy tiếng hú làm bộ dò trip (ghi được ngưỡng) trước khi trần đầu ra dừng cả buổi.
   - **Mức âm ra loa do núm Monitor và volume loa quyết định:** giữ nguyên như lúc chỉnh `measure-h`, đủ nhỏ để tiếng hú ở −20 dBFS tại mic (trần của bộ dò) vẫn chịu được.
   - Ngồi cạnh, tay sẵn ở núm Monitor. E-STOP: nhấn Enter.
 - **Kết quả:** `validation-<ngày>.md` (ghi trễ khứ hồi), `ringout.json` và các file `Z1_run<k>` trong `output_dir/<ngày-giờ>-ringout-scarlett/`. Nếu buổi đo dừng giữa chừng (E-STOP, lỗi), các lần ring-out đã xong vẫn được lưu, kèm lý do dừng.

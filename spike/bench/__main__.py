@@ -330,7 +330,9 @@ def _scarlett_session(
     settings = dataclasses.replace(
         ringout,
         common_latency_ms=0.0,
-        max_master_db=min(ringout.max_master_db, scarlett_max_master_db(guard)),
+        max_master_db=min(
+            ringout.max_master_db, scarlett_max_master_db(guard, n_lobes=len(config.lobes))
+        ),
     )
     low, high = settings.band_hz
     band = (measured.freqs_hz >= low) & (measured.freqs_hz <= high)

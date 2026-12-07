@@ -195,7 +195,11 @@ def test_ring_outs_done_before_an_estop_are_saved_and_reported(tmp_path: Path) -
 def test_the_master_limit_keeps_the_detector_ceiling_first(tmp_path: Path) -> None:
     # Output ceiling -12 dBFS, detector ceiling -20 dBFS, 1 dB margin: +7 dB, under the +12 dB
     # of the configuration.
-    assert scarlett_loop.scarlett_max_master_db(SafetyGuard()) == pytest.approx(7.0)
+    assert scarlett_loop.scarlett_max_master_db(SafetyGuard(), n_lobes=1) == pytest.approx(7.0)
+    # Two coherent lobes add 6.02 dB at the output.
+    assert scarlett_loop.scarlett_max_master_db(SafetyGuard(), n_lobes=2) == pytest.approx(
+        7.0 - 20 * math.log10(2)
+    )
     operator = ScriptedOperator(answers=[True, False])
     main(
         ["ringout", "--config", str(_config_file(tmp_path, configs=TWO_CONFIGS)), "--scarlett"],

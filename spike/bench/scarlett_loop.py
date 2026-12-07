@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import collections
 import enum
+import math
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -381,17 +382,24 @@ _WHOLE_SAMPLE_TOLERANCE: Final = 1e-6
 
 # Margin between the microphone level at which the detector trips (its ceiling) and the output
 # ceiling, so a howl trips the detector, which records a ring, before the output ceiling, which
-# only stops the session. The output is the lobe signal times CL_Master times a crosspoint of at
-# most 0 dB (apply_crosspoints refuses more), so CL_Master <= output ceiling - detector ceiling
-# - 1 dB keeps the output under its ceiling while the microphone is under the detector's.
+# only stops the session. The output is the sum over the lobes of the lobe signal times CL_Master
+# times a crosspoint of at most 0 dB (apply_crosspoints refuses more); N coherent lobes add
+# 20·log10 N dB. So CL_Master <= output ceiling - detector ceiling - 20·log10 N - 1 dB keeps
+# the output under its ceiling while every microphone is under the detector's.
 CEILING_ORDER_MARGIN_DB: Final = 1.0
 
 
-def scarlett_max_master_db(guard: SafetyGuard) -> float:
-    """Highest CL_Master of the Scarlett loop: the detector's ceiling must trip first."""
+def scarlett_max_master_db(guard: SafetyGuard, *, n_lobes: int) -> float:
+    """Highest CL_Master of the Scarlett loop: the detector's ceiling must trip first.
+
+    Args:
+        guard: Session guard (output ceiling).
+        n_lobes: Lobes that feed the loop, >= 1.
+    """
     return (
         guard.ceilings.ceiling_dbfs(OutputPath.ZONE_STIMULUS)
         - DEFAULT_DETECTOR_SETTINGS.ceiling_dbfs
+        - _DB_PER_AMPLITUDE_DECADE * math.log10(n_lobes)
         - CEILING_ORDER_MARGIN_DB
     )
 
