@@ -53,11 +53,12 @@ _DB_PER_DECADE_AMPLITUDE: Final = 20.0
 # Largest turn of an eigenvalue's phase between neighbouring bins that the crossing search
 # accepts at the loop's peak |λ|. A linear chord between two bins understates |λ| by at most
 # cos(Δφ/2): 0.69 dB at π/4, 0.0045 dB for a 10 ms loop on 1 Hz bins. The check scales with
-# |λ|: near a notch the phase turns fast but the locus is far inside the circle and cannot
-# set the threshold, so a chord sag |λ|·(1 - cos(Δφ/2)) up to rho_max·(1 - cos(π/8)) is
-# accepted. A turn beyond π aliases and cannot be seen at all; a measured H, windowed at
-# ≥ 2 x RT60, has bins of 1/window and a phase step of 2π·τ/window, under π/4 for any loop
-# delay τ < window/8.
+# |λ|: near a notch the phase turns fast but the locus is far inside the circle, so a chord
+# sag |λ|·(1 - cos(Δφ/2)) up to rho_max·(1 - cos(π/8)) is accepted. A small, fast-turning
+# locus can still set the threshold when the dominant one never reaches the positive axis;
+# its chord error is then at most that sag relative to rho_max. A turn beyond π aliases and
+# cannot be seen at all; a measured H, windowed at ≥ 2 x RT60, has bins of 1/window and a
+# phase step of 2π·τ/window, under π/4 for any loop delay τ < window/8.
 MAX_PHASE_STEP_RAD: Final = math.pi / 4
 
 _logger = logging.getLogger(__name__)
