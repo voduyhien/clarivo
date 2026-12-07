@@ -57,9 +57,10 @@ NO_SIGNAL_PNR_DB: Final = 20.0
 PNR_TARGET_DB: Final = 60.0
 # A run whose recording peak exceeds the median of the other runs by more than this, at the same
 # stimulus level, is reported as a possible noise event. On an unchanged path the peaks agree
-# within 0.1 dB (bench, 2026-12-07: -19.5, -19.5 dBFS); a noise event adds more than 3 dB to the
-# peak only if it is about as loud as the sweep itself. A heuristic: quieter events go unseen,
-# and a real change of the path (e.g. a body in the way) can raise or lower the peak too.
+# within 0.1 dB (bench, 2026-12-07: -19.5, -19.5 dBFS). To raise the peak by 3 dB, a noise event
+# must reach about -7.7 dB re the sweep peak if it coincides with it in time and sign
+# (1 + 0.41 = 10^(3/20)), or about +3 dB if it happens at another moment. A heuristic: quieter
+# events go unseen, and a real change of the path (e.g. a body in the way) moves the peak too.
 NOISE_EVENT_RISE_DB: Final = 3.0
 # A run's peak can only stand out against at least one other run.
 _MIN_RUNS_TO_COMPARE: Final = 2
@@ -131,7 +132,9 @@ def signed_delay_s(linear_ir: NDArray[np.float64], time_zero_sample: int, fs_hz:
         fs_hz: Sample rate.
 
     Returns:
-        Delay in seconds; negative if the channel arrives before the loopback.
+        Delay in seconds; negative if the channel arrives before the loopback. Valid while the
+        peak lies more than the sinc half-width (64 samples) inside ``linear_ir``: its two ends
+        are not neighbours in time, but ``estimate_delay_samples`` wraps its window around them.
     """
     return estimate_delay_s(linear_ir, fs_hz) - time_zero_sample / fs_hz
 
@@ -182,8 +185,10 @@ def analyse_run(
         ),
         pnr_db=np.array(
             [
-                ir_peak_to_noise_db(full_ir[:n_linear, k], fs_hz=fs, noise_window_s=noise_window_s)
-                for k in range(ir.shape[1])
+                # On linear_ir, so a channel ahead of the loopback keeps its peak (pre-ringing
+                # window); the noise window is still the end of the causal part.
+                ir_peak_to_noise_db(linear_ir[:, k], fs_hz=fs, noise_window_s=noise_window_s)
+                for k in range(linear_ir.shape[1])
             ]
         ),
         peak_dbfs=peak_dbfs(recording),

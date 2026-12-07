@@ -73,11 +73,12 @@ def _zone_section(zone: ZoneResult, *, band_hz: tuple[float, float]) -> list[str
     for k, name in enumerate(zone.runs[0].channel_names):
         peak = float(np.max(peaks[:, k + 1]))
         pnr_min = float(np.min(pnr[:, k]))
-        if pnr_min < NO_SIGNAL_PNR_DB:
+        # No signal only if no run has one: a single noisy run does not mean a wiring fault.
+        if float(np.max(pnr[:, k])) < NO_SIGNAL_PNR_DB:
             # The IR is noise: its peak, hence delay and spread, mean nothing.
             delay = spread_delay = third = narrow = _NO_FIGURE
             warnings.append(
-                f"- ⚠️ {name}: không có tín hiệu (PNR min {pnr_min:.1f} dB < "
+                f"- ⚠️ {name}: không có tín hiệu (PNR max {np.max(pnr[:, k]):.1f} dB < "
                 f"{NO_SIGNAL_PNR_DB:g} dB). Kiểm dây, nguồn 48 V, gain, định tuyến."
             )
         else:
@@ -89,7 +90,7 @@ def _zone_section(zone: ZoneResult, *, band_hz: tuple[float, float]) -> list[str
             if pnr_min < PNR_TARGET_DB:
                 warnings.append(
                     f"- ⚠️ {name}: PNR min {pnr_min:.1f} dB < {PNR_TARGET_DB:g} dB, nền ồn cao. "
-                    "Độ lặp có thể do ồn, không phải do hệ thống: kiểm nguồn ồn rồi đo lại."
+                    "Độ lặp kém có thể do ồn, không phải do hệ thống: kiểm nguồn ồn rồi đo lại."
                 )
             warnings += _noise_event_warnings(name, peaks[:, k + 1])
         lines.append(

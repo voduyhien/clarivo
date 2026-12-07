@@ -32,7 +32,7 @@ from uuid import UUID
 import numpy as np
 from numpy.typing import NDArray
 
-from bench.analysis import NOISE_EVENT_RISE_DB, peak_rise_db
+from bench.analysis import NO_SIGNAL_PNR_DB, NOISE_EVENT_RISE_DB, peak_rise_db
 from bench.config import SurveyScenario
 from bench.measure_h import ZoneResult
 from clarivo.domain.channels import ZoneId
@@ -93,6 +93,8 @@ class NoiseEvent:
     """A run whose recording peak stands out from the other runs (possible noise event).
 
     Attributes:
+        lobe: Lobe name.
+        zone: Zone name.
         run: Run number, from 1.
         rise_db: Peak minus the median peak of the other runs (``analysis.peak_rise_db``).
     """
@@ -352,10 +354,12 @@ def _summarise(
 
 def _noise_events(runs: ScenarioRuns) -> tuple[NoiseEvent, ...]:
     rise = peak_rise_db(runs.peak_dbfs)  # (n_runs, n_lobes, n_zones)
+    # A path without signal in any run is an empty input: its peaks are noise, as in measure-h.
+    has_signal = np.max(runs.pnr_db, axis=0) >= NO_SIGNAL_PNR_DB
     return tuple(
         NoiseEvent(lobe=lobe, zone=zone, run=k + 1, rise_db=float(rise[k, i, j]))
         for i, lobe in enumerate(runs.lobes)
         for j, zone in enumerate(runs.zones)
         for k in range(rise.shape[0])
-        if rise[k, i, j] > NOISE_EVENT_RISE_DB
+        if has_signal[i, j] and rise[k, i, j] > NOISE_EVENT_RISE_DB
     )

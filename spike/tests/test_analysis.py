@@ -77,3 +77,22 @@ def test_peak_rise_works_per_column_and_needs_two_runs() -> None:
     peaks = np.array([[-10.0, -20.0], [-14.0, -20.0]])
     np.testing.assert_allclose(peak_rise_db(peaks), [[4.0, 0.0], [-4.0, 0.0]])
     np.testing.assert_array_equal(peak_rise_db(np.array([[-10.0, -20.0]])), [[0.0, 0.0]])
+
+
+def test_pnr_does_not_depend_on_the_sign_of_the_delay() -> None:
+    # A channel 1 ms ahead of the loopback peaks in the pre-ringing window; its PNR must use that
+    # peak. Same noise in both cases: deconvolution is linear, so the noise IR is identical, and
+    # an integer shift keeps the peak value. Only the regularisation tail inside the noise window
+    # moves (by 96 samples), so the two PNRs agree closely; 0.5 dB is far below the 43 dB that a
+    # causal-only peak search lost here.
+    sweep = ExponentialSweep(f_start_hz=20.0, f_end_hz=20_000.0, duration_s=1.0, fs_hz=48_000.0)
+    noise = np.random.default_rng(7).normal(0.0, 1e-4, 96_000)
+    pnr = {}
+    for offset in (48, -48):
+        played, recording = _shifted_recording((200, 200 + offset))
+        recording[:, 1] += noise
+        run = analyse_run(
+            recording, played=played, channel_names=("A",), sweep=sweep, noise_window_s=0.1
+        )
+        pnr[offset] = float(run.pnr_db[0])
+    assert pnr[-48] == pytest.approx(pnr[48], abs=0.5)

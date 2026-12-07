@@ -274,12 +274,15 @@ def test_report_rebuilt_from_the_files_equals_the_live_report(tmp_path: Path) ->
         out_dir=tmp_path,
         started=STARTED,
     )
-    live = survey_report(
-        analyse_survey([scenario_runs(r.scenario, r.zones) for r in results], band_hz=BAND_HZ),
-        started=STARTED,
-    )
+    live_runs = [scenario_runs(r.scenario, r.zones) for r in results]
+    live = survey_report(analyse_survey(live_runs, band_hz=BAND_HZ), started=STARTED)
     stored = load_survey(tmp_path)
     assert stored.started == STARTED
+    # The sim has no noise events, so equal reports alone would not catch a column shift.
+    for live_run, stored_run in zip(live_runs, stored.runs, strict=True):
+        np.testing.assert_array_equal(live_run.peak_dbfs, stored_run.peak_dbfs)
+        assert live_run.peak_dbfs.shape == (2, 4, 2)  # runs x lobes x zones
+        assert np.all(live_run.peak_dbfs > -60.0)  # lobes, not the loopback or M23 columns
     rebuilt = survey_report(
         analyse_survey(stored.runs, band_hz=stored.report_band_hz), started=stored.started
     )
@@ -407,3 +410,21 @@ def test_a_file_without_peak_is_refused(tmp_path: Path) -> None:
     np.savez(path, **arrays)
     with pytest.raises(SurveyFilesError, match="peak_dbfs"):
         load_survey(survey_dir)
+
+
+def test_a_lobe_without_signal_has_no_noise_events(tmp_path: Path) -> None:
+    # An empty input: its IR is noise, so its recording peak says nothing about noise events
+    # (same gate as the measure-h report).
+    survey_dir = _stored_survey(tmp_path)
+    for run in (1, 2):
+        path = survey_dir / "ref" / f"Z1_run{run}.npz"
+        with np.load(path) as data:
+            names = list(data["channel_names"])
+            pnr = data["pnr_db"].copy()
+            peaks = data["peak_dbfs"].copy()
+        pnr[names.index("L2")] = 13.0
+        peaks[1 + names.index("L2")] = -101.0 if run == 1 else -95.0
+        _rewrite(path, pnr_db=pnr, peak_dbfs=peaks)
+    stored = load_survey(survey_dir)
+    analysis = analyse_survey(stored.runs, band_hz=stored.report_band_hz)
+    assert _by_name(analysis, "ref").noise_events == ()
