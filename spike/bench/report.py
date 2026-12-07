@@ -73,7 +73,8 @@ def _zone_section(zone: ZoneResult, *, band_hz: tuple[float, float]) -> list[str
                 f"{NO_SIGNAL_PNR_DB:g} dB). Kiểm dây, nguồn 48 V, gain, định tuyến."
             )
         else:
-            delay = f"{np.mean(delays[:, k]) * _MS_PER_S:.3f}"
+            # Rounding first, then adding 0.0, turns -0.0 into 0.0 so "-0.000" is never printed.
+            delay = f"{round(float(np.mean(delays[:, k])) * _MS_PER_S, 3) + 0.0:.3f}"
             spread_delay = f"{np.ptp(delays[:, k]) * _US_PER_S:.1f}"
             third = f"{spread.third_octave_max_db[k]:.2f} / {spread.third_octave_p95_db[k]:.2f}"
             narrow = f"{spread.narrow_max_db[k]:.2f} / {spread.narrow_p95_db[k]:.2f}"

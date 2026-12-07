@@ -59,3 +59,10 @@ def test_clean_run_has_no_warnings(tmp_path: Path) -> None:
     report = _report(tmp_path, _run(pnr_db=(68.0, 68.0, 66.0), peak_dbfs=(-40, -9, -9, -9)))
     assert "⚠️" not in report
     assert "| L1 | 2.575 |" in report
+
+
+def test_tiny_negative_delay_prints_without_a_minus_sign(tmp_path: Path) -> None:
+    # The cable test (2026-12-07) gave a delay of a few ns below zero, printed as "-0.000".
+    run = _run(pnr_db=(68.0, 68.0, 66.0), peak_dbfs=(-40, -9, -9, -9))
+    run.delay_s[1] = -2e-9
+    assert "| L1 | 0.000 |" in _report(tmp_path, run)
