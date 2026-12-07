@@ -57,8 +57,10 @@ _DB_PER_DECADE_AMPLITUDE: Final = 20.0
 # sag |λ|·(1 - cos(Δφ/2)) up to rho_max·(1 - cos(π/8)) is accepted. A small, fast-turning
 # locus can still set the threshold when the dominant one never reaches the positive axis;
 # its chord error is then at most that sag relative to rho_max. A turn beyond π aliases and
-# cannot be seen at all; a measured H, windowed at ≥ 2 x RT60, has bins of 1/window and a
-# phase step of 2π·τ/window, under π/4 for any loop delay τ < window/8.
+# cannot be seen at all. A pure delay τ on bins of 1/window turns by 2π·τ/window, but a
+# reverberant H also turns quickly around its peaks: on the window's own grid an eigenvalue
+# can turn by nearly π between bins (seen on a simulated 0.25 s room on 1 Hz bins). Compute H
+# from the zero-padded IR on a grid about 4 times finer (task 1.5 spike: 0.25 Hz).
 MAX_PHASE_STEP_RAD: Final = math.pi / 4
 
 _logger = logging.getLogger(__name__)
