@@ -55,6 +55,14 @@ NO_SIGNAL_PNR_DB: Final = 20.0
 # Below this PNR the report warns of a high noise floor. Working target of the dry run
 # (spike/README.md), not yet a decision: Hiển to confirm the figure for the Phase 1 bench.
 PNR_TARGET_DB: Final = 60.0
+# A run whose recording peak exceeds the median of the other runs by more than this, at the same
+# stimulus level, is reported as a possible noise event. On an unchanged path the peaks agree
+# within 0.1 dB (bench, 2026-12-07: -19.5, -19.5 dBFS); a noise event adds more than 3 dB to the
+# peak only if it is about as loud as the sweep itself. A heuristic: quieter events go unseen,
+# and a real change of the path (e.g. a body in the way) can raise or lower the peak too.
+NOISE_EVENT_RISE_DB: Final = 3.0
+# A run's peak can only stand out against at least one other run.
+_MIN_RUNS_TO_COMPARE: Final = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +189,25 @@ def analyse_run(
         peak_dbfs=peak_dbfs(recording),
         loopback_delay_s=estimate_delay_s(loopback_ir[:, 0], fs),
     )
+
+
+def peak_rise_db(peaks_dbfs: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Recording peak of each run minus the median peak of the other runs.
+
+    Args:
+        peaks_dbfs: Peaks per run along axis 0 (any further axes are independent channels).
+
+    Returns:
+        Same shape; zeros when there are fewer than two runs.
+    """
+    n_runs = peaks_dbfs.shape[0]
+    rise = np.zeros_like(peaks_dbfs, dtype=np.float64)
+    if n_runs < _MIN_RUNS_TO_COMPARE:
+        return rise
+    for k in range(n_runs):
+        others = np.delete(peaks_dbfs, k, axis=0)
+        rise[k] = peaks_dbfs[k] - np.median(others, axis=0)
+    return rise
 
 
 @dataclass(frozen=True, slots=True)

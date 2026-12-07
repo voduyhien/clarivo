@@ -68,7 +68,9 @@ uv run --project ../engine python -m bench survey-report --dir ~/ClarivoBench/<n
 - `level_offset_db` chỉ được ≤ 0. Mức sau khi cộng offset vẫn được SafetyGuard kiểm khi đọc file.
 - Kết quả: `survey.json`, một thư mục con cho mỗi kịch bản (WAV và npz như `measure-h`, npz có thêm `pnr_db`, `peak_dbfs`), và
   `report.md`.
-- Báo cáo gồm độ lặp, |ΔH| so với tham chiếu, Δ biên với G đều và ngân sách bất định đề xuất. Cách đọc báo cáo:
+- Báo cáo gồm độ lặp, |ΔH| so với tham chiếu, Δ biên với G đều và ngân sách bất định đề xuất, cùng các lần đo nghi có
+  tiếng động (đỉnh bản ghi cao hơn trung vị các lần khác > 3 dB dù mức phát như nhau; `measure-h` cũng cảnh báo như vậy).
+  Đây chỉ là cảnh báo: số liệu không bị loại. Cách đọc báo cáo:
   `docs/bench/mxa920-findings.md`.
 - Với `--simulate`, phòng giả lập có sẵn thay đổi minh hoạ cho `intellimix_on`, `people_walking` và `door_open`
   (`DEMO_SURVEY_CONDITIONS`). Các thay đổi này là bịa để minh hoạ, **không phải** số đo.

@@ -7,8 +7,16 @@ from datetime import datetime
 from typing import Final
 
 import numpy as np
+from numpy.typing import NDArray
 
-from bench.analysis import CLIP_WARNING_DBFS, NO_SIGNAL_PNR_DB, PNR_TARGET_DB, repeatability
+from bench.analysis import (
+    CLIP_WARNING_DBFS,
+    NO_SIGNAL_PNR_DB,
+    NOISE_EVENT_RISE_DB,
+    PNR_TARGET_DB,
+    peak_rise_db,
+    repeatability,
+)
 from bench.config import BenchConfig
 from bench.measure_h import ZoneResult
 
@@ -83,6 +91,7 @@ def _zone_section(zone: ZoneResult, *, band_hz: tuple[float, float]) -> list[str
                     f"- ⚠️ {name}: PNR min {pnr_min:.1f} dB < {PNR_TARGET_DB:g} dB, nền ồn cao. "
                     "Độ lặp có thể do ồn, không phải do hệ thống: kiểm nguồn ồn rồi đo lại."
                 )
+            warnings += _noise_event_warnings(name, peaks[:, k + 1])
         lines.append(
             f"| {name} | {delay} | {spread_delay} | {pnr_min:.1f} | {peak:.1f} "
             f"| {third} | {narrow} |"
@@ -92,3 +101,14 @@ def _zone_section(zone: ZoneResult, *, band_hz: tuple[float, float]) -> list[str
     if float(np.max(peaks[:, 0])) >= CLIP_WARNING_DBFS:
         warnings.append("- ⚠️ loopback: có thể bị cắt ngọn.")
     return lines + (["", *warnings] if warnings else [])
+
+
+def _noise_event_warnings(name: str, peaks_dbfs: NDArray[np.float64]) -> list[str]:
+    """One warning per run whose recording peak stands out from the other runs."""
+    rise = peak_rise_db(peaks_dbfs)
+    return [
+        f"- ⚠️ {name}: lần {k + 1} có đỉnh bản ghi cao hơn các lần khác {rise[k]:.1f} dB dù mức "
+        "phát như nhau: có thể có tiếng động, nên đo lại."
+        for k in range(len(rise))
+        if rise[k] > NOISE_EVENT_RISE_DB
+    ]

@@ -5,7 +5,13 @@ import math
 import numpy as np
 import pytest
 
-from bench.analysis import analyse_run, linear_ir_length, pre_ringing_length, window_linear
+from bench.analysis import (
+    analyse_run,
+    linear_ir_length,
+    peak_rise_db,
+    pre_ringing_length,
+    window_linear,
+)
 from clarivo.dsp.sweep import ExponentialSweep, generate_sweep
 
 SWEEP = ExponentialSweep(f_start_hz=20.0, f_end_hz=20_000.0, duration_s=5.0, fs_hz=48_000.0)
@@ -59,3 +65,15 @@ def test_delay_after_the_loopback_is_signed(offset_samples: int) -> None:
     )
     assert run.delay_s[0] == pytest.approx(offset_samples / 48_000.0, abs=0.1 / 48_000.0)
     assert run.loopback_delay_s == pytest.approx(loopback_shift / 48_000.0, abs=0.1 / 48_000.0)
+
+
+def test_peak_rise_compares_each_run_with_the_median_of_the_others() -> None:
+    # Survey ref, 2026-12-07: run 3 peaked 4.7 dB above runs 1-2 (a noise event).
+    rise = peak_rise_db(np.array([-19.5, -19.5, -14.8]))
+    np.testing.assert_allclose(rise, [-2.35, -2.35, 4.7])
+
+
+def test_peak_rise_works_per_column_and_needs_two_runs() -> None:
+    peaks = np.array([[-10.0, -20.0], [-14.0, -20.0]])
+    np.testing.assert_allclose(peak_rise_db(peaks), [[4.0, 0.0], [-4.0, 0.0]])
+    np.testing.assert_array_equal(peak_rise_db(np.array([[-10.0, -20.0]])), [[0.0, 0.0]])

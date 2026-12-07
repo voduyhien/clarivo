@@ -66,3 +66,17 @@ def test_tiny_negative_delay_prints_without_a_minus_sign(tmp_path: Path) -> None
     run = _run(pnr_db=(68.0, 68.0, 66.0), peak_dbfs=(-40, -9, -9, -9))
     run.delay_s[1] = -2e-9
     assert "| L1 | 0.000 |" in _report(tmp_path, run)
+
+
+def test_run_with_a_louder_recording_is_flagged(tmp_path: Path) -> None:
+    runs = (
+        _run(pnr_db=(68.0, 68.0, 66.0), peak_dbfs=(-40, -9, -19.5, -9)),
+        _run(pnr_db=(68.0, 68.0, 66.0), peak_dbfs=(-40, -9, -19.5, -9)),
+        _run(pnr_db=(68.0, 68.0, 66.0), peak_dbfs=(-40, -9, -14.8, -9)),
+    )
+    zone = ZoneResult(zone="Z1", runs=runs)
+    report = h_report(
+        (zone,), config=short_config(SafetyGuard(), tmp_path), started=datetime(2026, 12, 7)
+    )
+    assert "L1: lần 3 có đỉnh bản ghi cao hơn các lần khác 4.7 dB" in report
+    assert "L2: lần" not in report
