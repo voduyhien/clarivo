@@ -69,3 +69,34 @@ name = "level_minus_10"
 instruction = "Như ref. Lần này sweep phát thấp hơn 10 dB (kiểm tuyến tính của loa)."
 level_offset_db = -10.0
 in_budget = false
+
+# Task 1.5 on the Scarlett: python -m bench ringout --config bench.local.toml --scarlett.
+# The loop closes in the PC: L1 -> G -> CL_Master -> Output 1 -> loudspeaker -> room -> L1. H and
+# the round trip are measured on the same stream just before the ring-outs. Not gate evidence
+# (ADR-0002). SAFETY: keep the Monitor knob and the loudspeaker volume where measure-h had them
+# (H depends on them) and low enough for a howl at -20 dBFS at the microphone to be bearable.
+[ringout]
+common_latency_ms = 0.0            # unused with --scarlett: the round trip is measured
+band_hz = [100.0, 12000.0]         # PENDING-DECISION(task-1.5, Q3): above 50 Hz mains hum
+start_offset_db = 10.0             # PENDING-DECISION(task-1.5, Q4)
+step_db = 0.5
+dwell_s = 3.0                      # PENDING-DECISION(task-1.5, Q5)
+max_overshoot_db = 4.0             # PENDING-DECISION(task-1.5, Q4)
+max_master_db = 12.0               # PENDING-DECISION(task-1.5, Q4)
+n_worst_subsets = 0                # one lobe: nothing to rank
+
+# The crosspoint delay moves the frequencies where the loop phase is zero, so three delays check
+# the frequency of the prediction as well as its level. Delays are whole samples at 48 kHz.
+[[ringout.config]]
+name = "direct"
+levels_db = [[0.0]]
+
+[[ringout.config]]
+name = "delay_5ms"
+levels_db = [[0.0]]
+delays_ms = [[5.0]]
+
+[[ringout.config]]
+name = "delay_12ms"
+levels_db = [[0.0]]
+delays_ms = [[12.0]]

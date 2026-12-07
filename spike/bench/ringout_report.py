@@ -7,6 +7,7 @@ gate uses is PENDING-DECISION(task-1.5, Q2); the report shows both until Hiển 
 
 from __future__ import annotations
 
+import enum
 import json
 import math
 from collections.abc import Sequence
@@ -35,6 +36,26 @@ def detector_late_db(step_db: float) -> float:
     """How far over the true threshold CL_Master can be when the detector trips."""
     return DETECTOR_LATE_STEPS * step_db
 
+
+class RingoutBench(enum.Enum):
+    """Where the ring-out ran; the report says what its results can prove."""
+
+    SIMULATED = "simulated"
+    SCARLETT = "scarlett"
+
+
+_BENCH_NOTES: Final = {
+    RingoutBench.SIMULATED: (
+        "> **Vòng giả lập.** H và G của vòng chính là H và G dùng để dự đoán, nên đây là "
+        "phép tự kiểm của toàn chuỗi (dự đoán, bộ dò, quy trình), **không** phải bằng "
+        "chứng cho cổng Phase 1."
+    ),
+    RingoutBench.SCARLETT: (
+        "> **Vòng phần mềm trên Scarlett** (mic → PC → loa → phòng → mic). H và trễ khứ hồi "
+        "đo trong cùng stream ngay trước ring-out. Âm thanh thật, nhưng không có MXA920 và "
+        "Tesira, nên **không** phải bằng chứng cho cổng Phase 1 (ADR-0002)."
+    ),
+}
 
 _NO_FIGURE: Final = "—"
 RESULTS_FILE: Final = "ringout.json"
@@ -94,20 +115,29 @@ def _verdict(result: RingoutResult, prediction: RingPrediction) -> str:
 
 
 def ringout_report(
-    results: Sequence[RingoutResult], *, started: datetime, simulated: bool, step_db: float
+    results: Sequence[RingoutResult],
+    *,
+    started: datetime,
+    bench: RingoutBench,
+    step_db: float,
+    notes: Sequence[str] = (),
 ) -> str:
-    """Format the validation report of a ring-out run."""
+    """Format the validation report of a ring-out run.
+
+    Args:
+        results: The ring-outs, in order.
+        started: Time stamp of the run.
+        bench: Where it ran.
+        step_db: CL_Master step, for the interval of the true threshold.
+        notes: Extra bullet lines about the bench (e.g. the measured round trip).
+    """
     lines = [
         f"# Kiểm chứng ngưỡng hú (task 1.5) — {started:%Y-%m-%d %H:%M}",
         "",
+        _BENCH_NOTES[bench],
+        "",
+        *(f"- {note}" for note in notes),
     ]
-    if simulated:
-        lines += [
-            "> **Vòng giả lập.** H và G của vòng chính là H và G dùng để dự đoán, nên đây là "
-            "phép tự kiểm của toàn chuỗi (dự đoán, bộ dò, quy trình), **không** phải bằng "
-            "chứng cho cổng Phase 1.",
-            "",
-        ]
     lines += [
         f"- Cổng: lệch mức ≤ {GATE_LEVEL_DB:g} dB và lệch tần số ≤ 1/12 octave.",
         "- Dự đoán ρ: biên `−20·log10 ρ(L_z)` (ADR-0010). Dự đoán Nyquist: chỗ một trị riêng "

@@ -47,6 +47,17 @@ def safe_state_banner(command: str, *, reason: str) -> str:
     )
 
 
+def software_loop_banner(*, reason: str) -> str:
+    """Banner after an E-STOP or an error of the Scarlett software loop (no Tesira involved)."""
+    return (
+        "\n############################################################\n"
+        f"#  {reason}\n"
+        "#  Vòng hồi tiếp chạy trong phần mềm: loa đã im ở block kế tiếp.\n"
+        "#  Nếu loa vẫn kêu: vặn nhỏ núm Monitor hoặc tắt loa.\n"
+        "############################################################\n"
+    )
+
+
 class Operator(Protocol):
     """Talks to the person at the bench."""
 
