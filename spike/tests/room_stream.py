@@ -81,6 +81,8 @@ class RoomStream:
     # After this many blocks the round trip grows by `slip_samples` (a device re-buffering).
     slip_after_blocks: ClassVar[int | None] = None
     slip_samples: ClassVar[int] = 0
+    # The loopback path: Output 2 level and Line In 3 gain, set by hand, not 0 dB in general.
+    loopback_gain: ClassVar[float] = 1.0
     # Deliver one input column too few: the callback fails on it.
     bad_input: ClassVar[bool] = False
 
@@ -136,7 +138,7 @@ class RoomStream:
                 n_blocks += 1
                 arriving = history[:block].copy()
                 indata = np.zeros((block, self.n_in), dtype=np.float32)
-                indata[:, RoomStream.loopback] = arriving
+                indata[:, RoomStream.loopback] = RoomStream.loopback_gain * arriving
                 for col, ir in RoomStream.irs.items():
                     y, states[col] = scipy.signal.lfilter(ir, np.ones(1), arriving, zi=states[col])
                     indata[:, col] = y + rng.normal(0.0, NOISE_RMS, block)
@@ -176,4 +178,5 @@ def fake_sounddevice() -> types.ModuleType:
     RoomStream.slip_after_blocks = None
     RoomStream.slip_samples = 0
     RoomStream.bad_input = False
+    RoomStream.loopback_gain = 1.0
     return module

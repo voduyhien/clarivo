@@ -142,8 +142,12 @@ uv run --project ../engine python -m bench ringout --config bench.local.toml --s
 - **Cách nối:** giống `measure-h` ở trên, bắt buộc có loopback (Output 2 → Line In 3). Cấu hình phải có đúng một zone. Mục `[ringout]` có sẵn trong `bench.scarlett.example.toml`: ba cấu hình G, delay điểm giao 0, 5 và 12 ms, để kiểm cả tần số hú lẫn mức.
 - **Trình tự:**
   1. Mở stream một lần cho cả buổi.
-  2. Hỏi `[y/N]`, rồi phát sweep `n_repeats` lần với CL_Master mute, để đo H và trễ khứ hồi trong cùng stream. Các lần đo được lưu như `measure-h`.
-  3. Dự đoán ρ và Nyquist, với `common_latency_ms` = trễ khứ hồi vừa đo. Giá trị trong file cấu hình bị bỏ qua.
+  2. Hỏi `[y/N]`, rồi phát sweep `n_repeats` lần với CL_Master mute, trong cùng stream.
+     - H của vòng được tính **so với sweep phát ra**, không so với loopback. Nhờ vậy H chứa đủ mọi thứ nằm trong vòng: trễ khứ hồi, núm Monitor, loa, mic, gain preamp.
+     - Đường loopback (mức Output 2, gain Line In 3) không nằm trong vòng, nên không được chia ra.
+     - Loopback chỉ dùng để báo trễ khứ hồi và kiểm rằng trễ này không đổi giữa các lần đo.
+     - Các lần đo vẫn được lưu như `measure-h` (so với loopback), để so với các file đo khác.
+  3. Dự đoán ρ và Nyquist với `common_latency_ms = 0`, vì trễ đã nằm trong H. Giá trị trong file cấu hình bị bỏ qua.
   4. Ring-out từng cấu hình, giống `--simulate`.
 - **An toàn:**
   - Trong callback:
@@ -151,10 +155,12 @@ uv run --project ../engine python -m bench ringout --config bench.local.toml --s
     - thiết bị báo lỗi (overflow, underflow) khi vòng đang mở thì trip;
     - bộ dò chậm hơn 0,25 s so với âm thanh thì trip;
     - stream không trả block trong 1 s thì trip.
+  - Sau khi đo xong H, thiết bị báo lỗi bất kỳ lúc nào cũng làm trip, kể cả khi vòng đang mute, vì lỗi đó có thể làm lệch trễ khứ hồi.
   - Sau khi trip, vòng chỉ mở lại khi ring-out đặt CL_Master lần mới.
+  - CL_Master không vượt **+7 dB** (trần đầu ra −12 dBFS, trừ trần mic −20 dBFS của bộ dò, trừ 1 dB), và điểm giao không vượt 0 dB. Nhờ vậy tiếng hú làm bộ dò trip (ghi được ngưỡng) trước khi trần đầu ra dừng cả buổi.
   - **Mức âm ra loa do núm Monitor và volume loa quyết định:** giữ nguyên như lúc chỉnh `measure-h`, đủ nhỏ để tiếng hú ở −20 dBFS tại mic (trần của bộ dò) vẫn chịu được.
   - Ngồi cạnh, tay sẵn ở núm Monitor. E-STOP: nhấn Enter.
-- **Kết quả:** `validation-<ngày>.md` (ghi trễ khứ hồi), `ringout.json` và các file `Z1_run<k>` trong `output_dir/<ngày-giờ>-ringout-scarlett/`.
+- **Kết quả:** `validation-<ngày>.md` (ghi trễ khứ hồi), `ringout.json` và các file `Z1_run<k>` trong `output_dir/<ngày-giờ>-ringout-scarlett/`. Nếu buổi đo dừng giữa chừng (E-STOP, lỗi), các lần ring-out đã xong vẫn được lưu, kèm lý do dừng.
 - **Băng dò:** `band_hz = [100, 12000]`, tránh ù điện 50 Hz (Q3 chờ anh chốt). Nếu tiếng ù 100/150 Hz làm bộ dò từ chối nền ("đỉnh có sẵn trong nền"), tắt nguồn gây ù hoặc nâng mép dưới.
 
 Phần toán dùng lại nằm trong `engine/src/clarivo/dsp/` (`bands`, `quality`, `sweep`, `transfer`, `delay`) và `model/` (`dsp_matrix`, `open_loop`), có test. `spike/bench`

@@ -6,15 +6,17 @@ the loudspeaker at the next block (10.7 ms at 512 frames), without any TTP comma
 evidence: there is no MXA920 and no Tesira in the loop (ADR-0002).
 
 Loop model. The callback writes output sample ``n`` from input sample ``n`` of the same block,
-so a microphone sample comes back at the microphone after the device round trip (output index ->
-DA -> loudspeaker -> air -> microphone -> AD -> input index). The loopback (Output 2 -> Line In 3)
-measures that round trip without the acoustic part: ``T_rt``, from output index to input
-index. H is measured against the loopback in the same stream just before the ring-outs (the
-DA and AD filters cancel in it), so the open loop is
-``L(f) = 10^(master/20) · g · e^(-j2πf(T_rt + d)) · H(f)`` with ``g``, ``d`` the crosspoint level
-and delay: G of ``lobe_to_zone`` with ``common_latency_ms = T_rt`` (the analogue of B17). The
-stream stays open for the whole session, so ``T_rt`` cannot change between the measurement and
-the ring-outs; any device problem while the loop is open trips.
+so the loop runs from output index to input index: DA, Monitor knob, loudspeaker, air,
+microphone, preamp, AD and the device round trip. The probe measures exactly that, digital to
+digital: ``H_loop = mic / played`` (the sweep as written to the output), in the same stream just
+before the ring-outs. Then the open loop is ``L(f) = 10^(master/20) · g · e^(-j2πfd) · H_loop(f)``
+with ``g``, ``d`` the crosspoint level and delay: G of ``lobe_to_zone`` with
+``common_latency_ms = 0``. H against the loopback (``measure-h``) would be wrong here: it divides
+out the loopback path (Output 2 level, Line In 3 gain), which is not in the loop.
+
+The loopback (Output 2 -> Line In 3) gives the device round trip ``T_rt`` for the report and a
+check: the stream stays open for the whole session, the runs must agree on ``T_rt``, and after
+the probe any device problem (which can shift inputs against outputs) trips.
 
 Safety (CLAUDE.md §6, ADR-0016), all in the callback, independent of the main thread:
 
@@ -51,6 +53,7 @@ from bench.dvs_io import select_device
 from bench.measure_h import h_metadata, save_run, stimulus
 from bench.safe_player import SafeBlockSource, check_latency_budget
 from clarivo.application import OutputPath, SafetyGuard
+from clarivo.application.feedback_detector import DEFAULT_DETECTOR_SETTINGS
 
 _DB_PER_AMPLITUDE_DECADE: Final = 20.0
 
@@ -116,6 +119,7 @@ class LoopProcessor:
         self._queued_frames = 0
         self._ready = threading.Condition()
         self._pending = np.zeros((0, len(self._record_columns)))
+        self._latency_locked = False
         self.problems: list[str] = []
         self.error: BaseException | None = None
 
@@ -165,10 +169,9 @@ class LoopProcessor:
         if np.any(delays_samples < 0):
             msg = "crosspoint delays must be >= 0 samples"
             raise LoopError(msg)
+        # Mute first: the callback reads the crosspoints before CL_Master, so a block that sees
+        # the new crosspoints also sees the mute. The callback sizes its own delay memory.
         self.mute()
-        longest = int(delays_samples.max()) if n_lobes else 0
-        if self._memory.shape[1] < longest:
-            self._memory = np.zeros((n_lobes, longest))
         self._crosspoints = (gains.astype(np.float64), delays_samples.astype(np.int64))
         self._source = None
         self._mode = _Mode.LOOP
@@ -188,6 +191,14 @@ class LoopProcessor:
         if self.muted:
             self._flush()
         self._target = 10 ** (master_db / _DB_PER_AMPLITUDE_DECADE)
+
+    def lock_latency(self) -> None:
+        """From now on any device problem trips: the round trip was measured and must not move.
+
+        An over- or underflow can shift the inputs against the outputs by a block on some host
+        APIs, which would silently invalidate the loop model.
+        """
+        self._latency_locked = True
 
     def mute(self) -> None:
         """Mute CL_Master from the next block on, without a fade."""
@@ -257,11 +268,13 @@ class LoopProcessor:
     def _process(
         self, indata: NDArray[np.float64], outdata: NDArray[Any], frames: int, status: str
     ) -> None:
+        # Read the crosspoints before CL_Master (see set_crosspoints).
+        crosspoints = self._crosspoints
         is_open = self._target > 0.0 or self._applied > 0.0
         if status:
             self.problems.append(status)
-            if is_open and self._mode is _Mode.LOOP:
-                self._guard.trip(f"audio device problem while the loop is open: {status}")
+            if self._latency_locked or (is_open and self._mode is _Mode.LOOP):
+                self._guard.trip(f"audio device problem in the loop session: {status}")
         mode = self._mode
         if mode is not _Mode.IDLE:
             self._record(indata[:, self._record_columns], loop=mode is _Mode.LOOP, is_open=is_open)
@@ -272,8 +285,8 @@ class LoopProcessor:
         if mode is _Mode.PROBE and self._source is not None:
             out = self._source.next_block(frames)
         elif mode is _Mode.LOOP:
-            out = self._loop(lobes, frames)
-        self._remember(lobes)
+            out = self._loop(lobes, frames, crosspoints)
+        self._remember(lobes, crosspoints)
         if np.max(np.abs(out), initial=0.0) > self._ceiling:
             self._guard.trip(
                 f"loop output {_DB_PER_AMPLITUDE_DECADE * np.log10(np.max(np.abs(out))):.1f} dBFS "
@@ -297,15 +310,20 @@ class LoopProcessor:
                     self._queued_frames -= dropped.shape[0]
             self._ready.notify_all()
 
-    def _loop(self, lobes: NDArray[np.float64], frames: int) -> NDArray[np.float64]:
+    def _loop(
+        self,
+        lobes: NDArray[np.float64],
+        frames: int,
+        crosspoints: tuple[NDArray[np.float64], NDArray[np.int64]],
+    ) -> NDArray[np.float64]:
         target = self._target
         if target == 0.0:
             self._applied = 0.0
             return np.zeros(frames)
         gain = self._applied + (target - self._applied) * np.arange(1, frames + 1) / frames
         self._applied = target
-        gains, delays = self._crosspoints
-        history = np.concatenate([self._memory, lobes], axis=1)
+        gains, delays = crosspoints
+        history = np.concatenate([self._sized_memory(delays), lobes], axis=1)
         end = history.shape[1]
         mix = np.zeros(frames)
         for k in np.flatnonzero(gains):
@@ -313,10 +331,29 @@ class LoopProcessor:
             mix += gains[k] * history[k, end - frames - d : end - d]
         return gain * mix
 
-    def _remember(self, lobes: NDArray[np.float64]) -> None:
-        keep = self._memory.shape[1]
+    def _sized_memory(self, delays: NDArray[np.int64]) -> NDArray[np.float64]:
+        """The delay memory, grown (zeros before the oldest sample) to the longest delay.
+
+        Only the callback touches the memory, so a crosspoint change on the main thread can
+        never leave it shorter than a delay.
+        """
+        longest = int(delays.max(initial=0))
+        if self._memory.shape[1] < longest:
+            grown = np.zeros((self._memory.shape[0], longest))
+            if self._memory.shape[1]:
+                grown[:, -self._memory.shape[1] :] = self._memory
+            self._memory = grown
+        return self._memory
+
+    def _remember(
+        self,
+        lobes: NDArray[np.float64],
+        crosspoints: tuple[NDArray[np.float64], NDArray[np.int64]],
+    ) -> None:
+        memory = self._sized_memory(crosspoints[1])
+        keep = memory.shape[1]
         if keep:
-            self._memory = np.concatenate([self._memory, lobes], axis=1)[:, -keep:]
+            self._memory = np.concatenate([memory, lobes], axis=1)[:, -keep:]
 
 
 # --- the stream and the session ----------------------------------------------------------------
@@ -333,12 +370,30 @@ MUTED_BACKLOG_S: Final = 0.1
 STALL_TIMEOUT_S: Final = 1.0
 # Frames read at a time while a probe plays, so the E-STOP key is polled every 10.7 ms at 48 kHz.
 PROBE_READ_FRAMES: Final = 512
-# Two runs of the probe must agree on the round trip within this: one sample at 48 kHz. A larger
-# change means the device re-buffered and the loop model's latency is not trustworthy.
-ROUND_TRIP_TOLERANCE_S: Final = 1.0 / 48_000.0 + 1e-7
+# Two runs of the probe must agree on the round trip within this many samples. The estimate is
+# sub-sample; a whole-sample change means the device re-buffered and H_loop's phase is stale.
+ROUND_TRIP_TOLERANCE_SAMPLES: Final = 1.0
 M23_NAME: Final = "M23"
 _MS_PER_S: Final = 1e3
+# A delay in ms must land on a sample to within this many samples (ms values rounded in TOML).
 _WHOLE_SAMPLE_TOLERANCE: Final = 1e-6
+
+
+# Margin between the microphone level at which the detector trips (its ceiling) and the output
+# ceiling, so a howl trips the detector, which records a ring, before the output ceiling, which
+# only stops the session. The output is the lobe signal times CL_Master times a crosspoint of at
+# most 0 dB (apply_crosspoints refuses more), so CL_Master <= output ceiling - detector ceiling
+# - 1 dB keeps the output under its ceiling while the microphone is under the detector's.
+CEILING_ORDER_MARGIN_DB: Final = 1.0
+
+
+def scarlett_max_master_db(guard: SafetyGuard) -> float:
+    """Highest CL_Master of the Scarlett loop: the detector's ceiling must trip first."""
+    return (
+        guard.ceilings.ceiling_dbfs(OutputPath.ZONE_STIMULUS)
+        - DEFAULT_DETECTOR_SETTINGS.ceiling_dbfs
+        - CEILING_ORDER_MARGIN_DB
+    )
 
 
 def whole_samples(delay_ms: float, fs_hz: float) -> int:
@@ -480,13 +535,20 @@ class ScarlettLoop:
         """Mute, then set G at CL_Master = 0 dB: ``(zone, lobe) -> (level_db, delay_ms)``.
 
         Raises:
-            LoopError: If a name is unknown or a delay is not a whole sample.
+            LoopError: If a name is unknown, a level is above 0 dB (see
+                ``CEILING_ORDER_MARGIN_DB``) or a delay is not a whole sample.
         """
         gains = np.zeros(len(self._lobes))
         delays = np.zeros(len(self._lobes), dtype=np.int64)
         for (zone, lobe), (level_db, delay_ms) in crosspoints.items():
             if zone != self._zone or lobe not in self._lobes:
                 msg = f"unknown crosspoint ({zone}, {lobe})"
+                raise LoopError(msg)
+            if level_db > 0.0:
+                msg = (
+                    f"crosspoint ({zone}, {lobe}) at {level_db:+g} dB: "
+                    "the Scarlett loop takes <= 0 dB"
+                )
                 raise LoopError(msg)
             k = self._lobes.index(lobe)
             gains[k] = 10 ** (level_db / _DB_PER_AMPLITUDE_DECADE)
@@ -552,8 +614,9 @@ class LoopMeasurement:
 
     Attributes:
         freqs_hz: Frequency axis of ``h``.
-        h: Complex mean of the runs, zone -> lobe against the loopback,
-            ``(freqs, lobes, 1)``; unsmoothed.
+        h: ``H_loop``, complex mean of the runs, zone -> lobe from the played sweep (output
+            index) to the recorded lobe (input index), ``(freqs, lobes, 1)``; unsmoothed. It
+            contains the device round trip.
         round_trip_s: Device round trip (output index -> input index), mean of the runs.
         round_trips_s: Round trip of each run.
         lobe_pnr_db: Lowest peak-to-noise ratio of each lobe over the runs.
@@ -577,7 +640,8 @@ def measure_loop(
 ) -> LoopMeasurement | None:
     """Measure H and the round trip on the open stream, ``n_repeats`` sweeps (loop muted).
 
-    Each run is analysed against the loopback and saved like a ``measure-h`` run.
+    Each run is saved like a ``measure-h`` run (against the loopback, for comparison with the
+    other bench files); the loop's H is the same recording analysed against the played sweep.
 
     Returns:
         The measurement, or None if the operator declined.
@@ -585,6 +649,7 @@ def measure_loop(
     Raises:
         EmergencyStoppedError: If the E-STOP stopped a sweep.
         LoopError: If the round trip changed between runs or a lobe carries no signal.
+        RecordingError: If the device reported a problem or the stream failed during a sweep.
     """
     zone = config.zones[0]
     question = (
@@ -597,6 +662,7 @@ def measure_loop(
     signal = stimulus(config)
     names = (M23_NAME, *(lobe.name for lobe in config.lobes))
     runs = []
+    loop_runs: list[NDArray[np.complex128]] = []
     for run in range(config.n_repeats):
         source = SafeBlockSource(
             signal, guard=guard, path=OutputPath.ZONE_STIMULUS, level_dbfs=config.zone_stimulus_dbfs
@@ -621,12 +687,22 @@ def measure_loop(
         )
         save_run(analysis, out_dir=out_dir, stem=f"{zone}_run{run + 1}", metadata=metadata)
         runs.append(analysis)
+        # The same recording with the played sweep in place of the loopback: mic / played.
+        loop_runs.append(
+            analyse_run(
+                np.column_stack([source.signal, recording[:, 1:]]),
+                played=source.signal,
+                channel_names=names,
+                sweep=config.sweep,
+                noise_window_s=config.noise_window_s,
+            ).values[:, 1:]
+        )
         operator.say(
             f"  lần {run + 1}/{config.n_repeats}: trễ khứ hồi "
             f"{analysis.loopback_delay_s * _MS_PER_S:.3f} ms"
         )
     round_trips = tuple(run.loopback_delay_s for run in runs)
-    if max(round_trips) - min(round_trips) > ROUND_TRIP_TOLERANCE_S:
+    if (max(round_trips) - min(round_trips)) * config.fs_hz > ROUND_TRIP_TOLERANCE_SAMPLES:
         msg = (
             f"round trip changed between runs ({[f'{t * _MS_PER_S:.3f}' for t in round_trips]} "
             "ms): the device re-buffered, the loop latency is not known"
@@ -642,7 +718,7 @@ def measure_loop(
             "check the wiring"
         )
         raise LoopError(msg)
-    h = np.stack([run.values[:, 1:] for run in runs]).mean(axis=0, dtype=np.complex128)
+    h = np.stack(loop_runs).mean(axis=0, dtype=np.complex128)
     return LoopMeasurement(
         freqs_hz=runs[0].freqs_hz,
         h=h[..., np.newaxis],

@@ -32,7 +32,7 @@ from bench.report import h_report
 from bench.ringout import PREDICTION_FREQ_STEP_HZ, RingoutResult, h_matrix, run_ringouts
 from bench.ringout_report import RingoutBench, ringout_report, save_results
 from bench.runs_io import SurveyFilesError, load_survey
-from bench.scarlett_loop import LoopError, ScarlettLoop, measure_loop
+from bench.scarlett_loop import LoopError, ScarlettLoop, measure_loop, scarlett_max_master_db
 from bench.simulate import DEMO_SURVEY_CONDITIONS, RoomCondition, SimulatedBench
 from bench.survey import run_survey
 from bench.survey_analysis import SurveyAnalysisError, analyse_survey, scenario_runs
@@ -206,6 +206,15 @@ def _ringout(
     )
 
 
+@dataclasses.dataclass
+class _ScarlettSession:
+    """What a Scarlett ring-out session has done so far; kept when it stops early."""
+
+    results: list[RingoutResult] = dataclasses.field(default_factory=list)
+    notes: list[str] = dataclasses.field(default_factory=list)
+    step_db: float = 0.0
+
+
 def _ringout_scarlett(
     config: BenchConfig,
     *,
@@ -214,7 +223,11 @@ def _ringout_scarlett(
     out_dir: Path,
     started: datetime,
 ) -> int:
-    """Measure H and the round trip, then ring out the software loop on the Scarlett."""
+    """Measure H_loop, then ring out the software loop on the Scarlett.
+
+    The ring-outs finished before an E-STOP or an error are still saved and reported, with the
+    reason the session stopped.
+    """
     if config.ringout is None:
         operator.say("Cấu hình không có mục [ringout].")
         return EXIT_ABORTED
@@ -228,41 +241,59 @@ def _ringout_scarlett(
         "loa ở chỗ cố định. Vòng chạy trong phần mềm: E-STOP (Enter) làm loa im ở block kế "
         "tiếp. Nếu loa vẫn kêu, vặn nhỏ núm Monitor."
     )
+    session = _ScarlettSession(step_db=config.ringout.step_db)
+    code = EXIT_OK
     try:
         with rig:
-            session = _scarlett_session(
+            if not _scarlett_session(
                 config,
                 config.ringout,
+                session,
                 rig=rig,
                 operator=operator,
                 guard=guard,
                 out_dir=out_dir,
                 started=started,
-            )
+            ):
+                code = EXIT_ABORTED
     except (EmergencyStoppedError, KeyboardInterrupt):
         guard.trip("E-STOP or Ctrl+C")
         operator.say(software_loop_banner(reason=f"E-STOP ({guard.trip_reason})"))
-        return EXIT_ESTOP
+        session.notes.append(f"**Dừng giữa chừng:** E-STOP ({guard.trip_reason}).")
+        code = EXIT_ESTOP
     except (LoopError, RecordingError) as exc:
         guard.trip(f"error: {exc!r}")
         operator.say(software_loop_banner(reason=f"LỖI: {exc}"))
-        return EXIT_ABORTED
+        session.notes.append(f"**Dừng giữa chừng:** lỗi ({exc}).")
+        code = EXIT_ABORTED
     except Exception as exc:
-        # CLAUDE.md §6: the stream was muted and closed on the way out; show it and re-raise.
+        # CLAUDE.md §6: the stream was muted and closed on the way out; keep what was done,
+        # show the error and re-raise it.
         guard.trip(f"error: {exc!r}")
         operator.say(software_loop_banner(reason=f"LỖI: {exc}"))
+        session.notes.append(f"**Dừng giữa chừng:** lỗi ({exc!r}).")
+        _save_scarlett(session, out_dir=out_dir, started=started, operator=operator)
         raise
-    if session is None or not session[0]:
+    if not session.results:
+        return EXIT_ABORTED if code == EXIT_OK else code
+    finished = _save_scarlett(session, out_dir=out_dir, started=started, operator=operator)
+    return finished if code == EXIT_OK else code
+
+
+def _save_scarlett(
+    session: _ScarlettSession, *, out_dir: Path, started: datetime, operator: Operator
+) -> int:
+    """Save the results and the report of a Scarlett session (nothing if there is no result)."""
+    if not session.results:
         return EXIT_ABORTED
-    results, step_db, round_trip = session
-    save_results(results, out_dir=out_dir)
+    save_results(session.results, out_dir=out_dir)
     return _finish(
         ringout_report(
-            results,
+            session.results,
             started=started,
             bench=RingoutBench.SCARLETT,
-            step_db=step_db,
-            notes=(round_trip,),
+            step_db=session.step_db,
+            notes=session.notes,
         ),
         path=out_dir / f"validation-{started:%Y%m%d}.md",
         operator=operator,
@@ -272,42 +303,60 @@ def _ringout_scarlett(
 def _scarlett_session(
     config: BenchConfig,
     ringout: RingoutSettings,
+    session: _ScarlettSession,
     *,
     rig: ScarlettLoop,
     operator: Operator,
     guard: SafetyGuard,
     out_dir: Path,
     started: datetime,
-) -> tuple[tuple[RingoutResult, ...], float, str] | None:
-    """On the open stream: measure H and the round trip, then ring out.
+) -> bool:
+    """On the open stream: measure H_loop, then ring out, filling ``session`` as it goes.
 
     Returns:
-        The ring-outs, the CL_Master step and a note on the round trip; None if the operator
-        declined the measurement.
+        False if the operator declined the measurement.
     """
     measured = measure_loop(
         config, rig=rig, operator=operator, guard=guard, out_dir=out_dir, started=started
     )
     if measured is None:
-        return None
-    # The round trip plays the role of B17's common latency: everything between the output
-    # and input sample indices that is not acoustic.
-    settings = dataclasses.replace(ringout, common_latency_ms=measured.round_trip_s * _MS_PER_S)
+        return False
+    # From here a device problem may have moved the round trip: it trips.
+    rig.processor.lock_latency()
+    # H_loop runs from output index to input index, so it already holds the round trip and
+    # every analogue gain of the loop: no common latency is added (bench.scarlett_loop). The
+    # absolute CL_Master limit also keeps the detector's microphone ceiling ahead of the
+    # output ceiling (CEILING_ORDER_MARGIN_DB).
+    settings = dataclasses.replace(
+        ringout,
+        common_latency_ms=0.0,
+        max_master_db=min(ringout.max_master_db, scarlett_max_master_db(guard)),
+    )
     low, high = settings.band_hz
     band = (measured.freqs_hz >= low) & (measured.freqs_hz <= high)
     lobes = tuple(lobe.name for lobe in config.lobes)
     h = h_matrix(
         measured.h[band], freqs_hz=measured.freqs_hz[band], lobes=lobes, zones=config.zones
     )
-    round_trip = (
-        "Trễ khứ hồi Scarlett (loopback, đo trong cùng stream): "
-        f"{measured.round_trip_s * _MS_PER_S:.2f} ms; dùng làm `common_latency_ms` của G."
+    session.notes += [
+        "H của vòng đo từ sweep phát ra tới mic, trong cùng stream (có sẵn trễ khứ hồi và mọi "
+        "gain analog), nên G không cộng thêm trễ chung.",
+        f"Trễ khứ hồi Scarlett theo loopback: {measured.round_trip_s * _MS_PER_S:.2f} ms.",
+        f"Trần tuyệt đối CL_Master: {settings.max_master_db:+.1f} dB (để trần mic của bộ dò "
+        "trip trước trần đầu ra).",
+    ]
+    operator.say(" ".join(session.notes))
+    run_ringouts(
+        settings,
+        h=h,
+        lobes=lobes,
+        zones=config.zones,
+        rig=rig,
+        operator=operator,
+        guard=guard,
+        on_result=session.results.append,
     )
-    operator.say(round_trip)
-    results = run_ringouts(
-        settings, h=h, lobes=lobes, zones=config.zones, rig=rig, operator=operator, guard=guard
-    )
-    return results, settings.step_db, round_trip
+    return True
 
 
 def _demo_conditions(config: BenchConfig) -> dict[str, RoomCondition]:

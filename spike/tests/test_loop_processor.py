@@ -266,3 +266,28 @@ def test_refuses_to_unmute_while_tripped_or_outside_the_loop() -> None:
     with pytest.raises(EmergencyStoppedError, match="test"):
         processor.set_master_db(-40.0)
     assert processor.muted
+
+
+def test_a_longer_delay_set_while_running_keeps_the_delay_line_valid() -> None:
+    # The callback sizes its own delay memory, so switching from 5 samples to more than a
+    # block between two callbacks can never leave the memory shorter than the delay.
+    processor = _processor(SafetyGuard())
+    processor.set_crosspoints(gains=np.array([1.0]), delays_samples=np.array([5]))
+    processor.set_master_db(0.0)
+    _run(processor, np.zeros(BLOCK))
+    processor.set_crosspoints(gains=np.array([1.0]), delays_samples=np.array([BLOCK + 20]))
+    processor.set_master_db(0.0)
+    _run(processor, _impulse(at=1))
+    out = _run(processor, np.zeros(BLOCK))[:, OUTPUT]
+    expected = np.zeros(BLOCK)
+    expected[21] = 0.01
+    np.testing.assert_allclose(out, expected, atol=1e-9)
+
+
+def test_a_device_problem_after_the_latency_is_locked_trips_even_muted() -> None:
+    guard = SafetyGuard()
+    processor = _processor(guard)
+    processor.set_crosspoints(gains=np.array([1.0]), delays_samples=np.array([0]))
+    processor.lock_latency()
+    _run(processor, np.zeros(BLOCK), status="input overflow")
+    assert "input overflow" in (guard.trip_reason or "")

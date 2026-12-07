@@ -77,7 +77,13 @@ delays_ms = [[5.0]]
 """
 
 
-def test_ring_out_on_the_room_rings_at_the_nyquist_prediction(tmp_path: Path) -> None:
+# The loopback path's gain is not in the loop: -6 dB and +12 dB loopbacks must not move the
+# prediction (with H against the loopback they moved it by 6 and 12 dB).
+@pytest.mark.parametrize("loopback_gain", [1.0, 0.5, 4.0])
+def test_ring_out_on_the_room_rings_at_the_nyquist_prediction(
+    tmp_path: Path, loopback_gain: float
+) -> None:
+    RoomStream.loopback_gain = loopback_gain
     # Probe, then per configuration: run, reset after the ring.
     operator = ScriptedOperator(answers=[True, True, True, True, True])
     code = main(
@@ -107,7 +113,8 @@ def test_ring_out_on_the_room_rings_at_the_nyquist_prediction(tmp_path: Path) ->
     np.testing.assert_array_equal(stream.outputs[-1], 0.0)
 
 
-def test_probe_measures_the_round_trip_and_h(tmp_path: Path) -> None:
+def test_probe_measures_the_round_trip_and_the_loop_h(tmp_path: Path) -> None:
+    RoomStream.loopback_gain = 0.5
     guard = SafetyGuard()
     config = load_config(_config_file(tmp_path), guard=guard)
     with ScarlettLoop(config, guard=guard) as rig:
@@ -124,11 +131,18 @@ def test_probe_measures_the_round_trip_and_h(tmp_path: Path) -> None:
     assert measured.round_trip_s == pytest.approx(ROUND_TRIP_SAMPLES / FS_HZ, abs=0.1 / FS_HZ)
     f = measured.freqs_hz
     band = (f >= 200.0) & (f <= 6_000.0)
-    expected = np.fft.rfft(RoomStream.irs[L1], n=2 * (f.size - 1))
-    error_db = 20 * np.log10(np.abs(measured.h[band, 0, 0]) / np.abs(expected[band]))
+    # H_loop: from the played sweep to the lobe, round trip included; the loopback gain is not.
+    n_fft = 2 * (f.size - 1)
+    expected = np.fft.rfft(RoomStream.irs[L1], n=n_fft) * np.exp(
+        -2j * np.pi * f * ROUND_TRIP_SAMPLES / FS_HZ
+    )
+    ratio = measured.h[band, 0, 0] / expected[band]
     # Noise at -60 dBFS against a sweep at -20 dBFS through a 0.2 gain, two runs averaged: the
-    # in-band error stays within 0.5 dB except at deep notches, so the median is checked tightly.
-    assert abs(float(np.median(error_db))) < 0.1
+    # in-band error stays within 0.5 dB except at deep notches, so the medians of the level and
+    # phase errors are checked tightly. A wrong round trip of one sample would turn the phase by
+    # 0.13 rad at 1 kHz.
+    assert abs(float(np.median(20 * np.log10(np.abs(ratio))))) < 0.1
+    assert abs(float(np.median(np.angle(ratio)))) < 0.01
 
 
 def test_declining_the_probe_plays_nothing(tmp_path: Path) -> None:
@@ -152,6 +166,49 @@ def test_estop_during_the_ring_out_silences_and_exits(tmp_path: Path) -> None:
     (stream,) = RoomStream.instances
     assert stream.closed
     np.testing.assert_array_equal(stream.outputs[-1], 0.0)
+
+
+class _EstopInSecondRingout(ScriptedOperator):
+    """Presses the E-STOP 50 polls into the second ring-out (after its fourth question)."""
+
+    def poll_estop(self) -> bool:
+        if len(self.questions) < 4:
+            return False
+        self._polls += 1
+        return self._polls == 50
+
+
+def test_ring_outs_done_before_an_estop_are_saved_and_reported(tmp_path: Path) -> None:
+    operator = _EstopInSecondRingout(answers=[True, True, True, True])
+    code = main(
+        ["ringout", "--config", str(_config_file(tmp_path, configs=TWO_CONFIGS)), "--scarlett"],
+        operator=operator,
+    )
+    assert code == EXIT_ESTOP
+    (run_dir,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    rows = json.loads((run_dir / "ringout.json").read_text(encoding="utf-8"))
+    assert [row["config"] for row in rows] == ["direct"]
+    report = next(run_dir.glob("validation-*.md")).read_text(encoding="utf-8")
+    assert "Dừng giữa chừng" in report
+
+
+def test_the_master_limit_keeps_the_detector_ceiling_first(tmp_path: Path) -> None:
+    # Output ceiling -12 dBFS, detector ceiling -20 dBFS, 1 dB margin: +7 dB, under the +12 dB
+    # of the configuration.
+    assert scarlett_loop.scarlett_max_master_db(SafetyGuard()) == pytest.approx(7.0)
+    operator = ScriptedOperator(answers=[True, False])
+    main(
+        ["ringout", "--config", str(_config_file(tmp_path, configs=TWO_CONFIGS)), "--scarlett"],
+        operator=operator,
+    )
+    assert "giới hạn tuyệt đối +7.0 dB" in operator.questions[1]
+
+
+def test_a_crosspoint_above_0_db_is_refused(tmp_path: Path) -> None:
+    guard = SafetyGuard()
+    config = load_config(_config_file(tmp_path), guard=guard)
+    with ScarlettLoop(config, guard=guard) as rig, pytest.raises(LoopError, match="<= 0 dB"):
+        rig.apply_crosspoints({("Z1", "L1"): (1.0, 0.0)})
 
 
 def test_scarlett_and_simulate_together_are_refused(tmp_path: Path) -> None:
