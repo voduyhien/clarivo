@@ -77,6 +77,28 @@ uv run --project ../engine python -m bench survey-report --dir ~/ClarivoBench/<n
   (`DEMO_SURVEY_CONDITIONS`). Các thay đổi này là bịa để minh hoạ, **không phải** số đo.
 - Trả lời bằng pipe (`yes y | …`) sẽ kích E-STOP: mọi dòng có trên stdin trong lúc phát đều được coi là phím E-STOP.
 
+## Ring-out (task 1.5): `ringout`
+
+```bash
+uv run --project ../engine python -m bench ringout --config bench.example.toml --simulate
+```
+
+- **Hiện chỉ chạy trên vòng giả lập** (`--simulate`). Tiếng hú trên Tesira đi MXA920 → Tesira → loa, không qua PC, nên chỉ mute `CL_Master` mới dừng được nó. Bản Tesira thật chờ các lệnh TTP nhóm A và G VERIFIED và kết nối TTP an toàn.
+- **Vòng giả lập:**
+  - dùng chính đường zone → lobe của bàn thử giả lập, lọc thông dải 100 Hz – 8 kHz, thêm trễ chung;
+  - đóng vòng qua G và `CL_Master`;
+  - H và G của vòng giả lập trùng với H và G dùng để dự đoán. Vì vậy đây là phép **tự kiểm** của toàn chuỗi, không phải bằng chứng cho cổng.
+- **Mỗi cấu hình G, mỗi tập con lobe** (mọi lobe, từng lobe, và `n_worst_subsets` tập con xấu nhất):
+  1. In dự đoán ρ và Nyquist, rồi hỏi `[y/N]`.
+  2. Chờ phòng tắt 1 s khi `CL_Master` đang mute.
+  3. Mở `CL_Master` ở `master* − start_offset_db`; bộ dò lấy nền ở mức này.
+  4. Tăng `step_db` mỗi `dwell_s`.
+  5. Khi trip: mute ngay, rồi hỏi trước khi reset guard.
+  - Không bao giờ vượt `master* + max_overshoot_db`.
+  - E-STOP: nhấn Enter.
+- **Kết quả:** `validation-<ngày>.md` (bảng dự đoán so với đo, kết luận cổng theo cả ρ và Nyquist) và `ringout.json`, trong `output_dir`.
+- **Thời gian:** cấu hình mẫu (3 cấu hình G, 21 lần ring-out) chạy khoảng 2 phút.
+
 ## Chạy thử với Scarlett 18i20 (trước khi có bàn thử Tesira)
 
 Dùng Scarlett 18i20, M23 và một loa active để chạy thử thật toàn bộ chuỗi đo: thu phát âm thanh, E-STOP, deconvolution,
