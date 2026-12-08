@@ -28,7 +28,9 @@ class MicCalibration:
     Attributes:
         mic_id: Microphone identity (model and serial), shown in the report.
         calibrator_level_dbspl: Level of the acoustic calibrator (e.g. 94 or 114 dB SPL).
-        reading_dbfs: Level read at the input with the calibrator on, <= 0 dBFS.
+        reading_dbfs: RMS level read at the input with the calibrator on, in dB re digital full
+            scale *peak* (a full-scale sine reads -3.01 dBFS, not 0 as in AES17), the project's
+            convention (decision 2026-12-03, phase 1); <= 0 dBFS.
         preamp_gain_db: Tesira preamp gain during the calibration.
         calibrated_on: Date of the calibration.
     """

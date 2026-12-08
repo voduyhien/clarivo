@@ -15,7 +15,8 @@ def dbfs_to_dbspl(
     """Convert levels in dBFS to dB SPL.
 
     Args:
-        levels_dbfs: Levels at the measurement-mic input, any shape.
+        levels_dbfs: RMS levels at the measurement-mic input in dB re full-scale peak (the
+            convention of ``MicCalibration.reading_dbfs``), any shape.
         calibration: Calibration of that microphone.
         preamp_gain_db: Tesira preamp gain during the measurement.
 
