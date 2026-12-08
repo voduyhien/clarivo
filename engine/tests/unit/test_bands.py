@@ -6,7 +6,13 @@ import math
 import numpy as np
 import pytest
 
-from clarivo.dsp.bands import Band, band_levels_db, band_minimum, third_octave_bands
+from clarivo.dsp.bands import (
+    Band,
+    band_levels_db,
+    band_minimum,
+    octave_bands,
+    third_octave_bands,
+)
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 
 FS_HZ = 48_000.0
@@ -52,6 +58,40 @@ class TestThirdOctaveBands:
     def test_band_rejects_unordered_edges(self) -> None:
         with pytest.raises(InvalidParameterError):
             Band(center_hz=1_000.0, lower_hz=1_100.0, upper_hz=900.0)
+
+
+class TestOctaveBands:
+    def test_centres_are_base_ten_exact_midband_frequencies(self) -> None:
+        # IEC 61260-1:2014 clause 5: f_m = 1000 · G^n with G = 10^(3/10) for octave bands.
+        bands = octave_bands(63.0, 8_000.0)
+        centres = [b.center_hz for b in bands]
+        expected = [1_000.0 * 10 ** (3 * n / 10) for n in range(-4, 4)]
+        assert centres == pytest.approx(expected, rel=1e-12)
+
+    def test_edges_are_half_a_band_from_the_centre(self) -> None:
+        # IEC 61260-1:2014 clause 5: f_1,2 = f_m · G^(∓1/2), G = 10^(3/10).
+        (band,) = octave_bands(1_000.0, 1_000.0)
+        assert band.lower_hz == pytest.approx(1_000.0 * 10 ** (-3 / 20), rel=1e-12)
+        assert band.upper_hz == pytest.approx(1_000.0 * 10 ** (3 / 20), rel=1e-12)
+
+    def test_adjacent_bands_share_edges(self) -> None:
+        bands = octave_bands(63.0, 8_000.0)
+        for low, high in itertools.pairwise(bands):
+            assert high.lower_hz == pytest.approx(low.upper_hz, rel=1e-12)
+
+    def test_octave_centres_are_every_third_third_octave_centre(self) -> None:
+        octaves = [b.center_hz for b in octave_bands(125.0, 4_000.0)]
+        thirds = [b.center_hz for b in third_octave_bands(125.0, 4_000.0)][::3]
+        assert octaves == pytest.approx(thirds, rel=1e-12)
+
+    @pytest.mark.parametrize(("low", "high"), [(0.0, 100.0), (200.0, 100.0), (math.inf, 1e9)])
+    def test_invalid_range_is_refused(self, low: float, high: float) -> None:
+        with pytest.raises(InvalidParameterError):
+            octave_bands(low, high)
+
+    def test_range_without_any_centre_is_refused(self) -> None:
+        with pytest.raises(InvalidParameterError, match="no band centre"):
+            octave_bands(1_100.0, 1_900.0)
 
 
 class TestBandLevels:

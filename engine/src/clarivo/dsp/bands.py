@@ -25,6 +25,9 @@ REFERENCE_FREQUENCY_HZ: Final = 1_000.0
 # IEC 61260-1:2014 clause 5: one-third-octave bands, base-10 system: centres 10^(1/10) apart,
 # edges 10^(1/20) from the centre.
 THIRD_OCTAVE_BANDS_PER_DECADE: Final = 10
+# IEC 61260-1:2014 clause 5: octave bands, base-10 system: centres G = 10^(3/10) apart, i.e.
+# 10/3 bands per decade, edges G^(1/2) = 10^(3/20) from the centre.
+OCTAVE_BANDS_PER_DECADE: Final = 10 / 3
 # Relative tolerance when deciding whether a computed centre lies inside a requested range, so
 # that a range given by its exact centres (e.g. 1000.0 .. 1000.0) is not lost to rounding.
 _RANGE_REL_TOLERANCE: Final = 1e-9
@@ -53,6 +56,24 @@ class Band:
             raise InvalidParameterError(msg)
 
 
+def octave_bands(f_low_hz: float, f_high_hz: float) -> tuple[Band, ...]:
+    """Return the octave bands whose exact centre lies in ``[f_low_hz, f_high_hz]``.
+
+    Source: IEC 61260-1:2014 clause 5 (base-10 mid-band and band-edge frequencies, ``b = 1``).
+
+    Args:
+        f_low_hz: Lowest centre to include, > 0.
+        f_high_hz: Highest centre to include, >= ``f_low_hz``.
+
+    Returns:
+        Bands in increasing order of frequency.
+
+    Raises:
+        InvalidParameterError: If the range is invalid or contains no centre.
+    """
+    return _fractional_octave_bands(f_low_hz, f_high_hz, OCTAVE_BANDS_PER_DECADE)
+
+
 def third_octave_bands(f_low_hz: float, f_high_hz: float) -> tuple[Band, ...]:
     """Return the one-third-octave bands whose exact centre lies in ``[f_low_hz, f_high_hz]``.
 
@@ -68,10 +89,16 @@ def third_octave_bands(f_low_hz: float, f_high_hz: float) -> tuple[Band, ...]:
     Raises:
         InvalidParameterError: If the range is invalid or contains no centre.
     """
+    return _fractional_octave_bands(f_low_hz, f_high_hz, THIRD_OCTAVE_BANDS_PER_DECADE)
+
+
+def _fractional_octave_bands(
+    f_low_hz: float, f_high_hz: float, per_decade: float
+) -> tuple[Band, ...]:
+    """Bands with centres ``1000 · 10^(n / per_decade)`` and edges half a band either side."""
     if not (math.isfinite(f_low_hz) and math.isfinite(f_high_hz) and 0.0 < f_low_hz <= f_high_hz):
         msg = f"need 0 < f_low_hz <= f_high_hz, got ({f_low_hz!r}, {f_high_hz!r})"
         raise InvalidParameterError(msg)
-    per_decade = THIRD_OCTAVE_BANDS_PER_DECADE
     half_band = 10.0 ** (1.0 / (2 * per_decade))
     low = f_low_hz * (1.0 - _RANGE_REL_TOLERANCE)
     high = f_high_hz * (1.0 + _RANGE_REL_TOLERANCE)
