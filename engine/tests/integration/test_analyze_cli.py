@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.io import wavfile
 
-from clarivo.cli.analyze import main
+from clarivo.cli.analyze import main, wav_to_float
 from dsp_signals import exponential_noise_ir
 
 FS_HZ = 48_000
@@ -131,6 +131,16 @@ def test_bands_the_filter_bank_refuses_are_left_out_with_a_note(
     assert any("7943" in note for note in report["notes"])
 
 
+def test_a_sample_rate_too_low_for_every_band_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # At 100 Hz, 0.4·fs = 40 Hz lies below the upper edge of the lowest (63 Hz) octave.
+    wav = _write(tmp_path / "slow.wav", np.zeros(1_000, dtype=np.float32), fs_hz=100)
+
+    assert main([str(wav)]) == 1
+    assert "no band fits" in capsys.readouterr().err
+
+
 def test_invalid_values_are_shown_with_their_reason(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -148,3 +158,18 @@ def test_invalid_values_are_shown_with_their_reason(
 def test_missing_file_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main([str(tmp_path / "missing.wav")]) == 1
     assert "missing.wav" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (np.array([0, 255, 128], dtype=np.uint8), [-1.0, 127.0 / 128.0, 0.0]),
+        (np.array([-32768, 16384], dtype=np.int16), [-1.0, 0.5]),
+        # scipy returns 24-bit WAV left-justified in int32: full scale is still 2**31.
+        (np.array([-(2**31), 2**30], dtype=np.int32), [-1.0, 0.5]),
+        (np.array([0.25], dtype=np.float32), [0.25]),
+    ],
+    ids=["uint8", "int16", "int32-or-24bit", "float32"],
+)
+def test_wav_samples_are_scaled_to_full_scale_one(data: np.ndarray, expected: list[float]) -> None:
+    assert wav_to_float(data) == pytest.approx(expected, abs=1e-12)

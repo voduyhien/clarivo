@@ -21,7 +21,8 @@ REFERENCE_DIR: Final = Path(__file__).resolve().parents[1] / "data" / "reference
 # Phase file, task 2.1: T30 and EDT within 5 %, C50 within 0.5 dB of REW.
 TIME_TOLERANCE: Final = 0.05
 C50_TOLERANCE_DB: Final = 0.5
-# Nominal band labels (125, 250 …) differ from the exact base-10 centres by under 2 %.
+# Nominal band labels (125, 250 …) differ from the exact base-10 centres by under 2 %; octave
+# neighbours are a factor of 2 apart, so 6 % can never match the wrong band.
 NOMINAL_MATCH: Final = 0.06
 
 CASES: Final = sorted(p for p in REFERENCE_DIR.glob("*.wav") if p.with_suffix(".json").exists())
@@ -49,6 +50,11 @@ def _entry(entries: tuple[BandParameters, ...], nominal_hz: float) -> BandParame
 def test_matches_rew(wav: Path) -> None:
     reference = json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))
     assert hashlib.sha256(wav.read_bytes()).hexdigest() == reference["wav_sha256"]
+    for key in ("edt_s", "t30_s", "c50_db"):
+        assert len(reference[key]) == len(reference["bands_hz"]), (
+            f"{wav.with_suffix('.json').name}: {key} has {len(reference[key])} values for "
+            f"{len(reference['bands_hz'])} bands"
+        )
     fs_hz, ir = _read(wav)
     # The same bands clarivo-analyze uses, so the comparison matches what Hiển sees.
     bands, _ = supported_bands("octave", fs_hz)

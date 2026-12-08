@@ -8,6 +8,8 @@ Rules (CLAUDE.md §5):
 - Only IRs from Hiển's bench or rooms he authorises; **never customer data**.
 - Keep files small (a mono 32-bit float IR of 2 s at 48 kHz is 384 kB); several MB needs Hiển's OK.
 - Record the SHA-256 of each WAV in its JSON.
+- Export the IR as mono; in a multichannel file only the first channel is compared.
+- Every array in the JSON has one value per entry of `bands_hz`.
 
 ## `<name>.json`
 

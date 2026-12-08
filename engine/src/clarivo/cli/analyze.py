@@ -8,6 +8,9 @@ Usage::
 Prints EDT, T20, T30, curvature, C50, C80, D50 and INR per octave (63 Hz - 8 kHz) or one-third
 octave (50 Hz - 10 kHz) band. A value the measurement cannot support is shown as "—" with its
 reason in the notes. Reading the WAV file is done here, in ``cli``, never in the pure core.
+
+Units: times in s, C50 and C80 in dB, INR in dB; D50 is shown in % in the table and as a ratio
+0..1 in the ``--json`` output.
 """
 
 from __future__ import annotations
@@ -80,6 +83,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Args:
         argv: Arguments without the program name; None to read ``sys.argv``.
+
+    Raises:
+        SystemExit: With code 2 when argparse rejects the arguments (it exits rather than
+            returning).
     """
     args = _parser().parse_args(argv)
     path: Path = args.wav
@@ -95,6 +102,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _EXIT_USAGE
     ir = samples if samples.ndim == 1 else samples[:, args.channel]
     bands, notes = supported_bands(args.bands, float(fs_hz))
+    if not bands:
+        sys.stderr.write(f"clarivo-analyze: {path}: no band fits a sample rate of {fs_hz} Hz\n")
+        return _EXIT_ERROR
     try:
         result = analyse_ir(np.ascontiguousarray(ir), fs_hz=float(fs_hz), bands=bands)
     except DspError as error:
