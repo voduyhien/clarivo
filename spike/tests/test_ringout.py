@@ -16,6 +16,7 @@ from bench.ringout import RingoutResult, master_levels, run_ringouts
 from bench.ringout_report import (
     DETECTOR_EARLY_DB,
     GATE_FREQUENCY_OCTAVES,
+    RingoutBench,
     detector_late_db,
     frequency_error_octaves,
     passes_gate,
@@ -256,7 +257,7 @@ def test_gate_verdict(master_db: float, frequency_hz: float, rang: bool, expecte
 def test_report_and_results_file(tmp_path: Path) -> None:
     results = (_result(-4.0, 1_000.0), _result(-1.0, 1_000.0, rang=False))
     report = ringout_report(
-        results, started=datetime(2026, 12, 7, 20, 0), simulated=True, step_db=STEP_DB
+        results, started=datetime(2026, 12, 7, 20, 0), bench=RingoutBench.SIMULATED, step_db=STEP_DB
     )
     assert "[-5.0; -3.1] dB" in report  # trip -4.0: [trip - 2 steps, trip + 0.9]
     assert "Vòng giả lập" in report

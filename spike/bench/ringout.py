@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 from uuid import UUID
@@ -236,6 +236,7 @@ def run_ringouts(
     rig: RingoutRig,
     operator: Operator,
     guard: SafetyGuard,
+    on_result: Callable[[RingoutResult], None] | None = None,
 ) -> tuple[RingoutResult, ...]:
     """Ring out every configuration and subset; see the module docstring.
 
@@ -247,6 +248,8 @@ def run_ringouts(
         rig: The loop.
         operator: The person at the bench.
         guard: Session safety guard; the detector trips it.
+        on_result: Called with each finished ring-out, so a caller keeps the results done
+            before an E-STOP or an error stops the session.
 
     Returns:
         The ring-outs done, in order; fewer if the operator stopped.
@@ -305,6 +308,8 @@ def run_ringouts(
                 guard=guard,
             )
             results.append(result)
+            if on_result is not None:
+                on_result(result)
             if result.rang:
                 operator.say(
                     f"  HÚ ở CL_Master {result.master_db:+.1f} dB: đã mute CL_Master. "
