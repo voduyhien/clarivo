@@ -274,12 +274,15 @@ def test_report_rebuilt_from_the_files_equals_the_live_report(tmp_path: Path) ->
         out_dir=tmp_path,
         started=STARTED,
     )
-    live = survey_report(
-        analyse_survey([scenario_runs(r.scenario, r.zones) for r in results], band_hz=BAND_HZ),
-        started=STARTED,
-    )
+    live_runs = [scenario_runs(r.scenario, r.zones) for r in results]
+    live = survey_report(analyse_survey(live_runs, band_hz=BAND_HZ), started=STARTED)
     stored = load_survey(tmp_path)
     assert stored.started == STARTED
+    # The sim has no noise events, so equal reports alone would not catch a column shift.
+    for live_run, stored_run in zip(live_runs, stored.runs, strict=True):
+        np.testing.assert_array_equal(live_run.peak_dbfs, stored_run.peak_dbfs)
+        assert live_run.peak_dbfs.shape == (2, 4, 2)  # runs x lobes x zones
+        assert np.all(live_run.peak_dbfs > -60.0)  # lobes, not the loopback or M23 columns
     rebuilt = survey_report(
         analyse_survey(stored.runs, band_hz=stored.report_band_hz), started=stored.started
     )
@@ -378,3 +381,50 @@ def test_a_zone_change_is_found_on_that_zone_only(tmp_path: Path) -> None:
     for detail in _by_name(analysis, "z2").details:
         expected = 1.0 if detail.zone == "Z2" else 0.0
         assert detail.change_max_db == pytest.approx(expected, abs=NOISE_BOUND_DB)
+
+
+def test_a_louder_recording_is_reported_as_a_possible_noise_event(tmp_path: Path) -> None:
+    # Same stimulus, recording peak 6 dB higher on one run: a noise event (bench, 2026-12-07).
+    survey_dir = _stored_survey(tmp_path)
+    path = survey_dir / "ref" / "Z1_run2.npz"
+    with np.load(path) as data:
+        names = list(data["channel_names"])
+        peaks = data["peak_dbfs"].copy()
+    peaks[1 + names.index("L2")] += 6.0  # column 0 is the loopback
+    _rewrite(path, peak_dbfs=peaks)
+    stored = load_survey(survey_dir)
+    analysis = analyse_survey(stored.runs, band_hz=stored.report_band_hz)
+    events = _by_name(analysis, "ref").noise_events
+    assert [(e.lobe, e.zone, e.run) for e in events] == [("L2", "Z1", 2)]
+    assert events[0].rise_db == pytest.approx(6.0, abs=0.01)  # the sim peaks agree within 0.01
+    assert _by_name(analysis, "door").noise_events == ()
+    report = survey_report(analysis, started=stored.started)
+    assert "`ref`: L2 x Z1, lần 2: đỉnh bản ghi cao hơn các lần khác 6.0 dB" in report
+
+
+def test_a_file_without_peak_is_refused(tmp_path: Path) -> None:
+    survey_dir = _stored_survey(tmp_path)
+    path = survey_dir / "ref" / "Z1_run1.npz"
+    with np.load(path) as data:
+        arrays = {key: data[key] for key in data.files if key != "peak_dbfs"}
+    np.savez(path, **arrays)
+    with pytest.raises(SurveyFilesError, match="peak_dbfs"):
+        load_survey(survey_dir)
+
+
+def test_a_lobe_without_signal_has_no_noise_events(tmp_path: Path) -> None:
+    # An empty input: its IR is noise, so its recording peak says nothing about noise events
+    # (same gate as the measure-h report).
+    survey_dir = _stored_survey(tmp_path)
+    for run in (1, 2):
+        path = survey_dir / "ref" / f"Z1_run{run}.npz"
+        with np.load(path) as data:
+            names = list(data["channel_names"])
+            pnr = data["pnr_db"].copy()
+            peaks = data["peak_dbfs"].copy()
+        pnr[names.index("L2")] = 13.0
+        peaks[1 + names.index("L2")] = -101.0 if run == 1 else -95.0
+        _rewrite(path, pnr_db=pnr, peak_dbfs=peaks)
+    stored = load_survey(survey_dir)
+    analysis = analyse_survey(stored.runs, band_hz=stored.report_band_hz)
+    assert _by_name(analysis, "ref").noise_events == ()

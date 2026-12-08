@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from bench.analysis import NOISE_EVENT_RISE_DB
 from bench.survey_analysis import (
     BUDGET_STEP_DB,
     REPEATABILITY_LIMIT_DB,
@@ -51,6 +52,8 @@ def survey_report(analysis: SurveyAnalysis, *, started: datetime) -> str:
             f"bội {BUDGET_STEP_DB:g} dB. Đây là đề xuất (chờ anh chốt 1.4-Q2); Δ biên tính với "
             "G đều, task 1.5 tính lại với 3 cấu hình G thật."
         )
+    lines += ["", "## Lần đo nghi có tiếng động", ""]
+    lines += _noise_event_lines(analysis)
     lines += ["", "## Chi tiết theo lobe x zone", ""]
     for summary in analysis.scenarios:
         lines += _detail_section(summary)
@@ -81,4 +84,25 @@ def _detail_section(s: ScenarioSummary) -> list[str]:
         for d in s.details
     ]
     lines.append("")
+    return lines
+
+
+def _noise_event_lines(analysis: SurveyAnalysis) -> list[str]:
+    events = [(s.name, e) for s in analysis.scenarios for e in s.noise_events]
+    if not events:
+        return [
+            "- Không có lần đo nào có đỉnh bản ghi cao hơn các lần khác "
+            f"> {NOISE_EVENT_RISE_DB:g} dB."
+        ]
+    lines = [
+        f"Đỉnh bản ghi cao hơn trung vị các lần khác > {NOISE_EVENT_RISE_DB:g} dB dù mức phát như "
+        "nhau: có thể có tiếng động lọt vào. Chỉ là cảnh báo; số liệu không bị loại. Nên đo lại "
+        "kịch bản đó. Tiếng động nhỏ hơn sweep không bị phát hiện.",
+        "",
+    ]
+    lines += [
+        f"- `{name}`: {e.lobe} x {e.zone}, lần {e.run}: đỉnh bản ghi cao hơn các lần khác "
+        f"{e.rise_db:.1f} dB."
+        for name, e in events
+    ]
     return lines

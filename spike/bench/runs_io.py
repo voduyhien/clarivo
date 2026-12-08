@@ -105,9 +105,9 @@ def _load_scenario(
         return None
     first = _read_run(paths[0][0])
     lobe_index = [k for k, channel in enumerate(first.channel_names) if channel != M23_NAME]
-    h_runs, pnr_runs = [], []
+    h_runs, pnr_runs, peak_runs = [], [], []
     for row in paths:
-        h_zones, pnr_zones = [], []
+        h_zones, pnr_zones, peak_zones = [], [], []
         for zone, path in zip(zones, row, strict=True):
             run = _read_run(path)
             if run.channel_names != first.channel_names:
@@ -123,8 +123,10 @@ def _load_scenario(
                     raise SurveyFilesError(msg)
             h_zones.append(run.values[:, lobe_index])
             pnr_zones.append(run.pnr_db[lobe_index])
+            peak_zones.append(run.peak_dbfs[[k + 1 for k in lobe_index]])  # loopback first
         h_runs.append(np.stack(h_zones, axis=-1))
         pnr_runs.append(np.stack(pnr_zones, axis=-1))
+        peak_runs.append(np.stack(peak_zones, axis=-1))
     return ScenarioRuns(
         name=name,
         in_budget=bool(scenario["in_budget"]),
@@ -134,6 +136,7 @@ def _load_scenario(
         zones=tuple(zones),
         h=np.stack(h_runs),
         pnr_db=np.stack(pnr_runs),
+        peak_dbfs=np.stack(peak_runs),
     )
 
 
@@ -143,6 +146,7 @@ class _StoredRun:
     freqs_hz: NDArray[np.float64]
     values: NDArray[np.complex128]
     pnr_db: NDArray[np.float64]
+    peak_dbfs: NDArray[np.float64]
     metadata: dict[str, Any]
 
 
@@ -154,6 +158,7 @@ def _read_run(path: Path) -> _StoredRun:
                 freqs_hz=np.asarray(data["freqs_hz"], dtype=np.float64),
                 values=np.asarray(data["values"], dtype=np.complex128),
                 pnr_db=np.asarray(data["pnr_db"], dtype=np.float64),
+                peak_dbfs=np.asarray(data["peak_dbfs"], dtype=np.float64),
                 metadata=dict(json.loads(str(data["metadata"]))),
             )
     except (OSError, ValueError, KeyError, TypeError) as exc:

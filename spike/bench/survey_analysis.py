@@ -32,6 +32,7 @@ from uuid import UUID
 import numpy as np
 from numpy.typing import NDArray
 
+from bench.analysis import NO_SIGNAL_PNR_DB, NOISE_EVENT_RISE_DB, peak_rise_db
 from bench.config import SurveyScenario
 from bench.measure_h import ZoneResult
 from clarivo.domain.channels import ZoneId
@@ -73,6 +74,7 @@ class ScenarioRuns:
         zones: Zone names.
         h: H per run, shape ``(n_runs, n_freqs, n_lobes, n_zones)`` (rows = lobes, ADR-0010).
         pnr_db: Peak-to-noise ratio per run, shape ``(n_runs, n_lobes, n_zones)``.
+        peak_dbfs: Peak of each raw recording, same shape as ``pnr_db``.
     """
 
     name: str
@@ -83,6 +85,24 @@ class ScenarioRuns:
     zones: tuple[str, ...]
     h: NDArray[np.complex128]
     pnr_db: NDArray[np.float64]
+    peak_dbfs: NDArray[np.float64]
+
+
+@dataclass(frozen=True, slots=True)
+class NoiseEvent:
+    """A run whose recording peak stands out from the other runs (possible noise event).
+
+    Attributes:
+        lobe: Lobe name.
+        zone: Zone name.
+        run: Run number, from 1.
+        rise_db: Peak minus the median peak of the other runs (``analysis.peak_rise_db``).
+    """
+
+    lobe: str
+    zone: str
+    run: int
+    rise_db: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +124,7 @@ class ScenarioSummary:
         margin_change_db: Mean margin change per band over the runs, shape ``(n_bands,)``.
         margin_change_max_db: Signed margin change of largest magnitude over runs and bands.
         margin_change_at_hz: Centre of the band where it occurs.
+        noise_events: Runs flagged as a possible noise event, in (lobe, zone, run) order.
     """
 
     name: str
@@ -121,6 +142,7 @@ class ScenarioSummary:
     margin_change_at_hz: float
     pnr_median_db: float
     details: tuple[LobeZoneDetail, ...]
+    noise_events: tuple[NoiseEvent, ...]
 
     @property
     def repeatable(self) -> bool:
@@ -155,6 +177,15 @@ def scenario_runs(scenario: SurveyScenario, zones: Sequence[ZoneResult]) -> Scen
             for k in range(n_runs)
         ]
     )
+    # peak_dbfs has the loopback in column 0, so channel k is column k + 1.
+    peaks = np.stack(
+        [
+            np.stack(
+                [zone.runs[k].peak_dbfs[[i + 1 for i in lobe_index]] for zone in zones], axis=-1
+            )
+            for k in range(n_runs)
+        ]
+    )
     return ScenarioRuns(
         name=scenario.name,
         in_budget=scenario.in_budget,
@@ -164,6 +195,7 @@ def scenario_runs(scenario: SurveyScenario, zones: Sequence[ZoneResult]) -> Scen
         zones=tuple(zone.zone for zone in zones),
         h=h,
         pnr_db=pnr,
+        peak_dbfs=peaks,
     )
 
 
@@ -316,4 +348,18 @@ def _summarise(
         margin_change_at_hz=float(band_centres[worst[1]]),
         pnr_median_db=float(np.median(runs.pnr_db)),
         details=details,
+        noise_events=_noise_events(runs),
+    )
+
+
+def _noise_events(runs: ScenarioRuns) -> tuple[NoiseEvent, ...]:
+    rise = peak_rise_db(runs.peak_dbfs)  # (n_runs, n_lobes, n_zones)
+    # A path without signal in any run is an empty input: its peaks are noise, as in measure-h.
+    has_signal = np.max(runs.pnr_db, axis=0) >= NO_SIGNAL_PNR_DB
+    return tuple(
+        NoiseEvent(lobe=lobe, zone=zone, run=k + 1, rise_db=float(rise[k, i, j]))
+        for i, lobe in enumerate(runs.lobes)
+        for j, zone in enumerate(runs.zones)
+        for k in range(rise.shape[0])
+        if has_signal[i, j] and rise[k, i, j] > NOISE_EVENT_RISE_DB
     )

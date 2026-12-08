@@ -47,6 +47,23 @@ HARMONIC_GUARD_ORDER: Final = 20
 PRE_RINGING_SHARE: Final = 0.5
 # A recording peak at or above this level is reported as possible clipping.
 CLIP_WARNING_DBFS: Final = -1.0
+# Below this PNR a channel is reported as carrying no signal. A noise-only IR of N samples has
+# max²/mean² of about 2·ln N (Gaussian extreme value): 13.9 dB for N = 2e5, the linear IR of a
+# 5 s sweep; empty inputs on the Scarlett bench gave 12-13 dB (2026-12-06). 20 dB keeps 6 dB
+# above that; the noisiest real measurement that day still had 43 dB.
+NO_SIGNAL_PNR_DB: Final = 20.0
+# Below this PNR the report warns of a high noise floor. Decided by Hiển on 2026-12-07
+# (docs/decisions/2026-12-04-task-1.3-open-questions.md, Q9).
+PNR_TARGET_DB: Final = 60.0
+# A run whose recording peak exceeds the median of the other runs by more than this, at the same
+# stimulus level, is reported as a possible noise event. On an unchanged path the peaks agree
+# within 0.1 dB (bench, 2026-12-07: -19.5, -19.5 dBFS). To raise the peak by 3 dB, a noise event
+# must reach about -7.7 dB re the sweep peak if it coincides with it in time and sign
+# (1 + 0.41 = 10^(3/20)), or about +3 dB if it happens at another moment. A heuristic: quieter
+# events go unseen, and a real change of the path (e.g. a body in the way) moves the peak too.
+NOISE_EVENT_RISE_DB: Final = 3.0
+# A run's peak can only stand out against at least one other run.
+_MIN_RUNS_TO_COMPARE: Final = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +78,8 @@ class RunAnalysis:
         linear_ir: Linear part of each IR as saved to WAV: the pre-ringing window, then the
             causal part; time 0 (the loopback) is at sample ``time_zero_sample``.
         time_zero_sample: Index of time 0 in ``linear_ir``.
-        delay_s: Delay of each channel after the loopback (IR peak, decision 1.1-Q4).
+        delay_s: Delay of each channel after the loopback (IR peak, decision 1.1-Q4); negative
+            when the channel arrives before the loopback.
         pnr_db: Peak-to-noise ratio of each linear IR; the SNR of the report
             (decision task-1.3 Q3).
         peak_dbfs: Peak of each raw recording, loopback first then ``channel_names``.
@@ -101,6 +119,26 @@ def window_linear(ir: NDArray[np.float64], n_linear: int, n_pre: int) -> NDArray
     return windowed
 
 
+def signed_delay_s(linear_ir: NDArray[np.float64], time_zero_sample: int, fs_hz: float) -> float:
+    """Delay of the IR peak relative to time 0, negative when the peak lies before time 0.
+
+    A channel whose path has less latency than the loopback peaks in the pre-ringing window
+    (decision 1.1-Q4: delay = IR peak). Searching ``linear_ir`` (pre-ringing window, then the
+    causal part) keeps that peak before time 0 instead of reading it as almost a full period.
+
+    Args:
+        linear_ir: One channel of ``RunAnalysis.linear_ir``.
+        time_zero_sample: Index of time 0 in ``linear_ir``.
+        fs_hz: Sample rate.
+
+    Returns:
+        Delay in seconds; negative if the channel arrives before the loopback. Valid while the
+        peak lies more than the sinc half-width (64 samples) inside ``linear_ir``: its two ends
+        are not neighbours in time, but ``estimate_delay_samples`` wraps its window around them.
+    """
+    return estimate_delay_s(linear_ir, fs_hz) - time_zero_sample / fs_hz
+
+
 def analyse_run(
     recording: NDArray[np.float64],
     *,
@@ -135,22 +173,46 @@ def analyse_run(
     )
 
     values: NDArray[np.complex128] = np.fft.rfft(ir, axis=0)
+    linear_ir = np.concatenate([full_ir[full_ir.shape[0] - n_pre :], full_ir[:n_linear]])
     return RunAnalysis(
         channel_names=channel_names,
         freqs_hz=np.fft.rfftfreq(ir.shape[0], d=1.0 / fs),
         values=values,
-        linear_ir=np.concatenate([full_ir[full_ir.shape[0] - n_pre :], full_ir[:n_linear]]),
+        linear_ir=linear_ir,
         time_zero_sample=n_pre,
-        delay_s=np.array([estimate_delay_s(ir[:, k], fs) for k in range(ir.shape[1])]),
+        delay_s=np.array(
+            [signed_delay_s(linear_ir[:, k], n_pre, fs) for k in range(linear_ir.shape[1])]
+        ),
         pnr_db=np.array(
             [
-                ir_peak_to_noise_db(full_ir[:n_linear, k], fs_hz=fs, noise_window_s=noise_window_s)
-                for k in range(ir.shape[1])
+                # On linear_ir, so a channel ahead of the loopback keeps its peak (pre-ringing
+                # window); the noise window is still the end of the causal part.
+                ir_peak_to_noise_db(linear_ir[:, k], fs_hz=fs, noise_window_s=noise_window_s)
+                for k in range(linear_ir.shape[1])
             ]
         ),
         peak_dbfs=peak_dbfs(recording),
         loopback_delay_s=estimate_delay_s(loopback_ir[:, 0], fs),
     )
+
+
+def peak_rise_db(peaks_dbfs: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Recording peak of each run minus the median peak of the other runs.
+
+    Args:
+        peaks_dbfs: Peaks per run along axis 0 (any further axes are independent channels).
+
+    Returns:
+        Same shape; zeros when there are fewer than two runs.
+    """
+    n_runs = peaks_dbfs.shape[0]
+    rise = np.zeros_like(peaks_dbfs, dtype=np.float64)
+    if n_runs < _MIN_RUNS_TO_COMPARE:
+        return rise
+    for k in range(n_runs):
+        others = np.delete(peaks_dbfs, k, axis=0)
+        rise[k] = peaks_dbfs[k] - np.median(others, axis=0)
+    return rise
 
 
 @dataclass(frozen=True, slots=True)
