@@ -2,6 +2,7 @@
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.signal import fftconvolve
 
 
 def fractional_delay(signal: NDArray[np.float64], delay_samples: float) -> NDArray[np.float64]:
@@ -96,3 +97,52 @@ def bandlimited_pulse(
         spectrum[-1] = spectrum[-1].real
     pulse: NDArray[np.float64] = np.fft.irfft(spectrum, n_samples)
     return pulse / float(np.max(np.abs(pulse)))
+
+
+def exponential_noise_ir(
+    *,
+    t60_s: float,
+    fs_hz: float,
+    length_s: float,
+    seed: int,
+    noise_floor_db: float | None = None,
+) -> NDArray[np.float64]:
+    """Gaussian noise with an exponential envelope from sample 0, plus an optional noise floor.
+
+    The decaying part has an RMS of 1 (0 dB) at ``t = 0`` and loses 60 dB of energy per
+    ``t60_s`` (amplitude envelope ``10^(-3·t/t60)``), so its expected Schroeder curve has a slope
+    of exactly ``-60 / t60_s`` dB/s. The optional floor is stationary Gaussian noise with RMS
+    ``10^(noise_floor_db/20)``, drawn from an independent stream of the same seed.
+    """
+    rng = np.random.default_rng(seed)
+    n = round(length_s * fs_hz)
+    t_s = np.arange(n) / fs_hz
+    ir: NDArray[np.float64] = 10.0 ** (-3.0 * t_s / t60_s) * rng.standard_normal(n)
+    if noise_floor_db is not None:
+        ir = ir + 10.0 ** (noise_floor_db / 20.0) * rng.standard_normal(n)
+    return ir
+
+
+def expected_band_energy(
+    *,
+    t60_s: float,
+    n_samples: int,
+    fs_hz: float,
+    band_impulse_response: NDArray[np.float64],
+    time_reversed: bool,
+) -> NDArray[np.float64]:
+    """Expected squared output of a band filter fed with exponentially decaying white noise.
+
+    For white noise ``w`` with an envelope ``a(t)``, ``E[y(t)²] = sum_k h(k)² · a(t - k)²`` when
+    filtering forward, and ``sum_k h(k)² · a(t + k)²`` when filtering time-reversed. This is the
+    exact ensemble mean, so a decay analysis on ``sqrt(E[y²])`` shows the bias the filter adds,
+    without the random scatter of a single noise realisation.
+    """
+    envelope_sq = 10.0 ** (-6.0 * np.arange(n_samples) / fs_hz / t60_s)
+    kernel = band_impulse_response**2
+    if time_reversed:
+        energy = fftconvolve(envelope_sq[::-1], kernel)[:n_samples][::-1]
+    else:
+        energy = fftconvolve(envelope_sq, kernel)[:n_samples]
+    clipped: NDArray[np.float64] = np.maximum(energy, 0.0)  # FFT rounding can dip below zero
+    return clipped
