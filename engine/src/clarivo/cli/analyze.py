@@ -88,13 +88,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError) as error:
         sys.stderr.write(f"clarivo-analyze: cannot read {path}: {error}\n")
         return _EXIT_ERROR
-    samples = _to_float(data)
+    samples = wav_to_float(data)
     n_channels = 1 if samples.ndim == 1 else samples.shape[1]
     if not 0 <= args.channel < n_channels:
         sys.stderr.write(f"clarivo-analyze: channel {args.channel} not in 0..{n_channels - 1}\n")
         return _EXIT_USAGE
     ir = samples if samples.ndim == 1 else samples[:, args.channel]
-    bands, notes = _supported_bands(args.bands, float(fs_hz))
+    bands, notes = supported_bands(args.bands, float(fs_hz))
     try:
         result = analyse_ir(np.ascontiguousarray(ir), fs_hz=float(fs_hz), bands=bands)
     except DspError as error:
@@ -107,8 +107,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     return _EXIT_OK
 
 
-def _to_float(data: NDArray[np.generic]) -> NDArray[np.float64]:
-    """WAV samples as floats with full scale at 1.0."""
+def wav_to_float(data: NDArray[np.generic]) -> NDArray[np.float64]:
+    """WAV samples as floats with full scale at 1.0.
+
+    Args:
+        data: Samples as ``scipy.io.wavfile.read`` returns them (uint8, int16, int32 or float).
+
+    Returns:
+        The samples scaled so that digital full scale is 1.0.
+    """
     if data.dtype in _INT_FULL_SCALE:
         return data.astype(np.float64) / _INT_FULL_SCALE[data.dtype]
     if data.dtype == np.uint8:
@@ -116,7 +123,16 @@ def _to_float(data: NDArray[np.generic]) -> NDArray[np.float64]:
     return data.astype(np.float64)
 
 
-def _supported_bands(kind: str, fs_hz: float) -> tuple[tuple[Band, ...], list[str]]:
+def supported_bands(kind: str, fs_hz: float) -> tuple[tuple[Band, ...], list[str]]:
+    """The default bands of one kind that the filter bank accepts at this sample rate.
+
+    Args:
+        kind: ``"octave"`` or ``"third"``.
+        fs_hz: Sample rate.
+
+    Returns:
+        The bands kept, and one note per band left out.
+    """
     if kind == "octave":
         candidates = octave_bands(*OCTAVE_RANGE_HZ)
     else:

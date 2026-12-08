@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from scipy.io import wavfile
 
-from clarivo.dsp.bands import octave_bands
+from clarivo.cli.analyze import supported_bands, wav_to_float
 from clarivo.dsp.room_acoustics import BandParameters, analyse_ir
 
 REFERENCE_DIR: Final = Path(__file__).resolve().parents[1] / "data" / "reference" / "rew"
@@ -23,15 +23,13 @@ TIME_TOLERANCE: Final = 0.05
 C50_TOLERANCE_DB: Final = 0.5
 # Nominal band labels (125, 250 …) differ from the exact base-10 centres by under 2 %.
 NOMINAL_MATCH: Final = 0.06
-# Full scale of the integer formats scipy returns.
-_INT_FULL_SCALE: Final = {np.dtype(np.int16): 2.0**15, np.dtype(np.int32): 2.0**31}
 
 CASES: Final = sorted(p for p in REFERENCE_DIR.glob("*.wav") if p.with_suffix(".json").exists())
 
 
 def _read(path: Path) -> tuple[float, np.ndarray]:
     fs_hz, data = wavfile.read(path)
-    samples = data.astype(np.float64) / _INT_FULL_SCALE.get(data.dtype, 1.0)
+    samples = wav_to_float(data)
     return float(fs_hz), samples if samples.ndim == 1 else samples[:, 0]
 
 
@@ -52,7 +50,8 @@ def test_matches_rew(wav: Path) -> None:
     reference = json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))
     assert hashlib.sha256(wav.read_bytes()).hexdigest() == reference["wav_sha256"]
     fs_hz, ir = _read(wav)
-    bands = tuple(b for b in octave_bands(63.0, 8_000.0) if b.upper_hz < fs_hz / 2.0)
+    # The same bands clarivo-analyze uses, so the comparison matches what Hiển sees.
+    bands, _ = supported_bands("octave", fs_hz)
     result = analyse_ir(ir, fs_hz=fs_hz, bands=bands)
 
     failures = []
