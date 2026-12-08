@@ -94,8 +94,8 @@ class DecayParameters:
         t20_s: Reverberation time from -5 to -25 dB.
         t30_s: Reverberation time from -5 to -35 dB.
         curvature_percent: ``100·(T30/T20 - 1)`` (ISO 3382-2 Annex B).
-        inr_db: Impulse-to-noise ratio; ``inf`` without a noise floor, ``None`` if no decay.
-        truncation: Lundeby truncation point in samples; ``None`` if no decay was found.
+        inr_db: Impulse-to-noise ratio (Lundeby); ``None`` if no decay was found.
+        truncation_samples: Lundeby truncation point in samples; ``None`` if no decay was found.
     """
 
     edt_s: Estimate
@@ -103,7 +103,7 @@ class DecayParameters:
     t30_s: Estimate
     curvature_percent: Estimate
     inr_db: float | None
-    truncation: int | None
+    truncation_samples: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,17 +165,19 @@ def decay_parameters(band_ir: NDArray[np.float64], *, fs_hz: float) -> DecayPara
     require_finite_1d(band_ir, "band_ir")
     require_valid_sample_rate(fs_hz)
     try:
-        truncation = lundeby(band_ir, fs_hz=fs_hz)
+        lundeby_result = lundeby(band_ir, fs_hz=fs_hz)
     except DspError as error:
-        reason = f"no decay above the noise: {error}"
+        reason = f"decay analysis (Lundeby) failed: {error}"
         none = Estimate.invalid(reason)
-        return DecayParameters(none, none, none, none, inr_db=None, truncation=None)
+        return DecayParameters(none, none, none, none, inr_db=None, truncation_samples=None)
     edc_db = schroeder_decay_db(
-        band_ir, truncation=truncation.truncation, tail_energy=truncation.tail_energy
+        band_ir,
+        truncation_samples=lundeby_result.truncation_samples,
+        tail_energy=lundeby_result.tail_energy,
     )
-    edt = _decay_time(edc_db, fs_hz, EDT_RANGE_DB, MIN_INR_EDT_DB, truncation)
-    t20 = _decay_time(edc_db, fs_hz, T20_RANGE_DB, MIN_INR_T20_DB, truncation)
-    t30 = _decay_time(edc_db, fs_hz, T30_RANGE_DB, MIN_INR_T30_DB, truncation)
+    edt = _decay_time(edc_db, fs_hz, EDT_RANGE_DB, MIN_INR_EDT_DB, lundeby_result)
+    t20 = _decay_time(edc_db, fs_hz, T20_RANGE_DB, MIN_INR_T20_DB, lundeby_result)
+    t30 = _decay_time(edc_db, fs_hz, T30_RANGE_DB, MIN_INR_T30_DB, lundeby_result)
     if t20.value is not None and t30.value is not None:
         curvature = Estimate.of(curvature_percent(t20_s=t20.value, t30_s=t30.value))
     else:
@@ -185,8 +187,8 @@ def decay_parameters(band_ir: NDArray[np.float64], *, fs_hz: float) -> DecayPara
         t20_s=t20,
         t30_s=t30,
         curvature_percent=curvature,
-        inr_db=truncation.inr_db,
-        truncation=truncation.truncation,
+        inr_db=lundeby_result.inr_db,
+        truncation_samples=lundeby_result.truncation_samples,
     )
 
 
@@ -217,7 +219,7 @@ def analyse_ir(
             apply_band_filter(ir, filt, time_reversed=True)[onset:], fs_hz=fs_hz
         )
         forward = apply_band_filter(ir, filt)[onset:]
-        c50, c80, d50 = _energy_ratios(forward, fs_hz, decay.truncation)
+        c50, c80, d50 = _energy_ratios(forward, fs_hz, decay.truncation_samples)
         entries.append(
             BandParameters(
                 band=filt.band,
@@ -239,11 +241,11 @@ def _decay_time(
     fs_hz: float,
     range_db: tuple[float, float],
     min_inr_db: float,
-    truncation: LundebyResult,
+    lundeby_result: LundebyResult,
 ) -> Estimate:
-    if truncation.inr_db < min_inr_db:
+    if lundeby_result.inr_db < min_inr_db:
         return Estimate.invalid(
-            f"INR {truncation.inr_db:.1f} dB < {min_inr_db:g} dB needed for "
+            f"INR {lundeby_result.inr_db:.1f} dB < {min_inr_db:g} dB needed for "
             f"{range_db[0]:g}..{range_db[1]:g} dB"
         )
     try:
@@ -255,9 +257,9 @@ def _decay_time(
 
 
 def _energy_ratios(
-    forward: NDArray[np.float64], fs_hz: float, truncation: int | None
+    forward: NDArray[np.float64], fs_hz: float, truncation_samples: int | None
 ) -> tuple[Estimate, Estimate, Estimate]:
-    if truncation is None:
+    if truncation_samples is None:
         none = Estimate.invalid("no decay above the noise")
         return none, none, none
     results = []
@@ -269,7 +271,12 @@ def _energy_ratios(
         try:
             results.append(
                 Estimate.of(
-                    function(forward, fs_hz=fs_hz, early_ms=early_ms, truncation=truncation)
+                    function(
+                        forward,
+                        fs_hz=fs_hz,
+                        early_ms=early_ms,
+                        truncation_samples=truncation_samples,
+                    )
                 )
             )
         except DspError as error:

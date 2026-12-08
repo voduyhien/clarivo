@@ -52,10 +52,6 @@ LUNDEBY_LATE_FIT_RANGE_DB: Final = 20.0
 # Step 10: iterate until the crossing point moves by less than one interval; 5 iterations are
 # enough in practice (the paper reports convergence in a few).
 LUNDEBY_MAX_ITERATIONS: Final = 5
-# Clarivo addition, not in the paper: if the "noise" region still decays by more than this over
-# its length, there is no noise floor inside the response (a noise-free or very short
-# measurement), so the response is used to its end and only the tail is extrapolated.
-NOISE_REGION_MAX_DECAY_DB: Final = 3.0
 # Fewest averaging intervals a response must span to be analysed at all.
 MIN_INTERVALS: Final = 10
 # Fewest points in any least-squares fit.
@@ -67,22 +63,24 @@ class LundebyResult:
     """Truncation point and compensation of a decay (Lundeby et al. 1995).
 
     Attributes:
-        truncation: Number of samples of the response to integrate (1..len).
-        tail_energy: Energy beyond ``truncation`` estimated from the late decay; added to the
-            Schroeder integral as its compensation term.
+        truncation_samples: Number of samples of the response to integrate (1..len).
+        tail_energy: Energy beyond the truncation estimated from the late decay, as a sum of
+            squared samples (FS²); added to the Schroeder integral as its compensation term.
         noise_level_db: Background noise, mean energy per sample, in dB re 1.
         late_decay_db_per_s: Slope of the late decay fit, negative.
         inr_db: Impulse-to-noise ratio: level of the preliminary decay line at the start of the
             response minus the noise level (as in the ITA-Toolbox; definition to confirm, A3).
-        noise_floor_found: ``False`` if the response decays to its end without a noise floor.
+            Always finite. If the response ends before the decay reaches a noise floor (a
+            noise-free or too short response), the last part of the decay is taken as the
+            "noise", so the INR is the decay range the response actually holds: the ISO 3382
+            range checks then still apply, and the compensation term restores the cut tail.
     """
 
-    truncation: int
+    truncation_samples: int
     tail_energy: float
     noise_level_db: float
     late_decay_db_per_s: float
     inr_db: float
-    noise_floor_found: bool
 
 
 def find_onset(ir: NDArray[np.float64], *, threshold_db: float = ONSET_THRESHOLD_DB) -> int:
@@ -110,7 +108,7 @@ def find_onset(ir: NDArray[np.float64], *, threshold_db: float = ONSET_THRESHOLD
 
 
 def schroeder_decay_db(
-    ir: NDArray[np.float64], *, truncation: int, tail_energy: float
+    ir: NDArray[np.float64], *, truncation_samples: int, tail_energy: float
 ) -> NDArray[np.float64]:
     """Schroeder backward-integrated energy decay curve, normalised to 0 dB at the start.
 
@@ -119,24 +117,24 @@ def schroeder_decay_db(
 
     Args:
         ir: Impulse response from its onset.
-        truncation: Number of samples to integrate, ``1 <= truncation <= len(ir)``.
+        truncation_samples: Number of samples to integrate, ``1 <= truncation_samples <= len(ir)``.
         tail_energy: Energy assumed beyond the truncation, >= 0.
 
     Returns:
-        Decay curve in dB, length ``truncation``.
+        Decay curve in dB, length ``truncation_samples``.
 
     Raises:
         InvalidSignalError: If the response is invalid or has no energy.
         InvalidParameterError: If the truncation or tail energy is out of range.
     """
     require_finite_1d(ir, "ir")
-    if not 1 <= truncation <= ir.size:
-        msg = f"truncation must be in 1..{ir.size}, got {truncation}"
+    if not 1 <= truncation_samples <= ir.size:
+        msg = f"truncation_samples must be in 1..{ir.size}, got {truncation_samples}"
         raise InvalidParameterError(msg)
     if not (math.isfinite(tail_energy) and tail_energy >= 0.0):
         msg = f"tail_energy must be finite and >= 0, got {tail_energy!r}"
         raise InvalidParameterError(msg)
-    energy = ir[:truncation] ** 2
+    energy = ir[:truncation_samples] ** 2
     backward = np.cumsum(energy[::-1])[::-1] + tail_energy
     if backward[0] == 0.0:
         msg = "the impulse response has no energy"
@@ -226,7 +224,7 @@ def lundeby(ir: NDArray[np.float64], *, fs_hz: float) -> LundebyResult:
         msg = "the response has no energy"
         raise InsufficientDynamicRangeError(msg)
     # Exact zeros after the last sample (zero padding, e.g. an exported IR) are not noise: drop
-    # them, so a padded noise-free response is treated as noise-free.
+    # them, so padding never lowers the noise estimate.
     energy = energy[: nonzero[-1] + 1]
     n = energy.size
     interval = max(1, round(LUNDEBY_INITIAL_INTERVAL_S * fs_hz))
@@ -240,51 +238,44 @@ def lundeby(ir: NDArray[np.float64], *, fs_hz: float) -> LundebyResult:
     peak = int(np.argmax(levels))
     stop = _first_below(levels, noise_db + LUNDEBY_PRELIMINARY_ABOVE_NOISE_DB, peak)
     slope, intercept = _fit(times[peak:stop], levels[peak:stop])
-    inr_db = intercept - noise_db
+    preliminary_intercept = intercept
     crossing = (noise_db - intercept) / slope
 
     # Steps 5-10: refine.
-    noise_floor_found = True
     for _ in range(LUNDEBY_MAX_ITERATIONS):
-        interval = max(1, round(10.0 / -slope / LUNDEBY_INTERVALS_PER_10_DB))
+        # Step 5, capped so that a shallow slope still leaves MIN_INTERVALS intervals to fit.
+        interval = max(
+            1, min(round(10.0 / -slope / LUNDEBY_INTERVALS_PER_10_DB), n // MIN_INTERVALS)
+        )
         times, levels = _interval_levels_db(energy, interval)
         noise_start = min(
             crossing + LUNDEBY_NOISE_AFTER_CROSSING_DB / -slope,
             (1.0 - LUNDEBY_NOISE_TAIL_FRACTION) * n,
         )
-        noise_start = max(0, round(noise_start))
-        noise_db = _level_db(float(np.mean(energy[noise_start:])))
-        if _region_decay_db(times, levels, noise_start) > NOISE_REGION_MAX_DECAY_DB:
-            noise_floor_found = False
-            break
+        noise_power = float(np.mean(energy[max(0, round(noise_start)) :]))
+        noise_db = _level_db(noise_power)
         upper = noise_db + LUNDEBY_LATE_FIT_ABOVE_NOISE_DB + LUNDEBY_LATE_FIT_RANGE_DB
         first = max(_peak_index(levels), _first_below(levels, upper, 0))
         last = _first_below(levels, noise_db + LUNDEBY_LATE_FIT_ABOVE_NOISE_DB, first)
-        slope, intercept = _fit(times[first:last], levels[first:last])
+        # The envelope is decay plus noise; 5 dB above the noise the noise still adds 1.2 dB and
+        # flattens the fitted slope (by ~7 % at a 45 dB floor, found in the task 2.1 review).
+        # Fit the decay alone: subtract the noise power (intervals at or below it drop out).
+        with np.errstate(divide="ignore", invalid="ignore"):
+            decay_levels = 10.0 * np.log10(10.0 ** (levels[first:last] / 10.0) - noise_power)
+        slope, intercept = _fit(times[first:last], decay_levels)
         new_crossing = (noise_db - intercept) / slope
         settled = abs(new_crossing - crossing) < interval
         crossing = new_crossing
         if settled:
             break
 
-    if not noise_floor_found:
-        # No floor: fit the last LUNDEBY_LATE_FIT_RANGE_DB of the envelope and keep everything.
-        upper = float(levels[-1]) + LUNDEBY_LATE_FIT_RANGE_DB
-        first = max(_peak_index(levels), _first_below(levels, upper, 0))
-        slope, intercept = _fit(times[first:], levels[first:])
-        truncation = n
-        noise_db = -math.inf
-        inr_db = math.inf
-    else:
-        truncation = min(n, max(1, round(crossing)))
-    tail_energy = _tail_energy(slope, intercept, truncation)
+    truncation_samples = min(n, max(1, round(crossing)))
     return LundebyResult(
-        truncation=truncation,
-        tail_energy=tail_energy,
+        truncation_samples=truncation_samples,
+        tail_energy=_tail_energy(slope, intercept, truncation_samples),
         noise_level_db=noise_db,
         late_decay_db_per_s=slope * fs_hz,
-        inr_db=inr_db,
-        noise_floor_found=noise_floor_found,
+        inr_db=preliminary_intercept - noise_db,
     )
 
 
@@ -329,17 +320,8 @@ def _fit(times: NDArray[np.float64], levels: NDArray[np.float64]) -> tuple[float
     return float(slope), float(intercept)
 
 
-def _region_decay_db(times: NDArray[np.float64], levels: NDArray[np.float64], start: int) -> float:
-    """How many dB a fitted line falls over the region from sample ``start`` to the end."""
-    inside = times >= start
-    if np.count_nonzero(inside) < MIN_FIT_POINTS:
-        return 0.0
-    slope = float(np.polyfit(times[inside], levels[inside], 1)[0])
-    return -slope * float(times[inside][-1] - times[inside][0])
-
-
-def _tail_energy(slope_db: float, intercept_db: float, truncation: int) -> float:
+def _tail_energy(slope_db: float, intercept_db: float, truncation_samples: int) -> float:
     """Energy of the fitted exponential from ``truncation`` on: ``p(N) / (1 - exp(-k))``."""
     k = -slope_db * math.log(10.0) / 10.0
-    power_at_truncation: float = 10.0 ** ((intercept_db + slope_db * truncation) / 10.0)
+    power_at_truncation: float = 10.0 ** ((intercept_db + slope_db * truncation_samples) / 10.0)
     return power_at_truncation / -math.expm1(-k)

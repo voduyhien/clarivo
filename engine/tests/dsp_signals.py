@@ -137,6 +137,11 @@ def expected_band_energy(
     filtering forward, and ``sum_k h(k)² · a(t + k)²`` when filtering time-reversed. This is the
     exact ensemble mean, so a decay analysis on ``sqrt(E[y²])`` shows the bias the filter adds,
     without the random scatter of a single noise realisation.
+
+    Limits: it models the filter, not the pipeline (``analyse_ir`` and its broadband onset are
+    tested separately); a smooth flat floor cannot expose noise-floor detection problems in
+    narrow bands; and for oversampled bands ``h`` from an impulse at sample 0 drops the
+    resampler's small non-causal precursor.
     """
     envelope_sq = 10.0 ** (-6.0 * np.arange(n_samples) / fs_hz / t60_s)
     kernel = band_impulse_response**2

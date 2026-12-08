@@ -167,6 +167,55 @@ class TestAnalyseIr:
         assert entry.c50_db.value is None
         assert entry.c50_db.reason is not None and "50 ms" in entry.c50_db.reason
 
+    def test_decay_times_come_from_time_reversed_filtering(self) -> None:
+        # Review of task 2.1, B4: fails if analyse_ir filtered forward for the decay times. At
+        # 100 Hz, 1/3 octave, T = 0.3 s the mean EDT over 30 realisations reads 1.23 T (standard
+        # error 0.09) through the pipeline and 1.85 T (0.11) with forward filtering; 1.5 T lies
+        # three standard errors from each. (The +23 % is the bias of single-realisation EDT in a
+        # band this narrow, B·T = 7, not a filter effect.)
+        (band,) = third_octave_bands(100.0, 100.0)
+        edt = []
+        for seed in range(30):
+            ir = np.concatenate(
+                [
+                    np.zeros(200),
+                    exponential_noise_ir(
+                        t60_s=0.3, fs_hz=FS_HZ, length_s=1.0, noise_floor_db=-80.0, seed=seed
+                    ),
+                ]
+            )
+            value = analyse_ir(ir, fs_hz=FS_HZ, bands=(band,)).bands[0].edt_s.value
+            if value is not None:
+                edt.append(value)
+        assert len(edt) >= 25
+        assert np.mean(edt) < 1.5 * 0.3
+
+    @pytest.mark.parametrize(("t60_s", "floor_db"), [(0.5, -60.0), (0.8, -50.0)])
+    def test_low_bands_with_a_noise_floor_report_a_finite_inr_and_sane_times(
+        self, t60_s: float, floor_db: float
+    ) -> None:
+        # Review of task 2.1, B1: a heuristic "no noise floor" used to set INR = inf in narrow
+        # low bands, so noise-filled T20/T30 up to 7.7 x true passed the gates. Over 20
+        # realisations: every INR is finite, and the median of the valid T30 in each band is
+        # within 10 % (measured medians 0.98-1.05; single values scatter 6-20 % here).
+        bands = (*octave_bands(63.0, 1_000.0), *third_octave_bands(100.0, 200.0))
+        results = [
+            analyse_ir(
+                exponential_noise_ir(
+                    t60_s=t60_s, fs_hz=FS_HZ, length_s=3.0 * t60_s, noise_floor_db=floor_db, seed=s
+                ),
+                fs_hz=FS_HZ,
+                bands=bands,
+            )
+            for s in range(20)
+        ]
+        for i, band in enumerate(bands):
+            inr = [v for r in results if (v := r.bands[i].inr_db) is not None]
+            assert all(math.isfinite(v) for v in inr), band
+            t30 = [v for r in results if (v := r.bands[i].t30_s.value) is not None]
+            assert len(t30) >= 10, band
+            assert float(np.median(t30)) == pytest.approx(t60_s, rel=0.10), band
+
     def test_band_above_nyquist_is_refused(self) -> None:
         with pytest.raises(InvalidParameterError, match="Nyquist"):
             analyse_ir(self._ir(3), fs_hz=16_000.0, bands=octave_bands(7_900.0, 8_000.0))
