@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Đo · Clarivo mockup</title>
-  <meta name="claude:search" content="Static dark-theme mockups of Clarivo, a desktop app for measuring and tuning classroom voice-lift systems. Screens for drawing the room plan, running acoustic measurements, designing the lobe-to-zone matrix with stability margin charts, and an iPad view for the person moving the measurement mic. Includes the design tokens and component specimens. All figures are illustrative.">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="components.css">
 </head>
@@ -28,7 +27,7 @@
       <a class="step step--blocked" href="#" title="Báo cáo: làm xong bước trước để mở bước này"><span class="step__n">9</span><span class="step__label">Báo cáo</span></a>
     </nav>
     <span class="audio-state" title="Đang phát: sweep qua CL_ZoneSum_2"><span class="dot dot--live"></span>Đang phát · Zone 2 · −18 dBFS</span>
-    <button class="estop" type="button" title="Dừng khẩn cấp: tắt mọi âm thanh và mute CL_Master (phím Esc)">■ E-STOP <span class="kbd">Esc</span></button>
+    <button class="estop" type="button" title="Dừng khẩn cấp: tắt kích thích và mute CL_Master và CL_MeasMute (phím Esc)">■ E-STOP <span class="kbd">Esc</span></button>
   </header>
   <main class="main" style="overflow-y: auto">
     <div class="toolbar">
@@ -190,9 +189,9 @@
       <line class="lobe" x1="5.275" y1="2.34" x2="6.9" y2="0.95"/>
       <circle class="lobe" cx="6.9" cy="0.95" r="0.6"/>
       <text class="lobe-label" x="6.9" y="1.03" text-anchor="middle">L3</text>
-      <line class="lobe" x1="5.275" y1="2.34" x2="5.0" y2="3.1"/>
-      <circle class="lobe" cx="5.0" cy="3.1" r="0.6"/>
-      <text class="lobe-label" x="5.0" y="3.18" text-anchor="middle">L4</text>
+      <line class="lobe" x1="5.275" y1="2.34" x2="5.0" y2="1.95"/>
+      <circle class="lobe" cx="5.0" cy="1.95" r="0.6"/>
+      <text class="lobe-label" x="5.0" y="2.03" text-anchor="middle">L4</text>
       <rect class="mic" x="5.055" y="2.120" width="0.44" height="0.44" rx="0.04"/>
       <text class="label" x="5.595" y="2.430">MXA920</text>
         </svg></div>
@@ -205,20 +204,20 @@
           <div class="card"><div class="card__label">Lặp lại xấu nhất</div><div class="card__value">0,63<span class="unit">dB</span></div></div>
         </div>
         <div class="card">
-          <div class="card__label">Ghép âm |H| zone → lobe, trung bình 125 Hz – 8 kHz <span class="unit">dB</span></div>
+          <div class="card__label">Ghép âm |H| zone → lobe (hàng = lobe, cột = zone), trung bình 125 Hz – 8 kHz <span class="unit">dB re loopback</span></div>
           <table class="heatmap">
-          <tr><th></th><th>L1</th><th>L2</th><th>L3</th><th>L4</th></tr>
-          <tr><th><span class="zone-tag z1"><span class="swatch"></span>Zone 1</span></th><td class="h4">−18,4</td><td class="h5">−16,9</td><td class="h4">−19,2</td><td class="h7">−9,1</td></tr><tr><th><span class="zone-tag z2"><span class="swatch"></span>Zone 2</span></th><td class="h1">−31,0</td><td class="h1">−29,6</td><td class="h1">−31,8</td><td class="pending">đang đo</td></tr>
+          <tr><th>Lobe \ Zone</th><th><span class="zone-tag z1"><span class="swatch"></span>Zone 1</span></th><th><span class="zone-tag z2"><span class="swatch"></span>Zone 2</span></th></tr>
+          <tr><th>L1</th><td class="h4">−18,4</td><td class="pending">lần 2/3</td></tr><tr><th>L2</th><td class="h5">−16,9</td><td class="pending">lần 2/3</td></tr><tr><th>L3</th><td class="h4">−19,2</td><td class="pending">lần 2/3</td></tr><tr><th>L4</th><td class="h7">−9,1</td><td class="pending">lần 2/3</td></tr>
         </table>
-        <div class="legend" style="margin-top: var(--space-2)"><span class="num">−35</span><span class="legend__bar"></span><span class="num">−5 dB</span></div>
+        <div class="legend" style="margin-top: var(--space-2)"><span class="num">−35</span><span class="legend__bar"></span><span class="num">−5 dB re loopback</span></div>
         </div>
       </div>
     </div>
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); padding: 0 var(--space-4) var(--space-4)">
       <div class="card">
-        <div class="card__label">|H(f)| · zone 1 <span class="origin">đo</span> <span class="hint">làm mượt 1/6 octave chỉ để hiển thị; tính biên dùng dữ liệu không làm mượt</span></div>
+        <div class="card__label">|H(f)| · zone 1 <span class="unit">dB re loopback</span> <span class="origin">đo</span> <span class="hint">làm mượt 1/6 octave chỉ để hiển thị; tính biên dùng dữ liệu không làm mượt</span></div>
         <div style="height: 210px"><svg class="chart" viewBox="0 0 600 200" role="img" aria-label="|H| zone 1 tới L1 và L4">
-          <line class="grid" x1="69.6" y1="16" x2="69.6" y2="176"/><text class="axis" x="69.6" y="190" text-anchor="middle">63</text><line class="grid" x1="133.8" y1="16" x2="133.8" y2="176"/><text class="axis" x="133.8" y="190" text-anchor="middle">125</text><line class="grid" x1="198.7" y1="16" x2="198.7" y2="176"/><text class="axis" x="198.7" y="190" text-anchor="middle">250</text><line class="grid" x1="263.6" y1="16" x2="263.6" y2="176"/><text class="axis" x="263.6" y="190" text-anchor="middle">500</text><line class="grid" x1="328.4" y1="16" x2="328.4" y2="176"/><text class="axis" x="328.4" y="190" text-anchor="middle">1k</text><line class="grid" x1="393.3" y1="16" x2="393.3" y2="176"/><text class="axis" x="393.3" y="190" text-anchor="middle">2k</text><line class="grid" x1="458.2" y1="16" x2="458.2" y2="176"/><text class="axis" x="458.2" y="190" text-anchor="middle">4k</text><line class="grid" x1="523.1" y1="16" x2="523.1" y2="176"/><text class="axis" x="523.1" y="190" text-anchor="middle">8k</text><line class="grid" x1="588.0" y1="16" x2="588.0" y2="176"/><text class="axis" x="588.0" y="190" text-anchor="middle">16k</text><line class="grid" x1="48" y1="16.0" x2="588" y2="16.0"/><text class="axis" x="42" y="19.0" text-anchor="end">-5</text><line class="grid" x1="48" y1="56.0" x2="588" y2="56.0"/><text class="axis" x="42" y="59.0" text-anchor="end">-15</text><line class="grid" x1="48" y1="96.0" x2="588" y2="96.0"/><text class="axis" x="42" y="99.0" text-anchor="end">-25</text><line class="grid" x1="48" y1="136.0" x2="588" y2="136.0"/><text class="axis" x="42" y="139.0" text-anchor="end">-35</text><line class="grid" x1="48" y1="176.0" x2="588" y2="176.0"/><text class="axis" x="42" y="179.0" text-anchor="end">-45</text>
+          <line class="grid" x1="69.6" y1="16" x2="69.6" y2="176"/><text class="axis" x="69.6" y="190" text-anchor="middle">63</text><line class="grid" x1="133.8" y1="16" x2="133.8" y2="176"/><text class="axis" x="133.8" y="190" text-anchor="middle">125</text><line class="grid" x1="198.7" y1="16" x2="198.7" y2="176"/><text class="axis" x="198.7" y="190" text-anchor="middle">250</text><line class="grid" x1="263.6" y1="16" x2="263.6" y2="176"/><text class="axis" x="263.6" y="190" text-anchor="middle">500</text><line class="grid" x1="328.4" y1="16" x2="328.4" y2="176"/><text class="axis" x="328.4" y="190" text-anchor="middle">1k</text><line class="grid" x1="393.3" y1="16" x2="393.3" y2="176"/><text class="axis" x="393.3" y="190" text-anchor="middle">2k</text><line class="grid" x1="458.2" y1="16" x2="458.2" y2="176"/><text class="axis" x="458.2" y="190" text-anchor="middle">4k</text><line class="grid" x1="523.1" y1="16" x2="523.1" y2="176"/><text class="axis" x="523.1" y="190" text-anchor="middle">8k</text><line class="grid" x1="588.0" y1="16" x2="588.0" y2="176"/><text class="axis" x="588.0" y="190" text-anchor="middle">16k</text><line class="grid" x1="48" y1="16.0" x2="588" y2="16.0"/><text class="axis" x="42" y="19.0" text-anchor="end">−5</text><line class="grid" x1="48" y1="56.0" x2="588" y2="56.0"/><text class="axis" x="42" y="59.0" text-anchor="end">−15</text><line class="grid" x1="48" y1="96.0" x2="588" y2="96.0"/><text class="axis" x="42" y="99.0" text-anchor="end">−25</text><line class="grid" x1="48" y1="136.0" x2="588" y2="136.0"/><text class="axis" x="42" y="139.0" text-anchor="end">−35</text><line class="grid" x1="48" y1="176.0" x2="588" y2="176.0"/><text class="axis" x="42" y="179.0" text-anchor="end">−45</text>
           <text class="axis" x="6" y="12">dB</text><text class="axis" x="588" y="12" text-anchor="end">Hz</text>
           <polyline class="s1" points="48.0,92.4 50.8,94.2 53.5,96.3 56.3,98.3 59.1,99.8 61.8,100.1 64.6,99.1 67.4,96.9 70.1,93.5 72.9,89.4 75.7,85.2 78.4,81.5 81.2,78.6 84.0,76.8 86.7,76.0 89.5,76.1 92.3,76.6 95.0,77.1 97.8,77.0 100.6,76.2 103.3,74.5 106.1,72.1 108.9,69.4 111.6,66.9 114.4,65.1 117.2,64.4 119.9,65.0 122.7,66.9 125.5,69.8 128.2,73.2 131.0,76.6 133.8,79.5 136.5,81.4 139.3,82.2 142.1,81.8 144.8,80.7 147.6,79.2 150.4,77.8 153.2,76.9 155.9,76.7 158.7,77.9 161.5,79.6 164.2,81.6 167.0,83.4 169.8,84.4 172.5,84.2 175.3,82.8 178.1,80.2 180.8,76.6 183.6,72.7 186.4,68.8 189.1,65.7 191.9,63.6 194.7,62.7 197.4,62.9 200.2,63.9 203.0,65.2 205.7,66.4 208.5,67.1 211.3,66.9 214.0,65.9 216.8,64.4 219.6,62.7 222.3,61.3 225.1,60.7 227.9,61.2 230.6,63.0 233.4,65.9 236.2,69.6 238.9,73.7 241.7,77.4 244.5,80.3 247.2,82.2 250.0,82.7 252.8,82.2 255.5,80.9 258.3,79.3 261.1,77.9 263.8,77.1 266.6,77.1 269.4,77.9 272.1,79.2 274.9,80.7 277.7,81.8 280.4,82.0 283.2,81.1 286.0,79.0 288.7,75.9 291.5,72.0 294.3,68.0 297.0,64.5 299.8,61.8 302.6,60.3 305.3,60.1 308.1,61.0 310.9,62.7 313.6,64.5 316.4,66.1 319.2,67.1 321.9,67.2 324.7,66.6 327.5,65.5 330.2,64.3 333.0,63.5 335.8,63.5 338.5,64.7 341.3,67.1 344.1,70.4 346.9,74.3 349.6,78.2 352.4,81.5 355.2,83.8 357.9,84.9 360.7,84.7 363.5,83.4 366.2,81.4 369.0,79.3 371.8,77.5 374.5,76.3 377.3,76.1 380.1,76.6 382.8,77.5 385.6,78.5 388.4,79.1 391.1,78.7 393.9,77.3 396.7,74.8 399.4,71.4 402.2,67.5 405.0,63.8 407.7,60.8 410.5,58.8 413.3,58.2 416.0,58.9 418.8,60.6 421.6,62.9 424.3,65.3 427.1,67.3 429.9,68.5 432.6,68.9 435.4,68.5 438.2,67.7 440.9,66.9 443.7,66.6 446.5,67.1 449.2,68.7 452.0,71.4 454.8,74.8 457.5,78.5 460.3,82.0 463.1,84.7 465.8,86.3 468.6,86.5 471.4,85.5 474.1,83.5 476.9,81.0 479.7,78.5 482.4,76.6 485.2,75.4 488.0,75.2 490.7,75.8 493.5,76.8 496.3,77.8 499.0,78.4 501.8,78.0 504.6,76.7 507.3,74.4 510.1,71.5 512.9,68.4 515.6,65.7 518.4,64.0 521.2,63.5 523.9,64.3 526.7,66.5 529.5,69.6 532.2,73.2 535.0,76.7 537.8,79.7 540.6,81.8 543.3,83.0 546.1,83.4 548.9,83.5 551.6,83.7 554.4,84.5 557.2,86.1 559.9,88.8 562.7,92.3 565.5,96.5 568.2,100.7 571.0,104.5 573.8,107.3 576.5,108.8 579.3,109.0 582.1,108.0 584.8,106.2 587.6,104.1"/>
           <polyline class="s2" points="48.0,36.3 50.8,36.0 53.5,37.1 56.3,39.1 59.1,41.3 61.8,43.2 64.6,44.4 67.4,44.6 70.1,43.7 72.9,42.3 75.7,40.7 78.4,39.6 81.2,39.4 84.0,40.5 86.7,42.9 89.5,46.4 92.3,50.6 95.0,54.6 97.8,58.0 100.6,60.1 103.3,60.6 106.1,59.5 108.9,57.1 111.6,53.9 114.4,50.5 117.2,47.5 119.9,45.4 122.7,44.3 125.5,44.2 128.2,44.7 131.0,45.2 133.8,45.3 136.5,44.4 139.3,42.3 142.1,38.9 144.8,34.5 147.6,29.7 150.4,25.1 153.2,21.4 155.9,19.0 158.7,18.6 161.5,19.8 164.2,22.3 167.0,25.5 169.8,28.8 172.5,31.6 175.3,33.4 178.1,34.2 180.8,34.0 183.6,33.2 186.4,32.4 189.1,32.0 191.9,32.7 194.7,34.5 197.4,37.6 200.2,41.4 203.0,45.6 205.7,49.5 208.5,52.3 211.3,53.8 214.0,53.5 216.8,51.7 219.6,48.8 222.3,45.2 225.1,41.6 227.9,38.7 230.6,36.8 233.4,36.0 236.2,36.2 238.9,36.9 241.7,37.7 244.5,37.9 247.2,37.2 250.0,35.3 252.8,32.3 255.5,28.5 258.3,24.6 261.1,21.2 263.8,18.8 266.6,18.0 269.4,18.8 272.1,21.2 274.9,24.6 277.7,28.5 280.4,32.3 283.2,35.3 286.0,37.2 288.7,37.9 291.5,37.7 294.3,37.0 297.0,36.2 299.8,36.0 302.6,36.8 305.3,38.7 308.1,41.6 310.9,45.2 313.6,48.8 316.4,51.7 319.2,53.5 321.9,53.8 324.7,52.3 327.5,49.5 330.2,45.6 333.0,41.4 335.8,37.5 338.5,34.5 341.3,32.7 344.1,32.0 346.9,32.3 349.6,33.2 352.4,34.0 355.2,34.2 357.9,33.4 360.7,31.6 363.5,28.8 366.2,25.5 369.0,22.3 371.8,19.8 374.5,18.6 377.3,19.0 380.1,21.0 382.8,24.3 385.6,28.5 388.4,32.9 391.1,36.9 393.9,39.8 396.7,41.6 399.4,42.0 402.2,41.5 405.0,40.5 407.7,39.6 410.5,39.4 413.3,40.0 416.0,41.8 418.8,44.4 421.6,47.3 424.3,50.1 427.1,52.1 429.9,52.8 432.6,51.8 435.4,49.3 438.2,45.6 440.9,41.1 443.7,36.6 446.5,32.6 449.2,29.8 452.0,28.3 454.8,28.0 457.5,28.8 460.3,30.0 463.1,31.0 465.8,31.5 468.6,31.0 471.4,29.5 474.1,27.3 476.9,24.8 479.7,22.6 482.4,21.4 485.2,21.5 488.0,23.2 490.7,26.4 493.5,30.8 496.3,35.8 499.0,40.7 501.8,44.9 504.6,48.0 507.3,49.6 510.1,50.0 512.9,49.4 515.6,48.5 518.4,47.8 521.2,47.7 523.9,48.7 526.7,50.6 529.5,53.3 532.2,56.3 535.0,58.9 537.8,60.5 540.6,60.8 543.3,59.6 546.1,57.0 548.9,53.4 551.6,49.4 554.4,45.7 557.2,42.9 559.9,41.4 562.7,41.4 565.5,42.8 568.2,45.0 571.0,47.7 573.8,50.1 576.5,51.9 579.3,52.7 582.1,52.5 584.8,51.8 587.6,50.9"/>
@@ -258,12 +257,12 @@
     <section class="section">
       <h3>Thiết lập</h3>
       <div class="fields">
-        <label>Sweep</label><div class="input"><input value="2,0"><span class="unit">s · 20 Hz – 20 kHz</span></div>
-        <label>Số lần</label><div class="input"><input value="3"><span class="unit">lần mỗi zone</span></div>
-        <label>Mức phát</label><div class="input"><input value="−18,0"><span class="unit">dBFS</span></div>
+        <label>Sweep</label><div class="input" title="Khoá trong lúc đang phát"><input value="2,0" disabled><span class="unit">s · 20 Hz – 20 kHz</span></div>
+        <label>Số lần</label><div class="input" title="Khoá trong lúc đang phát"><input value="3" disabled><span class="unit">lần mỗi zone</span></div>
+        <label>Mức phát</label><div class="input" title="Khoá trong lúc đang phát"><input value="−18,0" disabled><span class="unit">dBFS</span></div>
         <label>Trần</label><div class="input"><input value="−12,0" disabled><span class="unit">dBFS · SafetyGuard</span></div>
       </div>
-      <p class="hint">Trần do SafetyGuard đặt: vượt trần thì phép đo bị từ chối, không tự hạ mức.</p>
+      <p class="hint">Thiết lập bị khoá trong lúc đang phát. Trần do SafetyGuard đặt: vượt trần thì phép đo bị từ chối, không tự hạ mức.</p>
     </section>
     <section class="section">
       <h3>Nền ồn phòng</h3>

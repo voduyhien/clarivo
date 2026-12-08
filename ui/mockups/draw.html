@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vẽ · Clarivo mockup</title>
-  <meta name="claude:search" content="Static dark-theme mockups of Clarivo, a desktop app for measuring and tuning classroom voice-lift systems. Screens for drawing the room plan, running acoustic measurements, designing the lobe-to-zone matrix with stability margin charts, and an iPad view for the person moving the measurement mic. Includes the design tokens and component specimens. All figures are illustrative.">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="components.css">
 </head>
@@ -28,7 +27,7 @@
       <a class="step step--blocked" href="#" title="Báo cáo: làm xong bước trước để mở bước này"><span class="step__n">9</span><span class="step__label">Báo cáo</span></a>
     </nav>
     <span class="audio-state" title="Không có đường nào đang phát"><span class="dot dot--ok"></span>Im lặng</span>
-    <button class="estop" type="button" title="Dừng khẩn cấp: tắt mọi âm thanh và mute CL_Master (phím Esc)">■ E-STOP <span class="kbd">Esc</span></button>
+    <button class="estop" type="button" title="Dừng khẩn cấp: tắt kích thích và mute CL_Master và CL_MeasMute (phím Esc)">■ E-STOP <span class="kbd">Esc</span></button>
   </header>
   <nav class="rail" aria-label="Công cụ">
     <button class="tool tool--active" type="button" title="Chọn (V)"><svg viewBox="0 0 24 24"><path d="M5 3l12 8-6 1-3 6z"/></svg></button>
@@ -76,7 +75,7 @@
       <line class="dim" x1="-0.45" y1="0" x2="-0.45" y2="10"/>
       <text class="dim-label" x="-0.55" y="5" text-anchor="middle" transform="rotate(-90 -0.55 5)">10,00 m</text>
       <circle class="ead" cx="5" cy="0.95" r="2.5"/>
-      <text class="label" x="7.15" y="3.1500000000000004" >EAD 2,5 m</text>
+      <text class="label" x="7.15" y="3.15">EAD 2,5 m</text>
       <circle class="seat" cx="2.25" cy="1.95" r="0.13"><title>A1</title></circle>
       <line class="seat" x1="2.25" y1="1.820" x2="2.25" y2="1.740"/>
       <circle class="seat" cx="2.80" cy="1.95" r="0.13"><title>A2</title></circle>
@@ -341,15 +340,15 @@
       <line class="lobe" x1="5.275" y1="2.34" x2="6.9" y2="0.95"/>
       <circle class="lobe" cx="6.9" cy="0.95" r="0.6"/>
       <text class="lobe-label" x="6.9" y="1.03" text-anchor="middle">L3</text>
-      <line class="lobe" x1="5.275" y1="2.34" x2="5.0" y2="3.1"/>
-      <circle class="lobe" cx="5.0" cy="3.1" r="0.6"/>
-      <text class="lobe-label" x="5.0" y="3.18" text-anchor="middle">L4</text>
+      <line class="lobe" x1="5.275" y1="2.34" x2="5.0" y2="1.95"/>
+      <circle class="lobe" cx="5.0" cy="1.95" r="0.6"/>
+      <text class="lobe-label" x="5.0" y="2.03" text-anchor="middle">L4</text>
       <rect class="mic" x="5.055" y="2.120" width="0.44" height="0.44" rx="0.04"/>
       <text class="label" x="5.595" y="2.430">MXA920</text>
-      <circle class="measure-point" cx="2.8" cy="3.51" r="0.22"/><text class="label" x="3.0999999999999996" y="3.5999999999999996">P1</text>
+      <circle class="measure-point" cx="2.8" cy="3.51" r="0.22"/><text class="label" x="3.1" y="3.6">P1</text>
       <circle class="measure-point" cx="6.65" cy="5.07" r="0.22"/><text class="label" x="6.95" y="5.16">P2</text>
       <circle class="measure-point" cx="3.35" cy="6.63" r="0.22"/><text class="label" x="3.65" y="6.72">P3</text>
-      <circle class="measure-point" cx="7.2" cy="8.97" r="0.22"/><text class="label" x="7.5" y="9.06">P4</text>
+      <circle class="measure-point" cx="7.2" cy="9.75" r="0.22"/><text class="label" x="7.5" y="9.84">P4</text>
     </svg>
   </main>
   <aside class="panel">
@@ -370,8 +369,8 @@
       <h3>Kiểm tra bản vẽ</h3>
       <ul class="checks">
         <li><span class="status status--fail"><span class="status__icon">✕</span>Lỗi</span><span>Bục giảng (8,0; 9,0) không nằm trong lobe nào. Người nói ở đây sẽ không được nghe.</span></li>
-        <li><span class="status status--warn"><span class="status__icon">!</span>Cảnh báo</span><span>Zone 2 chưa có điểm đo nào ở hàng cuối (J–K).</span></li>
-        <li><span class="status status--warn"><span class="status__icon">!</span>Cảnh báo</span><span>Loa zone 1 cách MXA920 2,0 m. Có thể giới hạn biên hồi tiếp.</span></li>
+        <li><span class="status status--warn"><span class="status__icon">!</span>Cảnh báo</span><span>Góc sau trái (hàng H–K, cột 1–5) chưa có điểm đo nào.</span></li>
+        <li><span class="status status--warn"><span class="status__icon">!</span>Cảnh báo</span><span>Loa zone 1 gần nhất cách MXA920 1,37 m. Có thể giới hạn biên hồi tiếp.</span></li>
         <li><span class="status status--pass"><span class="status__icon">✓</span>Đạt</span><span>121 ghế, không ghế nào chồng lên bàn hoặc vật cản.</span></li>
       </ul>
     </section>
@@ -401,7 +400,7 @@
       <span class="missing__item missing__item--done">Khu vực người nói</span>
       <span class="missing__item missing__item--done">8 loa · 2 zone</span>
       <span class="missing__item">Lobe phủ bục giảng</span>
-      <span class="missing__item">Điểm đo hàng cuối zone 2</span>
+      <span class="missing__item">Điểm đo góc sau trái</span>
     </div>
     <span class="statusbar__spacer"></span>
     <span class="num">x 4,45 m · y 6,49 m</span>

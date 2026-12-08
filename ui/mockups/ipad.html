@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>iPad · Clarivo mockup</title>
-  <meta name="claude:search" content="Static dark-theme mockups of Clarivo, a desktop app for measuring and tuning classroom voice-lift systems. Screens for drawing the room plan, running acoustic measurements, designing the lobe-to-zone matrix with stability margin charts, and an iPad view for the person moving the measurement mic. Includes the design tokens and component specimens. All figures are illustrative.">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="components.css">
 </head>
@@ -20,7 +19,7 @@
     <section class="ipad__plan card">
       <div class="card__label">Điểm tiếp theo</div>
       <h1 style="margin: var(--space-1) 0">P3 · ghế G3</h1>
-      <p class="muted" style="margin: 0 0 var(--space-2)">Đặt M23 tại tai người ngồi, cao <span class="num">1,20</span> m, mũi mic hướng lên trần. Ra khỏi phòng hoặc đứng yên sau ghế.</p>
+      <p class="muted" style="margin: 0 0 var(--space-2)">Đặt M23 tại vị trí tai người ngồi, cao <span class="num">1,20</span> m. Ra khỏi phòng hoặc đứng yên sau ghế.</p>
       <div style="height: 520px"><svg class="plan" viewBox="-0.4 -0.4 10.8 10.8" role="img" aria-label="Điểm đo">
           <rect class="floor" x="0" y="0" width="10" height="10"/>
       
@@ -162,23 +161,23 @@
       <g class="z2"><circle class="speaker-ring" cx="8" cy="7.4" r="0.26"/><circle class="speaker" cx="8" cy="7.4" r="0.11"/></g>
       <g class="z1"><text class="label label--zone" x="0.35" y="3.62">Zone 1</text></g>
       <g class="z2"><text class="label label--zone" x="0.35" y="7.52">Zone 2</text></g>
-          <circle class="measure-point measure-point--done" cx="2.8" cy="3.51" r="0.22"/><text class="label" x="3.0999999999999996" y="3.5999999999999996">P1</text>
+          <circle class="measure-point measure-point--done" cx="2.8" cy="3.51" r="0.22"/><text class="label" x="3.1" y="3.6">P1</text>
       <circle class="measure-point measure-point--done" cx="6.65" cy="5.07" r="0.22"/><text class="label" x="6.95" y="5.16">P2</text>
       <circle class="measure-point measure-point--next" cx="3.35" cy="6.63" r="0.42"/>
       <circle class="measure-point measure-point--next" cx="3.35" cy="6.63" r="0.22"/><text class="label" x="3.65" y="6.72">P3</text>
-      <circle class="measure-point" cx="7.2" cy="8.97" r="0.22"/><text class="label" x="7.5" y="9.06">P4</text>
+      <circle class="measure-point" cx="7.2" cy="9.75" r="0.22"/><text class="label" x="7.5" y="9.84">P4</text>
         </svg></div>
     </section>
     <section class="ipad__side">
       <button class="estop estop--large" type="button">■ E-STOP</button>
-      <button class="btn btn--primary btn--large btn--sound" type="button" style="width: 100%; justify-content: center; height: 72px; font-size: var(--font-xl)">Đo tại P3</button>
+      <button class="btn btn--primary btn--large btn--sound" type="button" style="margin-top: var(--space-4); width: 100%; justify-content: center; height: 72px; font-size: var(--font-xl)">Đo tại P3</button>
       <p class="hint" style="margin: 0">Phát sweep qua 2 zone, mỗi zone 3 lần, khoảng <span class="num">20</span> s. Mức phát do laptop đặt; iPad không đổi được mức.</p>
       <div class="card">
-        <div class="card__label">Kết quả P2 · ghế E9 <span class="origin">đo 14:51</span></div>
+        <div class="card__label">Kết quả P2 · ghế E9 · mức tính theo dB re loopback <span class="origin">đo 14:51</span></div>
         <table class="table">
           <tr><th>Zone</th><th class="num">Mức 0,5–4 kHz <span class="unit">dB</span></th><th class="num">Lặp lại <span class="unit">dB</span></th><th></th></tr>
           <tr><td><span class="zone-tag z1"><span class="swatch"></span>Zone 1</span></td><td class="num">−21,4</td><td class="num">0,18</td><td><span class="status status--pass"><span class="status__icon">✓</span>Đạt</span></td></tr>
-          <tr><td><span class="zone-tag z2"><span class="swatch"></span>Zone 2</span></td><td class="num">−27,9</td><td class="num">0,62</td><td><span class="status status--warn"><span class="status__icon">!</span>Đo lại?</span></td></tr>
+          <tr><td><span class="zone-tag z2"><span class="swatch"></span>Zone 2</span></td><td class="num">−27,9</td><td class="num">0,62</td><td><span class="status status--warn"><span class="status__icon">!</span>&gt; 0,5 dB</span></td></tr>
         </table>
       </div>
       <div class="card">
@@ -187,7 +186,7 @@
           <li><span class="status status--pass"><span class="status__icon">✓</span>P1</span><span>Ghế C2 · 14:46</span></li>
           <li><span class="status status--warn"><span class="status__icon">!</span>P2</span><span>Ghế E9 · lặp lại zone 2 = 0,62 dB</span></li>
           <li><span class="muted">→ P3</span><span>Ghế G3 · tiếp theo</span></li>
-          <li><span class="muted">○ P4</span><span>Ghế J10</span></li>
+          <li><span class="muted">○ P4</span><span>Ghế K10</span></li>
         </ul>
       </div>
     </section>
