@@ -26,6 +26,7 @@ from scipy.io import wavfile
 
 from clarivo.dsp.bands import Band, octave_bands, third_octave_bands
 from clarivo.dsp.errors import DspError
+from clarivo.dsp.filterbank import MAX_UPPER_EDGE_OF_FS
 from clarivo.dsp.room_acoustics import BandParameters, Estimate, RoomAcousticsResult, analyse_ir
 
 # Default band ranges (task 2.1 plan, open question A5).
@@ -93,7 +94,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"clarivo-analyze: channel {args.channel} not in 0..{n_channels - 1}\n")
         return _EXIT_USAGE
     ir = samples if samples.ndim == 1 else samples[:, args.channel]
-    bands, notes = _bands_below_nyquist(args.bands, float(fs_hz))
+    bands, notes = _supported_bands(args.bands, float(fs_hz))
     try:
         result = analyse_ir(np.ascontiguousarray(ir), fs_hz=float(fs_hz), bands=bands)
     except DspError as error:
@@ -115,14 +116,18 @@ def _to_float(data: NDArray[np.generic]) -> NDArray[np.float64]:
     return data.astype(np.float64)
 
 
-def _bands_below_nyquist(kind: str, fs_hz: float) -> tuple[tuple[Band, ...], list[str]]:
+def _supported_bands(kind: str, fs_hz: float) -> tuple[tuple[Band, ...], list[str]]:
     if kind == "octave":
         candidates = octave_bands(*OCTAVE_RANGE_HZ)
     else:
         candidates = third_octave_bands(*THIRD_OCTAVE_RANGE_HZ)
-    kept = tuple(b for b in candidates if b.upper_hz < fs_hz / 2.0)
+    # The filter bank refuses bands above this edge (resampler roll-off near Nyquist).
+    max_upper_hz = MAX_UPPER_EDGE_OF_FS * fs_hz
+    kept = tuple(b for b in candidates if b.upper_hz <= max_upper_hz)
     notes = [
-        f"{b.center_hz:.0f} Hz band left out: it reaches the Nyquist frequency {fs_hz / 2:.0f} Hz"
+        f"{b.center_hz:.0f} Hz band left out: its upper edge {b.upper_hz:.0f} Hz is above "
+        f"{max_upper_hz:.0f} Hz ({MAX_UPPER_EDGE_OF_FS:g} of the sample rate); "
+        "use a higher sample rate"
         for b in candidates
         if b not in kept
     ]

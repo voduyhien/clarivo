@@ -118,6 +118,19 @@ def test_bands_above_nyquist_are_left_out_with_a_note(
     assert any("8000" in note or "7943" in note for note in report["notes"])
 
 
+def test_bands_the_filter_bank_refuses_are_left_out_with_a_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # At 22.05 kHz the 8 kHz third-octave (upper edge 8.91 kHz) lies below Nyquist but above
+    # 0.4·fs = 8.82 kHz, where the filter bank refuses it; the tool must skip it, not fail.
+    wav = _write(tmp_path / "cd.wav", _ir(22_050).astype(np.float32), fs_hz=22_050)
+
+    assert main([str(wav), "--bands", "third", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert max(b["center_hz"] for b in report["bands"]) < 7_000.0
+    assert any("7943" in note for note in report["notes"])
+
+
 def test_invalid_values_are_shown_with_their_reason(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
