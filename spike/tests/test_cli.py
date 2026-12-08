@@ -89,3 +89,22 @@ def test_survey_report_with_inconsistent_files_aborts_cleanly(tmp_path: Path) ->
     code = main(["survey-report", "--dir", str(run_dir)], operator=operator)
     assert code == EXIT_ABORTED
     assert any("Không dựng được" in line for line in operator.lines)
+
+
+def test_scarlett_profile_runs_the_survey_end_to_end(tmp_path: Path) -> None:
+    # One zone and one lobe: the smallest H (1 x 1) the analysis must handle.
+    scarlett = EXAMPLE.with_name("bench.scarlett.example.toml")
+    text = scarlett.read_text(encoding="utf-8")
+    text = text.replace("duration_s = 5.0", "duration_s = 1.0").replace(
+        "tail_s = 3.0", "tail_s = 1.0"
+    )
+    text = text.replace('output_dir = "~/ClarivoBench"', f'output_dir = "{tmp_path.as_posix()}"')
+    config = tmp_path / "scarlett.toml"
+    config.write_text(text, encoding="utf-8")
+    code = main(
+        ["survey", "--config", str(config), "--simulate"],
+        operator=ScriptedOperator(answers=[True] * 4),  # 4 scenarios x 1 zone
+    )
+    assert code == EXIT_OK
+    (run_dir,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    assert "`people_walking`" in (run_dir / "report.md").read_text(encoding="utf-8")

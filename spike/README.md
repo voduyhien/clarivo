@@ -70,5 +70,37 @@ uv run --project ../engine python -m bench survey-report --dir ~/ClarivoBench/<n
   (`DEMO_SURVEY_CONDITIONS`). Các thay đổi này là bịa để minh hoạ, **không phải** số đo.
 - Trả lời bằng pipe (`yes y | …`) sẽ kích E-STOP: mọi dòng có trên stdin trong lúc phát đều được coi là phím E-STOP.
 
+## Chạy thử với Scarlett 18i20 (trước khi có bàn thử Tesira)
+
+Dùng Scarlett 18i20, M23 và một loa active để chạy thử thật toàn bộ chuỗi đo: thu phát âm thanh, E-STOP, deconvolution,
+trễ, độ lặp và các kịch bản khảo sát 1.4 (trừ IntelliMix). Kết quả này **không** dùng làm bằng chứng cho cổng Phase 1:
+theo ADR-0002, M23 phải đi vào Tesira.
+
+**Cách nối** (`bench.scarlett.example.toml`):
+- **Focusrite Control:** route Playback 1 ra **cả** Output 1 và Output 2.
+- **Loa:** Output 1 → loa active (một zone).
+- **Loopback:** dây vật lý Output 2 → Line In 3. Không dùng loopback ảo, vì dây vật lý đi qua cả DA lẫn AD như kích thích thật.
+- **M23:** vào Input 1, bật 48 V.
+- **Mic thứ hai:** mic bất kỳ vào Input 2, đóng vai một lobe (`L1`).
+  - Phần phân tích khảo sát chỉ tính các lobe, không tính M23, nên cần mic này.
+  - Nếu không có mic thứ hai: đặt `L1 = 1` (M23) và cho `m23_input` trỏ vào một input bỏ trống.
+- Chỉ dùng một thiết bị. Không dùng aggregate device của macOS, vì đầu ra và đầu vào phải cùng một clock.
+
+**Chạy:**
+```bash
+cp bench.scarlett.example.toml bench.local.toml
+uv run --project ../engine python -m bench measure-h --config bench.local.toml
+uv run --project ../engine python -m bench survey --config bench.local.toml
+```
+
+**Lưu ý:**
+- **An toàn:** trần dBFS chỉ giới hạn tín hiệu số. Mức âm ra loa do núm Monitor và volume loa quyết định. **Bắt đầu với núm
+  nhỏ** rồi tăng dần, sao cho mức đỉnh bản ghi trong báo cáo dưới −6 dBFS và PNR trên 60 dB.
+- **Hướng dẫn Tesira:** script vẫn in các bước cho Tesira (`CL_MeasRouter`, `CL_Master`…). Với Scarlett, anh chỉ cần nhấn Enter.
+- **Trễ Dante:** `dante_latency_ms = 0`, vì không có Dante. Block 512 mẫu (10,7 ms) giữ ngân sách E-STOP thoải mái.
+- **Kiểm trễ:** đo một lần, rồi lùi M23 ra xa loa thêm đúng 1,00 m và đo lại. Trễ của M23 phải tăng khoảng 2,92 ms
+  (343 m/s ở 20 °C).
+- **Lệnh `measure-g`** không dùng được, vì không có đường thử G qua Tesira.
+
 Phần toán dùng lại nằm trong `engine/src/clarivo/dsp/` (`bands`, `quality`, `sweep`, `transfer`, `delay`) và `model/` (`dsp_matrix`, `open_loop`), có test. `spike/bench`
 chỉ điều phối và có test riêng: `make spike`, nằm trong `make check`.

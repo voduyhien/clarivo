@@ -24,7 +24,7 @@ from bench.measure_g import g_report, measure_g
 from bench.measure_h import measure_h
 from bench.report import h_report
 from bench.runs_io import SurveyFilesError, load_survey
-from bench.simulate import DEMO_SURVEY_CONDITIONS, SimulatedBench
+from bench.simulate import DEMO_SURVEY_CONDITIONS, RoomCondition, SimulatedBench
 from bench.survey import run_survey
 from bench.survey_analysis import SurveyAnalysisError, analyse_survey, scenario_runs
 from bench.survey_report import survey_report
@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> 
         SimulatedBench(
             config,
             seed=args.seed,
-            conditions=DEMO_SURVEY_CONDITIONS if args.command == "survey" else None,
+            conditions=_demo_conditions(config) if args.command == "survey" else None,
         )
         if args.simulate
         else DvsDevice(
@@ -113,6 +113,12 @@ def main(argv: list[str] | None = None, *, operator: Operator | None = None) -> 
     operator.say(report)
     operator.say(f"Dữ liệu và báo cáo: {out_dir}")
     return EXIT_OK
+
+
+def _demo_conditions(config: BenchConfig) -> dict[str, RoomCondition]:
+    """The illustrative room changes for the scenarios this configuration actually has."""
+    names = {scenario.name for scenario in config.survey or ()}
+    return {name: c for name, c in DEMO_SURVEY_CONDITIONS.items() if name in names}
 
 
 def _rebuild_survey_report(survey_dir: Path, *, operator: Operator) -> int:
