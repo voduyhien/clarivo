@@ -269,7 +269,7 @@ def check_sequential(tokens: Mapping[str, str], *, prefix: str) -> list[Problem]
     where = Path(TOKENS_FILE)
     steps = _scale(tokens, prefix)
     if len(steps) < MIN_SCALE_STEPS or any(rgb is None for _, rgb in steps):
-        return [Problem(where, f"{prefix}0… needs ≥ {MIN_SCALE_STEPS} colours")]
+        return [Problem(where, f"{prefix}0... needs >= {MIN_SCALE_STEPS} colours")]
     values = [(k, lightness(rgb)) for k, rgb in steps if rgb is not None]
     for (k0, l0), (k1, l1) in itertools.pairwise(values):
         if l1 <= l0:
@@ -283,7 +283,9 @@ def check_diverging(tokens: Mapping[str, str], *, prefix: str) -> list[Problem]:
     where = Path(TOKENS_FILE)
     steps = _scale(tokens, prefix)
     if len(steps) < MIN_SCALE_STEPS or len(steps) % 2 == 0 or any(c is None for _, c in steps):
-        return [Problem(where, f"{prefix}0… needs an odd number (≥ {MIN_SCALE_STEPS}) of colours")]
+        return [
+            Problem(where, f"{prefix}0... needs an odd number (>= {MIN_SCALE_STEPS}) of colours")
+        ]
     values = [lightness(rgb) for _, rgb in steps if rgb is not None]
     mid = len(values) // 2
     sign = 1.0 if values[mid] > values[0] else -1.0
