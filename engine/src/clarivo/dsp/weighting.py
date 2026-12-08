@@ -1,6 +1,6 @@
 """A and C frequency weightings and weighted band sums.
 
-Source: IEC 61672-1:2013 Annex E (analytical expressions, clause E.2 and E.3 to verify):
+Source: IEC 61672-1:2013 Annex E, analytical expressions (equation numbers TO VERIFY):
 
     C(f) = 20·lg( f4²·f² / ((f² + f1²)·(f² + f4²)) ) - C1000
     A(f) = 20·lg( f4²·f⁴ / ((f² + f1²)·sqrt(f² + f2²)·sqrt(f² + f3²)·(f² + f4²)) ) - A1000
@@ -20,7 +20,7 @@ from numpy.typing import NDArray
 from clarivo.dsp.errors import InvalidSignalError
 from clarivo.dsp.signals import require_finite_non_empty
 
-# IEC 61672-1:2013 Annex E, equations E.3-E.6: pole frequencies of the weighting networks.
+# IEC 61672-1:2013 Annex E (equation numbers TO VERIFY): pole frequencies of the weighting networks.
 F1_HZ: Final = 20.598997
 F2_HZ: Final = 107.65265
 F3_HZ: Final = 737.86223

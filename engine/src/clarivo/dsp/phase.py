@@ -6,18 +6,20 @@ positive delay gives a phase that decreases with frequency, and the group delay
 
 The group delay is computed without differentiating the phase, from
 ``τ = Re{ FFT(n·h[n]) / FFT(h[n]) } / fs`` (A. V. Oppenheim and R. W. Schafer, *Discrete-Time
-Signal Processing*, 3rd ed., 2010, section 5.1, the derivative property of the DTFT), which is
+Signal Processing*, 3rd ed., 2010: group delay §5.1; differentiation in frequency §2.9, Table 2.2),
+which is
 exact at every bin and avoids phase-unwrapping errors.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
 
-from clarivo.dsp.errors import InvalidParameterError
+from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.signals import (
     require_finite_1d,
     require_finite_non_empty,
@@ -58,7 +60,19 @@ def remove_delay_phase_rad(
 
     Returns:
         Phase in radians, same shape as ``phase_rad``.
+
+    Raises:
+        InvalidSignalError: If an input is empty or not finite, or their lengths differ.
+        InvalidParameterError: If ``delay_s`` is not finite.
     """
+    require_finite_non_empty(phase_rad, "phase_rad")
+    require_finite_non_empty(freqs_hz, "freqs_hz")
+    if freqs_hz.ndim != 1 or phase_rad.shape[0] != freqs_hz.size:
+        msg = f"phase_rad {phase_rad.shape} and freqs_hz {freqs_hz.shape} do not match"
+        raise InvalidSignalError(msg)
+    if not math.isfinite(delay_s):
+        msg = f"delay_s must be finite, got {delay_s!r}"
+        raise InvalidParameterError(msg)
     linear = 2.0 * np.pi * freqs_hz * delay_s
     return np.asarray(
         phase_rad + linear.reshape(-1, *([1] * (phase_rad.ndim - 1))), dtype=np.float64

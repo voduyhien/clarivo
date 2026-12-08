@@ -25,7 +25,7 @@ def smooth_fractional_octave_db(
 
     Args:
         values: Transfer function, shape ``(n_freqs,)`` or ``(n_freqs, n_channels)``.
-        freqs_hz: Frequency of each bin, increasing, shape ``(n_freqs,)``.
+        freqs_hz: Frequency of each bin, >= 0 and strictly increasing, shape ``(n_freqs,)``.
         fraction: N of the 1/N-octave window (3, 6, 12, 24, 48), > 0.
 
     Returns:
@@ -43,6 +43,9 @@ def smooth_fractional_octave_db(
     require_finite_non_empty(freqs_hz, "freqs_hz")
     if freqs_hz.ndim != 1 or values.ndim not in (1, 2) or values.shape[0] != freqs_hz.size:
         msg = f"values {values.shape} do not match freqs_hz {freqs_hz.shape}"
+        raise InvalidSignalError(msg)
+    if freqs_hz[0] < 0.0 or np.any(np.diff(freqs_hz) <= 0.0):
+        msg = "freqs_hz must be non-negative and strictly increasing"
         raise InvalidSignalError(msg)
     half_window = 2.0 ** (1.0 / (2.0 * fraction))
     lower = np.searchsorted(freqs_hz, freqs_hz / half_window, side="left")

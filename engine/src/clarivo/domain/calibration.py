@@ -59,7 +59,7 @@ class MicCalibration:
         return self.calibrator_level_dbspl - self.reading_dbfs
 
     def offset_db(self, *, preamp_gain_db: float) -> float:
-        """DB to add to a dBFS level to get dB SPL, at the given preamp gain.
+        """Offset in dB to add to a dBFS level to get dB SPL, at the given preamp gain.
 
         Args:
             preamp_gain_db: Tesira preamp gain of the measurement.

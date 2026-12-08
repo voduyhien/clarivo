@@ -25,9 +25,10 @@ C_TABLE_DB = (
     -4.4, -6.2, -8.5, -11.2,
 )  # fmt: skip
 EXACT_FREQS_HZ = np.array([1_000.0 * 10.0 ** (n / 10.0) for n in NOMINAL_INDEX])
-# The table is rounded to 0.1 dB, so a correct formula is within 0.05 dB; 0.1 dB allows for
-# the last digit of the published normalisation constants as well.
-TABLE_TOLERANCE_DB = 0.1
+# The table is rounded to 0.1 dB, so a correct formula is within half a step, 0.05 dB; the
+# worst case measured is 0.05004 dB (A) because the normalisation constants are themselves
+# rounded. 0.051 dB still catches a 0.06 dB error in any constant.
+TABLE_TOLERANCE_DB = 0.051
 
 
 class TestWeightings:

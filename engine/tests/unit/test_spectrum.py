@@ -60,6 +60,31 @@ class TestSmoothing:
             smooth_fractional_octave_db(np.ones(4, dtype=np.complex128), FREQS_HZ[:5], fraction=3)
 
 
+class TestSmoothingInputs:
+    @pytest.mark.parametrize(
+        "freqs_hz",
+        [np.array([100.0, 300.0, 200.0]), np.array([-10.0, 100.0, 200.0])],
+        ids=["unsorted", "negative"],
+    )
+    def test_frequencies_must_increase_from_zero_or_above(self, freqs_hz: np.ndarray) -> None:
+        with pytest.raises(InvalidSignalError, match="freqs_hz"):
+            smooth_fractional_octave_db(np.ones(3, dtype=np.complex128), freqs_hz, fraction=3)
+
+
+class TestRemoveDelayInputs:
+    def test_length_mismatch_is_refused(self) -> None:
+        with pytest.raises(InvalidSignalError, match="do not match"):
+            remove_delay_phase_rad(np.zeros(4), np.arange(3.0), delay_s=0.001)
+
+    def test_non_finite_phase_is_refused(self) -> None:
+        with pytest.raises(InvalidSignalError):
+            remove_delay_phase_rad(np.array([0.0, np.nan]), np.arange(2.0), delay_s=0.0)
+
+    def test_non_finite_delay_is_refused(self) -> None:
+        with pytest.raises(InvalidParameterError, match="delay_s"):
+            remove_delay_phase_rad(np.zeros(2), np.arange(2.0), delay_s=math.inf)
+
+
 class TestPhase:
     def test_pure_delay_has_a_linear_phase_with_negative_slope(self) -> None:
         # CLAUDE.md §4: rfft kernel e^(-j2πft), so a delay d gives phase -2π·f·d/fs.
