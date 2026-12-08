@@ -221,6 +221,13 @@ def lundeby(ir: NDArray[np.float64], *, fs_hz: float) -> LundebyResult:
     require_finite_1d(ir, "ir")
     require_valid_sample_rate(fs_hz)
     energy = ir**2
+    nonzero = np.flatnonzero(energy)
+    if nonzero.size == 0:
+        msg = "the response has no energy"
+        raise InsufficientDynamicRangeError(msg)
+    # Exact zeros after the last sample (zero padding, e.g. an exported IR) are not noise: drop
+    # them, so a padded noise-free response is treated as noise-free.
+    energy = energy[: nonzero[-1] + 1]
     n = energy.size
     interval = max(1, round(LUNDEBY_INITIAL_INTERVAL_S * fs_hz))
     if n < MIN_INTERVALS * interval:
@@ -299,9 +306,7 @@ def _interval_levels_db(
 
 
 def _level_db(power: float) -> float:
-    if power <= 0.0:
-        msg = "the response has no energy in its noise region"
-        raise InsufficientDynamicRangeError(msg)
+    """Level in dB of a mean energy; > 0 because the region ends on a non-zero sample."""
     return 10.0 * math.log10(power)
 
 
@@ -313,10 +318,11 @@ def _first_below(levels: NDArray[np.float64], threshold_db: float, start: int) -
 
 def _fit(times: NDArray[np.float64], levels: NDArray[np.float64]) -> tuple[float, float]:
     """Least-squares line through (time in samples, level in dB); refuses a non-decay."""
-    if times.size < MIN_FIT_POINTS:
+    finite = np.isfinite(levels)  # an all-zero interval has a level of -inf
+    if np.count_nonzero(finite) < MIN_FIT_POINTS:
         msg = "too few points above the noise to fit a decay"
         raise InsufficientDynamicRangeError(msg)
-    slope, intercept = np.polyfit(times, levels, 1)
+    slope, intercept = np.polyfit(times[finite], levels[finite], 1)
     if slope >= 0.0:
         msg = "no decay above the noise"
         raise InsufficientDynamicRangeError(msg)

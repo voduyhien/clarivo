@@ -71,6 +71,10 @@ class TestSchroeder:
         ir = exponential_noise_ir(t60_s=0.4, fs_hz=FS_HZ, length_s=1.0, seed=1)
         assert schroeder_decay_db(ir, truncation=1_000, tail_energy=0.0).size == 1_000
 
+    def test_silent_response_is_refused(self) -> None:
+        with pytest.raises(InvalidSignalError, match="no energy"):
+            schroeder_decay_db(np.zeros(10), truncation=10, tail_energy=0.0)
+
     @pytest.mark.parametrize(("truncation", "tail"), [(0, 0.0), (10, -1.0), (11, 0.0)])
     def test_invalid_parameters_are_refused(self, truncation: int, tail: float) -> None:
         with pytest.raises(InvalidParameterError):
@@ -90,6 +94,16 @@ class TestDecayTime:
     def test_curve_that_does_not_reach_the_end_level_is_refused(self) -> None:
         edc = np.linspace(0.0, -30.0, 1_000)
         with pytest.raises(InsufficientDynamicRangeError, match="-35"):
+            decay_time_s(edc, fs_hz=FS_HZ, start_db=-5.0, end_db=-35.0)
+
+    def test_too_few_points_in_the_range_are_refused(self) -> None:
+        edc = np.array([0.0, -6.0, -40.0])
+        with pytest.raises(InsufficientDynamicRangeError, match="too few"):
+            decay_time_s(edc, fs_hz=FS_HZ, start_db=-5.0, end_db=-35.0)
+
+    def test_flat_curve_over_the_range_is_refused(self) -> None:
+        edc = np.array([0.0, -5.0, -5.0, -5.0, -36.0])
+        with pytest.raises(InsufficientDynamicRangeError, match="does not decay"):
             decay_time_s(edc, fs_hz=FS_HZ, start_db=-5.0, end_db=-35.0)
 
     def test_invalid_range_is_refused(self) -> None:
@@ -150,6 +164,24 @@ class TestLundeby:
         # The late slope fitted on the last decay extends the curve exactly; 0.5 % covers the
         # interval averaging of the fit.
         assert t == pytest.approx(T_EXACT_S, rel=0.005)
+
+    def test_zero_padding_is_not_mistaken_for_noise(self) -> None:
+        # An exported IR padded with exact zeros has no noise floor: same result as unpadded.
+        ir = np.sqrt(_exact_energy(round(FS_HZ)))
+        padded = np.concatenate([ir, np.zeros(round(FS_HZ))])
+        result = lundeby(padded, fs_hz=FS_HZ)
+        assert not result.noise_floor_found
+        assert result.truncation == ir.size
+        assert result.tail_energy == pytest.approx(lundeby(ir, fs_hz=FS_HZ).tail_energy)
+
+    def test_silence_is_refused(self) -> None:
+        with pytest.raises(InsufficientDynamicRangeError, match="no energy"):
+            lundeby(np.zeros(round(FS_HZ)), fs_hz=FS_HZ)
+
+    def test_rising_response_is_refused(self) -> None:
+        rising = np.sqrt(_exact_energy(round(FS_HZ)))[::-1].copy()
+        with pytest.raises(InsufficientDynamicRangeError):
+            lundeby(rising, fs_hz=FS_HZ)
 
     def test_noise_only_is_refused(self) -> None:
         noise = np.random.default_rng(4).standard_normal(round(FS_HZ))

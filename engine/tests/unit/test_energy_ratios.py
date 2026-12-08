@@ -48,6 +48,12 @@ class TestClarity:
         with pytest.raises(InsufficientDynamicRangeError, match="50"):
             clarity_db(_exponential_ir(), fs_hz=FS_HZ, early_ms=50.0, truncation=2_000)
 
+    def test_response_without_late_energy_is_refused(self) -> None:
+        ir = np.zeros(4_800)
+        ir[:100] = 1.0
+        with pytest.raises(InsufficientDynamicRangeError, match="both before and after"):
+            clarity_db(ir, fs_hz=FS_HZ, early_ms=50.0, truncation=ir.size)
+
     @pytest.mark.parametrize("early_ms", [0.0, -5.0, math.nan])
     def test_invalid_early_time_is_refused(self, early_ms: float) -> None:
         with pytest.raises(InvalidParameterError):
@@ -65,6 +71,10 @@ class TestDefinition:
         d50 = definition(ir, fs_hz=FS_HZ, early_ms=50.0, truncation=N)
         c50 = clarity_db(ir, fs_hz=FS_HZ, early_ms=50.0, truncation=N)
         assert 10.0 * math.log10(d50 / (1.0 - d50)) == pytest.approx(c50, abs=1e-9)
+
+    def test_silent_response_is_refused(self) -> None:
+        with pytest.raises(InsufficientDynamicRangeError, match="no energy"):
+            definition(np.zeros(4_800), fs_hz=FS_HZ, early_ms=50.0, truncation=4_800)
 
     def test_definition_is_a_fraction(self) -> None:
         d50 = definition(_exponential_ir(), fs_hz=FS_HZ, early_ms=50.0, truncation=N)
