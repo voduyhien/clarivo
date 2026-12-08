@@ -56,6 +56,10 @@ LUNDEBY_MAX_ITERATIONS: Final = 5
 MIN_INTERVALS: Final = 10
 # Fewest points in any least-squares fit.
 MIN_FIT_POINTS: Final = 3
+# A fitted line that drops less than this over its evaluation range is flat: least squares on a
+# constant curve returns a rounding-size slope of either sign (about 1e-13 dB/s, BLAS-dependent),
+# and any real decay drops tens of dB over the range.
+MIN_FITTED_DROP_DB: Final = 1e-6
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,7 +185,7 @@ def decay_time_s(
         raise InsufficientDynamicRangeError(msg)
     t_s = np.arange(first, last + 1) / fs_hz
     slope_db_per_s = float(np.polyfit(t_s, edc_db[first : last + 1], 1)[0])
-    if slope_db_per_s >= 0.0:
+    if -slope_db_per_s * (t_s[-1] - t_s[0]) < MIN_FITTED_DROP_DB:
         msg = "the decay curve does not decay over the evaluation range"
         raise InsufficientDynamicRangeError(msg)
     return -DECAY_RANGE_DB / slope_db_per_s
