@@ -27,8 +27,8 @@ OCTAVE_STOPBAND_MIN_DB = {1: 18.0, 2: 42.5, 3: 62.0, 4: 75.0}
 # +-0.4 dB. TO VERIFY with the stopband values above.
 MIDBAND_TOLERANCE_DB = 0.4
 # A Butterworth band-pass is exactly 3.01 dB down at its design edges (10·log10 2). The bilinear
-# transform with pre-warping keeps that at the digital edges; 0.05 dB covers float rounding of
-# the frequency response evaluation, not the design.
+# transform with pre-warping keeps that at the digital edges. 0.05 dB covers float rounding and,
+# on the whole chain, the resampler's passband ripple (measured under 0.02 dB up to 0.37 fs).
 EDGE_ATTENUATION_DB = 10.0 * math.log10(2.0)
 EDGE_TOLERANCE_DB = 0.05
 
@@ -88,6 +88,12 @@ class TestDesign:
         with pytest.raises(InvalidParameterError, match="Nyquist"):
             design_band_filter(band, fs_hz=FS_HZ)
 
+    def test_band_above_the_resampler_limit_is_refused(self) -> None:
+        # 16 kHz octave at 48 kHz: upper edge 22.4 kHz = 0.47 fs, where the chain is 6.2 dB down.
+        (band,) = octave_bands(15_000.0, 16_000.0)
+        with pytest.raises(InvalidParameterError, match="resampler"):
+            design_band_filter(band, fs_hz=FS_HZ)
+
     def test_invalid_sample_rate_is_refused(self) -> None:
         with pytest.raises(InvalidParameterError):
             design_band_filter(octave_bands(1_000.0, 1_000.0)[0], fs_hz=0.0)
@@ -99,6 +105,27 @@ class TestDesign:
 
 
 class TestApply:
+    @pytest.mark.parametrize(
+        "band",
+        [*octave_bands(63.0, 8_000.0), *third_octave_bands(50.0, 16_000.0)],
+        ids=lambda b: f"{b.center_hz:.0f}",
+    )
+    def test_whole_chain_is_3_db_down_at_the_edges(self, band: Band) -> None:
+        # Resampling included: impulse through apply_band_filter, response read off its FFT
+        # (2^16 points, 0.73 Hz bins; linear interpolation between bins is far below 0.05 dB).
+        n = 2**16
+        impulse = np.zeros(n)
+        impulse[n // 2] = 1.0  # centred, so the resampler's non-causal precursor is kept
+        response = np.abs(
+            np.fft.rfft(apply_band_filter(impulse, design_band_filter(band, fs_hz=FS_HZ)))
+        )
+        freqs = np.fft.rfftfreq(n, d=1.0 / FS_HZ)
+        level_db = 20.0 * np.log10(
+            np.interp([band.lower_hz, band.center_hz, band.upper_hz], freqs, response)
+        )
+        assert -level_db[[0, 2]] == pytest.approx(EDGE_ATTENUATION_DB, abs=EDGE_TOLERANCE_DB)
+        assert abs(level_db[1]) <= MIDBAND_TOLERANCE_DB
+
     def test_forward_filtering_is_sosfilt(self) -> None:
         filt = design_band_filter(octave_bands(1_000.0, 1_000.0)[0], fs_hz=FS_HZ)
         x = white_noise(4_800, rms=1.0, seed=3)
