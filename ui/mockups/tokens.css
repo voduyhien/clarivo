@@ -1,0 +1,141 @@
+/*
+ * Clarivo design tokens (docs/spec/ui-design.md §2). The ONLY file with colour values:
+ * every other file uses var(--…) (checked by check_mockups.py, `make mockups`).
+ * Names say the role, not the colour, so a light theme is a second :root block later.
+ * Task 3.3 copies this file to ui/src.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* --- Surfaces, darkest first ------------------------------------------------------------ */
+  --bg-0: #0e1116; /* app background, canvas */
+  --bg-1: #161b22; /* panels, bars */
+  --bg-2: #1f2630; /* raised: inputs, table header, hovered row */
+  --bg-select: #22344d; /* selected row or object */
+  --border: #2b333e; /* dividers (decorative) */
+  --border-strong: #8590a2; /* control outlines: >= 3:1 on every surface */
+
+  /* --- Text --------------------------------------------------------------------------------- */
+  --text-1: #e6e9ee; /* values, titles */
+  --text-2: #a9b2bf; /* labels, units */
+  --text-3: #949eac; /* hints: still text, so >= 4.5:1 (WCAG 1.4.3) */
+
+  /* --- Accent: one colour for the current step, links and the primary action --------------- */
+  --accent: #5b9bff;
+  --accent-on: #0b1220; /* text on a filled accent button */
+  --accent-text: #7fb0ff; /* accent used as text */
+
+  /* --- Status: always with an icon and a word (rule 5) ------------------------------------- */
+  --ok: #4cc38a;
+  --warn: #e6b450;
+  --fail: #ff7b72;
+  --ok-bg: #12291f;
+  --warn-bg: #2e2612;
+  --fail-bg: #331716;
+
+  /* --- E-STOP: the only filled red in the app ---------------------------------------------- */
+  --estop-bg: #c62828;
+  --estop-bg-hover: #e03131;
+  --estop-text: #ffffff;
+  --estop-ring: #ff8a80;
+
+  /* --- Zones (K <= 16): categorical, >= 3:1 on every surface, paired with the zone number.
+   * The accent blue and the fail red come last, so small systems never use them. ---------- */
+  --zone-1: #59c3a6;
+  --zone-2: #f28e2b;
+  --zone-3: #c9a0ff;
+  --zone-4: #edc948;
+  --zone-5: #9fd3ff;
+  --zone-6: #ff9da7;
+  --zone-7: #b6e36b;
+  --zone-8: #d4a373;
+  --zone-9: #a3a3ff;
+  --zone-10: #7fe0e0;
+  --zone-11: #f7b267;
+  --zone-12: #ff6fd8;
+  --zone-13: #e8e8a0;
+  --zone-14: #c0c0c0;
+  --zone-15: #5b9bff;
+  --zone-16: #e15759;
+
+  /* --- Plan objects ------------------------------------------------------------------------- */
+  --plan-floor: #131820;
+  --plan-wall: #8a94a3;
+  --plan-grid: #1c222b;
+  --plan-furniture: #3a4350;
+  --plan-board: #7c8694;
+  --plan-talker-area: #f2a65a; /* light orange: not the warning amber */
+  --plan-seat-listen: #a9b2bf; /* seat roles also differ by shape: circle / circle with a dot */
+  --plan-seat-speak: #f2c46d;
+  --plan-mic: #e6e9ee;
+  --plan-measure-point: #e6e9ee; /* white crosshair ring: not the fail red */
+
+  /* --- Sequential scale: dB and STI on every chart and heatmap (viridis, van der Walt and
+   * Smith 2015): perceptually uniform, colour-blind safe, L* rising 15 -> 91. -------------- */
+  --seq-0: #440154;
+  --seq-1: #472d7b;
+  --seq-2: #3b528b;
+  --seq-3: #2a6b88; /* viridis #2c728e darkened to L* 42.4 so light text reaches 4.5:1 */
+  --seq-4: #21918c;
+  --seq-5: #28ae80;
+  --seq-6: #5ec962;
+  --seq-7: #addc30;
+  --seq-8: #fde725;
+
+  /* --- Diverging scale: predicted minus measured (blue = measured higher, orange = lower).
+   * Dark middle (no difference recedes on a dark UI); arms matched in L* within 0.3. ------- */
+  --div-0: #8ab8ff;
+  --div-1: #5a8fd6;
+  --div-2: #3d6296;
+  --div-3: #2b2f36;
+  --div-4: #815834;
+  --div-5: #be7f48;
+  --div-6: #eaa86e;
+
+  /* --- Charts ------------------------------------------------------------------------------- */
+  --chart-grid: #232a34;
+  --chart-axis: #949eac;
+  --chart-target: #e6b450; /* target lines (6 dB margin, 3 dB regeneration): dashed */
+  --chart-series-1: #7fb0ff;
+  --chart-series-2: #f28e2b;
+  --chart-series-3: #59c3a6;
+
+  /* --- Typography --------------------------------------------------------------------------- */
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-xs: 11px;
+  --font-sm: 12px;
+  --font-md: 13px; /* body */
+  --font-lg: 15px;
+  --font-xl: 20px;
+  --line-tight: 1.25;
+  --line-body: 1.45;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+
+  /* --- Space (4 px grid), radius, lines ----------------------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-1: 2px;
+  --radius-2: 4px;
+  --radius-3: 8px;
+  --line-1: 1px;
+  --line-2: 2px;
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.55); /* menus, dialogs, toasts only */
+
+  /* --- Layout ------------------------------------------------------------------------------- */
+  --topbar-h: 48px;
+  --rail-w: 52px;
+  --panel-w: 296px;
+  --statusbar-h: 28px;
+  --row-h: 28px;
+  --estop-w: 132px;
+  --touch-min: 44px; /* iPad: smallest touch target (Apple HIG) */
+}

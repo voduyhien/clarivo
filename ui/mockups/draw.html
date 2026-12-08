@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vẽ · Clarivo mockup</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <span class="brand">Clarivo</span>
+    <div class="project">
+      <span>Dự án mẫu · Phòng 204</span>
+      <span class="project__room">Lớp học 10 × 10 × 3,0 m · <span class="save-state">Đã lưu 14:32</span></span>
+    </div>
+    <nav class="steps" aria-label="Các bước">
+      <a class="step step--current" href="#"><span class="step__n">1</span><span class="step__label">Mặt bằng</span></a>
+      <a class="step step--blocked" href="#" title="Kết nối: làm xong bước trước để mở bước này"><span class="step__n">2</span><span class="step__label">Kết nối</span></a>
+      <a class="step step--blocked" href="#" title="Line check: làm xong bước trước để mở bước này"><span class="step__n">3</span><span class="step__label">Line check</span></a>
+      <a class="step step--blocked" href="#" title="Đo H: làm xong bước trước để mở bước này"><span class="step__n">4</span><span class="step__label">Đo H</span></a>
+      <a class="step step--blocked" href="#" title="Đo tại ghế: làm xong bước trước để mở bước này"><span class="step__n">5</span><span class="step__label">Đo tại ghế</span></a>
+      <a class="step step--blocked" href="#" title="Người nói: làm xong bước trước để mở bước này"><span class="step__n">6</span><span class="step__label">Người nói</span></a>
+      <a class="step step--blocked" href="#" title="Thiết kế: làm xong bước trước để mở bước này"><span class="step__n">7</span><span class="step__label">Thiết kế</span></a>
+      <a class="step step--blocked" href="#" title="Kiểm chứng: làm xong bước trước để mở bước này"><span class="step__n">8</span><span class="step__label">Kiểm chứng</span></a>
+      <a class="step step--blocked" href="#" title="Báo cáo: làm xong bước trước để mở bước này"><span class="step__n">9</span><span class="step__label">Báo cáo</span></a>
+    </nav>
+    <span class="audio-state" title="Không có đường nào đang phát"><span class="dot dot--ok"></span>Im lặng</span>
+    <button class="estop" type="button" title="Dừng khẩn cấp: tắt kích thích và mute CL_Master và CL_MeasMute (phím Esc)">■ E-STOP <span class="kbd">Esc</span></button>
+  </header>
+  <nav class="rail" aria-label="Công cụ">
+    <button class="tool tool--active" type="button" title="Chọn (V)"><svg viewBox="0 0 24 24"><path d="M5 3l12 8-6 1-3 6z"/></svg></button>
+    <button class="tool" type="button" title="Kéo khung nhìn (H)"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
+    <div class="rail__sep"></div>
+    <button class="tool" type="button" title="Bàn: chữ nhật, vuông, tròn, oval, chữ U (T)"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="10" rx="1"/></svg></button>
+    <button class="tool" type="button" title="Dãy ghế thẳng / cung (S)"><svg viewBox="0 0 24 24"><circle cx="7" cy="8" r="2"/><circle cx="17" cy="8" r="2"/><circle cx="7" cy="16" r="2"/><circle cx="17" cy="16" r="2"/></svg></button>
+    <button class="tool" type="button" title="Khu vực người nói (A)"><svg viewBox="0 0 24 24"><path d="M4 6h16v10H4z" stroke-dasharray="3 2"/><circle cx="12" cy="11" r="2"/></svg></button>
+    <button class="tool" type="button" title="Bảng / màn hình (B)"><svg viewBox="0 0 24 24"><path d="M3 5h18M6 5v4M18 5v4"/></svg></button>
+    <button class="tool" type="button" title="Vật cản (O)"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="8"/><path d="M8 8l8 8M16 8l-8 8"/></svg></button>
+    <button class="tool" type="button" title="Vùng sàn: bục, bậc, sàn dốc (F)"><svg viewBox="0 0 24 24"><path d="M3 18h6v-4h6v-4h6"/></svg></button>
+    <div class="rail__sep"></div>
+    <button class="tool" type="button" title="Loa (gán zone) (L)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+    <button class="tool" type="button" title="MXA920 và lobe (M)"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/><path d="M12 12l-5 7M12 12l5 7M12 12v-7"/></svg></button>
+    <button class="tool" type="button" title="Điểm đo (P)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></button>
+    <div class="rail__sep"></div>
+    <button class="tool" type="button" title="Thước đo (R)"><svg viewBox="0 0 24 24"><path d="M4 18L18 4M7 15l2 2M10 12l2 2M13 9l2 2"/></svg></button>
+  </nav>
+  <main class="main">
+    <div class="toolbar">
+      <button class="btn btn--ghost" type="button" title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
+      <button class="btn btn--ghost" type="button" title="Làm lại (Ctrl+Shift+Z)">↷ Làm lại</button>
+      <span class="toolbar__sep"></span>
+      <span class="muted">Lưới</span><div class="input" style="width: 84px"><input value="0,05"><span class="unit">m</span></div>
+      <span class="muted">Hút lưới</span><div class="segmented"><button class="on" type="button">Bật</button><button type="button">Tắt</button></div>
+      <span class="toolbar__sep"></span>
+      <div class="segmented" title="Đơn vị hiển thị; lưu nội bộ bằng mét"><button class="on" type="button">m</button><button type="button">ft-in</button></div>
+      <span style="flex: 1"></span>
+      <button class="btn" type="button">Mặt cắt đứng</button>
+      <button class="btn" type="button">Xem 3D</button>
+      <span class="muted num">100 %</span>
+    </div>
+    <svg class="plan" viewBox="-0.9 -0.9 11.8 11.4" role="img" aria-label="Mặt bằng lớp học">
+      <rect class="floor" x="0" y="0" width="10" height="10"/>
+      <line class="grid" x1="0.5" y1="0" x2="0.5" y2="10"/><line class="grid" x1="0" y1="0.5" x2="10" y2="0.5"/><line class="grid" x1="1.0" y1="0" x2="1.0" y2="10"/><line class="grid" x1="0" y1="1.0" x2="10" y2="1.0"/><line class="grid" x1="1.5" y1="0" x2="1.5" y2="10"/><line class="grid" x1="0" y1="1.5" x2="10" y2="1.5"/><line class="grid" x1="2.0" y1="0" x2="2.0" y2="10"/><line class="grid" x1="0" y1="2.0" x2="10" y2="2.0"/><line class="grid" x1="2.5" y1="0" x2="2.5" y2="10"/><line class="grid" x1="0" y1="2.5" x2="10" y2="2.5"/><line class="grid" x1="3.0" y1="0" x2="3.0" y2="10"/><line class="grid" x1="0" y1="3.0" x2="10" y2="3.0"/><line class="grid" x1="3.5" y1="0" x2="3.5" y2="10"/><line class="grid" x1="0" y1="3.5" x2="10" y2="3.5"/><line class="grid" x1="4.0" y1="0" x2="4.0" y2="10"/><line class="grid" x1="0" y1="4.0" x2="10" y2="4.0"/><line class="grid" x1="4.5" y1="0" x2="4.5" y2="10"/><line class="grid" x1="0" y1="4.5" x2="10" y2="4.5"/><line class="grid" x1="5.0" y1="0" x2="5.0" y2="10"/><line class="grid" x1="0" y1="5.0" x2="10" y2="5.0"/><line class="grid" x1="5.5" y1="0" x2="5.5" y2="10"/><line class="grid" x1="0" y1="5.5" x2="10" y2="5.5"/><line class="grid" x1="6.0" y1="0" x2="6.0" y2="10"/><line class="grid" x1="0" y1="6.0" x2="10" y2="6.0"/><line class="grid" x1="6.5" y1="0" x2="6.5" y2="10"/><line class="grid" x1="0" y1="6.5" x2="10" y2="6.5"/><line class="grid" x1="7.0" y1="0" x2="7.0" y2="10"/><line class="grid" x1="0" y1="7.0" x2="10" y2="7.0"/><line class="grid" x1="7.5" y1="0" x2="7.5" y2="10"/><line class="grid" x1="0" y1="7.5" x2="10" y2="7.5"/><line class="grid" x1="8.0" y1="0" x2="8.0" y2="10"/><line class="grid" x1="0" y1="8.0" x2="10" y2="8.0"/><line class="grid" x1="8.5" y1="0" x2="8.5" y2="10"/><line class="grid" x1="0" y1="8.5" x2="10" y2="8.5"/><line class="grid" x1="9.0" y1="0" x2="9.0" y2="10"/><line class="grid" x1="0" y1="9.0" x2="10" y2="9.0"/><line class="grid" x1="9.5" y1="0" x2="9.5" y2="10"/><line class="grid" x1="0" y1="9.5" x2="10" y2="9.5"/>
+      <line class="board" x1="3" y1="0.06" x2="7" y2="0.06"/>
+      <text class="label" x="5" y="-0.12" text-anchor="middle">Màn LED</text>
+      <rect class="talker-area" x="1" y="0.2" width="8" height="1.5" rx="0.05"/>
+      <text class="label" x="1.1" y="0.5">Khu vực giáo viên · miệng 1,60 m</text>
+      <rect class="furniture" x="7.7" y="0.775" width="0.6" height="0.45" rx="0.04"/>
+      <text class="label" x="8" y="1.5" text-anchor="middle">Bục</text>
+      <rect class="wall" x="0" y="0" width="10" height="10"/>
+      <line class="dim" x1="0" y1="-0.45" x2="10" y2="-0.45"/>
+      <text class="dim-label" x="5" y="-0.55" text-anchor="middle">10,00 m</text>
+      <line class="dim" x1="-0.45" y1="0" x2="-0.45" y2="10"/>
+      <text class="dim-label" x="-0.55" y="5" text-anchor="middle" transform="rotate(-90 -0.55 5)">10,00 m</text>
+      <circle class="ead" cx="5" cy="0.95" r="2.5"/>
+      <text class="label" x="7.15" y="3.15">EAD 2,5 m</text>
+      <circle class="seat" cx="2.25" cy="1.95" r="0.13"><title>A1</title></circle>
+      <line class="seat" x1="2.25" y1="1.820" x2="2.25" y2="1.740"/>
+      <circle class="seat" cx="2.80" cy="1.95" r="0.13"><title>A2</title></circle>
+      <line class="seat" x1="2.80" y1="1.820" x2="2.80" y2="1.740"/>
+      <circle class="seat" cx="3.35" cy="1.95" r="0.13"><title>A3</title></circle>
+      <line class="seat" x1="3.35" y1="1.820" x2="3.35" y2="1.740"/>
+      <circle class="seat" cx="3.90" cy="1.95" r="0.13"><title>A4</title></circle>
+      <line class="seat" x1="3.90" y1="1.820" x2="3.90" y2="1.740"/>
+      <circle class="seat seat--speak" cx="4.45" cy="1.95" r="0.13"><title>A5</title></circle>
+      <circle class="seat-dot" cx="4.45" cy="1.95" r="0.05"/>
+      <line class="seat" x1="4.45" y1="1.820" x2="4.45" y2="1.740"/>
+      <circle class="seat seat--speak" cx="5.00" cy="1.95" r="0.13"><title>A6</title></circle>
+      <circle class="seat-dot" cx="5.00" cy="1.95" r="0.05"/>
+      <line class="seat" x1="5.00" y1="1.820" x2="5.00" y2="1.740"/>
+      <circle class="seat seat--speak" cx="5.55" cy="1.95" r="0.13"><title>A7</title></circle>
+      <circle class="seat-dot" cx="5.55" cy="1.95" r="0.05"/>
+      <line class="seat" x1="5.55" y1="1.820" x2="5.55" y2="1.740"/>
+      <circle class="seat" cx="6.10" cy="1.95" r="0.13"><title>A8</title></circle>
+      <line class="seat" x1="6.10" y1="1.820" x2="6.10" y2="1.740"/>
+      <circle class="seat" cx="6.65" cy="1.95" r="0.13"><title>A9</title></circle>
+      <line class="seat" x1="6.65" y1="1.820" x2="6.65" y2="1.740"/>
+      <circle class="seat" cx="7.20" cy="1.95" r="0.13"><title>A10</title></circle>
+      <line class="seat" x1="7.20" y1="1.820" x2="7.20" y2="1.740"/>
+      <circle class="seat" cx="7.75" cy="1.95" r="0.13"><title>A11</title></circle>
+      <line class="seat" x1="7.75" y1="1.820" x2="7.75" y2="1.740"/>
+      <circle class="seat" cx="2.25" cy="2.73" r="0.13"><title>B1</title></circle>
+      <line class="seat" x1="2.25" y1="2.600" x2="2.25" y2="2.520"/>
+      <circle class="seat" cx="2.80" cy="2.73" r="0.13"><title>B2</title></circle>
+      <line class="seat" x1="2.80" y1="2.600" x2="2.80" y2="2.520"/>
+      <circle class="seat" cx="3.35" cy="2.73" r="0.13"><title>B3</title></circle>
+      <line class="seat" x1="3.35" y1="2.600" x2="3.35" y2="2.520"/>
+      <circle class="seat" cx="3.90" cy="2.73" r="0.13"><title>B4</title></circle>
+      <line class="seat" x1="3.90" y1="2.600" x2="3.90" y2="2.520"/>
+      <circle class="seat" cx="4.45" cy="2.73" r="0.13"><title>B5</title></circle>
+      <line class="seat" x1="4.45" y1="2.600" x2="4.45" y2="2.520"/>
+      <circle class="seat" cx="5.00" cy="2.73" r="0.13"><title>B6</title></circle>
+      <line class="seat" x1="5.00" y1="2.600" x2="5.00" y2="2.520"/>
+      <circle class="seat" cx="5.55" cy="2.73" r="0.13"><title>B7</title></circle>
+      <line class="seat" x1="5.55" y1="2.600" x2="5.55" y2="2.520"/>
+      <circle class="seat" cx="6.10" cy="2.73" r="0.13"><title>B8</title></circle>
+      <line class="seat" x1="6.10" y1="2.600" x2="6.10" y2="2.520"/>
+      <circle class="seat" cx="6.65" cy="2.73" r="0.13"><title>B9</title></circle>
+      <line class="seat" x1="6.65" y1="2.600" x2="6.65" y2="2.520"/>
+      <circle class="seat" cx="7.20" cy="2.73" r="0.13"><title>B10</title></circle>
+      <line class="seat" x1="7.20" y1="2.600" x2="7.20" y2="2.520"/>
+      <circle class="seat" cx="7.75" cy="2.73" r="0.13"><title>B11</title></circle>
+      <line class="seat" x1="7.75" y1="2.600" x2="7.75" y2="2.520"/>
+      <circle class="seat" cx="2.25" cy="3.51" r="0.13"><title>C1</title></circle>
+      <line class="seat" x1="2.25" y1="3.380" x2="2.25" y2="3.300"/>
+      <circle class="seat" cx="2.80" cy="3.51" r="0.13"><title>C2</title></circle>
+      <line class="seat" x1="2.80" y1="3.380" x2="2.80" y2="3.300"/>
+      <circle class="seat" cx="3.35" cy="3.51" r="0.13"><title>C3</title></circle>
+      <line class="seat" x1="3.35" y1="3.380" x2="3.35" y2="3.300"/>
+      <circle class="seat" cx="3.90" cy="3.51" r="0.13"><title>C4</title></circle>
+      <line class="seat" x1="3.90" y1="3.380" x2="3.90" y2="3.300"/>
+      <circle class="seat seat--selected" cx="4.45" cy="3.51" r="0.13"><title>C5</title></circle>
+      <line class="seat" x1="4.45" y1="3.380" x2="4.45" y2="3.300"/>
+      <circle class="seat" cx="5.00" cy="3.51" r="0.13"><title>C6</title></circle>
+      <line class="seat" x1="5.00" y1="3.380" x2="5.00" y2="3.300"/>
+      <circle class="seat" cx="5.55" cy="3.51" r="0.13"><title>C7</title></circle>
+      <line class="seat" x1="5.55" y1="3.380" x2="5.55" y2="3.300"/>
+      <circle class="seat" cx="6.10" cy="3.51" r="0.13"><title>C8</title></circle>
+      <line class="seat" x1="6.10" y1="3.380" x2="6.10" y2="3.300"/>
+      <circle class="seat" cx="6.65" cy="3.51" r="0.13"><title>C9</title></circle>
+      <line class="seat" x1="6.65" y1="3.380" x2="6.65" y2="3.300"/>
+      <circle class="seat" cx="7.20" cy="3.51" r="0.13"><title>C10</title></circle>
+      <line class="seat" x1="7.20" y1="3.380" x2="7.20" y2="3.300"/>
+      <circle class="seat" cx="7.75" cy="3.51" r="0.13"><title>C11</title></circle>
+      <line class="seat" x1="7.75" y1="3.380" x2="7.75" y2="3.300"/>
+      <circle class="seat" cx="2.25" cy="4.29" r="0.13"><title>D1</title></circle>
+      <line class="seat" x1="2.25" y1="4.160" x2="2.25" y2="4.080"/>
+      <circle class="seat" cx="2.80" cy="4.29" r="0.13"><title>D2</title></circle>
+      <line class="seat" x1="2.80" y1="4.160" x2="2.80" y2="4.080"/>
+      <circle class="seat" cx="3.35" cy="4.29" r="0.13"><title>D3</title></circle>
+      <line class="seat" x1="3.35" y1="4.160" x2="3.35" y2="4.080"/>
+      <circle class="seat" cx="3.90" cy="4.29" r="0.13"><title>D4</title></circle>
+      <line class="seat" x1="3.90" y1="4.160" x2="3.90" y2="4.080"/>
+      <circle class="seat" cx="4.45" cy="4.29" r="0.13"><title>D5</title></circle>
+      <line class="seat" x1="4.45" y1="4.160" x2="4.45" y2="4.080"/>
+      <circle class="seat" cx="5.00" cy="4.29" r="0.13"><title>D6</title></circle>
+      <line class="seat" x1="5.00" y1="4.160" x2="5.00" y2="4.080"/>
+      <circle class="seat" cx="5.55" cy="4.29" r="0.13"><title>D7</title></circle>
+      <line class="seat" x1="5.55" y1="4.160" x2="5.55" y2="4.080"/>
+      <circle class="seat" cx="6.10" cy="4.29" r="0.13"><title>D8</title></circle>
+      <line class="seat" x1="6.10" y1="4.160" x2="6.10" y2="4.080"/>
+      <circle class="seat" cx="6.65" cy="4.29" r="0.13"><title>D9</title></circle>
+      <line class="seat" x1="6.65" y1="4.160" x2="6.65" y2="4.080"/>
+      <circle class="seat" cx="7.20" cy="4.29" r="0.13"><title>D10</title></circle>
+      <line class="seat" x1="7.20" y1="4.160" x2="7.20" y2="4.080"/>
+      <circle class="seat" cx="7.75" cy="4.29" r="0.13"><title>D11</title></circle>
+      <line class="seat" x1="7.75" y1="4.160" x2="7.75" y2="4.080"/>
+      <circle class="seat" cx="2.25" cy="5.07" r="0.13"><title>E1</title></circle>
+      <line class="seat" x1="2.25" y1="4.940" x2="2.25" y2="4.860"/>
+      <circle class="seat" cx="2.80" cy="5.07" r="0.13"><title>E2</title></circle>
+      <line class="seat" x1="2.80" y1="4.940" x2="2.80" y2="4.860"/>
+      <circle class="seat" cx="3.35" cy="5.07" r="0.13"><title>E3</title></circle>
+      <line class="seat" x1="3.35" y1="4.940" x2="3.35" y2="4.860"/>
+      <circle class="seat" cx="3.90" cy="5.07" r="0.13"><title>E4</title></circle>
+      <line class="seat" x1="3.90" y1="4.940" x2="3.90" y2="4.860"/>
+      <circle class="seat" cx="4.45" cy="5.07" r="0.13"><title>E5</title></circle>
+      <line class="seat" x1="4.45" y1="4.940" x2="4.45" y2="4.860"/>
+      <circle class="seat" cx="5.00" cy="5.07" r="0.13"><title>E6</title></circle>
+      <line class="seat" x1="5.00" y1="4.940" x2="5.00" y2="4.860"/>
+      <circle class="seat" cx="5.55" cy="5.07" r="0.13"><title>E7</title></circle>
+      <line class="seat" x1="5.55" y1="4.940" x2="5.55" y2="4.860"/>
+      <circle class="seat" cx="6.10" cy="5.07" r="0.13"><title>E8</title></circle>
+      <line class="seat" x1="6.10" y1="4.940" x2="6.10" y2="4.860"/>
+      <circle class="seat" cx="6.65" cy="5.07" r="0.13"><title>E9</title></circle>
+      <line class="seat" x1="6.65" y1="4.940" x2="6.65" y2="4.860"/>
+      <circle class="seat" cx="7.20" cy="5.07" r="0.13"><title>E10</title></circle>
+      <line class="seat" x1="7.20" y1="4.940" x2="7.20" y2="4.860"/>
+      <circle class="seat" cx="7.75" cy="5.07" r="0.13"><title>E11</title></circle>
+      <line class="seat" x1="7.75" y1="4.940" x2="7.75" y2="4.860"/>
+      <circle class="seat" cx="2.25" cy="5.85" r="0.13"><title>F1</title></circle>
+      <line class="seat" x1="2.25" y1="5.720" x2="2.25" y2="5.640"/>
+      <circle class="seat" cx="2.80" cy="5.85" r="0.13"><title>F2</title></circle>
+      <line class="seat" x1="2.80" y1="5.720" x2="2.80" y2="5.640"/>
+      <circle class="seat" cx="3.35" cy="5.85" r="0.13"><title>F3</title></circle>
+      <line class="seat" x1="3.35" y1="5.720" x2="3.35" y2="5.640"/>
+      <circle class="seat" cx="3.90" cy="5.85" r="0.13"><title>F4</title></circle>
+      <line class="seat" x1="3.90" y1="5.720" x2="3.90" y2="5.640"/>
+      <circle class="seat" cx="4.45" cy="5.85" r="0.13"><title>F5</title></circle>
+      <line class="seat" x1="4.45" y1="5.720" x2="4.45" y2="5.640"/>
+      <circle class="seat" cx="5.00" cy="5.85" r="0.13"><title>F6</title></circle>
+      <line class="seat" x1="5.00" y1="5.720" x2="5.00" y2="5.640"/>
+      <circle class="seat" cx="5.55" cy="5.85" r="0.13"><title>F7</title></circle>
+      <line class="seat" x1="5.55" y1="5.720" x2="5.55" y2="5.640"/>
+      <circle class="seat" cx="6.10" cy="5.85" r="0.13"><title>F8</title></circle>
+      <line class="seat" x1="6.10" y1="5.720" x2="6.10" y2="5.640"/>
+      <circle class="seat" cx="6.65" cy="5.85" r="0.13"><title>F9</title></circle>
+      <line class="seat" x1="6.65" y1="5.720" x2="6.65" y2="5.640"/>
+      <circle class="seat" cx="7.20" cy="5.85" r="0.13"><title>F10</title></circle>
+      <line class="seat" x1="7.20" y1="5.720" x2="7.20" y2="5.640"/>
+      <circle class="seat" cx="7.75" cy="5.85" r="0.13"><title>F11</title></circle>
+      <line class="seat" x1="7.75" y1="5.720" x2="7.75" y2="5.640"/>
+      <circle class="seat" cx="2.25" cy="6.63" r="0.13"><title>G1</title></circle>
+      <line class="seat" x1="2.25" y1="6.500" x2="2.25" y2="6.420"/>
+      <circle class="seat" cx="2.80" cy="6.63" r="0.13"><title>G2</title></circle>
+      <line class="seat" x1="2.80" y1="6.500" x2="2.80" y2="6.420"/>
+      <circle class="seat" cx="3.35" cy="6.63" r="0.13"><title>G3</title></circle>
+      <line class="seat" x1="3.35" y1="6.500" x2="3.35" y2="6.420"/>
+      <circle class="seat" cx="3.90" cy="6.63" r="0.13"><title>G4</title></circle>
+      <line class="seat" x1="3.90" y1="6.500" x2="3.90" y2="6.420"/>
+      <circle class="seat" cx="4.45" cy="6.63" r="0.13"><title>G5</title></circle>
+      <line class="seat" x1="4.45" y1="6.500" x2="4.45" y2="6.420"/>
+      <circle class="seat" cx="5.00" cy="6.63" r="0.13"><title>G6</title></circle>
+      <line class="seat" x1="5.00" y1="6.500" x2="5.00" y2="6.420"/>
+      <circle class="seat" cx="5.55" cy="6.63" r="0.13"><title>G7</title></circle>
+      <line class="seat" x1="5.55" y1="6.500" x2="5.55" y2="6.420"/>
+      <circle class="seat" cx="6.10" cy="6.63" r="0.13"><title>G8</title></circle>
+      <line class="seat" x1="6.10" y1="6.500" x2="6.10" y2="6.420"/>
+      <circle class="seat" cx="6.65" cy="6.63" r="0.13"><title>G9</title></circle>
+      <line class="seat" x1="6.65" y1="6.500" x2="6.65" y2="6.420"/>
+      <circle class="seat" cx="7.20" cy="6.63" r="0.13"><title>G10</title></circle>
+      <line class="seat" x1="7.20" y1="6.500" x2="7.20" y2="6.420"/>
+      <circle class="seat" cx="7.75" cy="6.63" r="0.13"><title>G11</title></circle>
+      <line class="seat" x1="7.75" y1="6.500" x2="7.75" y2="6.420"/>
+      <circle class="seat" cx="2.25" cy="7.41" r="0.13"><title>H1</title></circle>
+      <line class="seat" x1="2.25" y1="7.280" x2="2.25" y2="7.200"/>
+      <circle class="seat" cx="2.80" cy="7.41" r="0.13"><title>H2</title></circle>
+      <line class="seat" x1="2.80" y1="7.280" x2="2.80" y2="7.200"/>
+      <circle class="seat" cx="3.35" cy="7.41" r="0.13"><title>H3</title></circle>
+      <line class="seat" x1="3.35" y1="7.280" x2="3.35" y2="7.200"/>
+      <circle class="seat" cx="3.90" cy="7.41" r="0.13"><title>H4</title></circle>
+      <line class="seat" x1="3.90" y1="7.280" x2="3.90" y2="7.200"/>
+      <circle class="seat" cx="4.45" cy="7.41" r="0.13"><title>H5</title></circle>
+      <line class="seat" x1="4.45" y1="7.280" x2="4.45" y2="7.200"/>
+      <circle class="seat" cx="5.00" cy="7.41" r="0.13"><title>H6</title></circle>
+      <line class="seat" x1="5.00" y1="7.280" x2="5.00" y2="7.200"/>
+      <circle class="seat" cx="5.55" cy="7.41" r="0.13"><title>H7</title></circle>
+      <line class="seat" x1="5.55" y1="7.280" x2="5.55" y2="7.200"/>
+      <circle class="seat" cx="6.10" cy="7.41" r="0.13"><title>H8</title></circle>
+      <line class="seat" x1="6.10" y1="7.280" x2="6.10" y2="7.200"/>
+      <circle class="seat" cx="6.65" cy="7.41" r="0.13"><title>H9</title></circle>
+      <line class="seat" x1="6.65" y1="7.280" x2="6.65" y2="7.200"/>
+      <circle class="seat" cx="7.20" cy="7.41" r="0.13"><title>H10</title></circle>
+      <line class="seat" x1="7.20" y1="7.280" x2="7.20" y2="7.200"/>
+      <circle class="seat" cx="7.75" cy="7.41" r="0.13"><title>H11</title></circle>
+      <line class="seat" x1="7.75" y1="7.280" x2="7.75" y2="7.200"/>
+      <circle class="seat" cx="2.25" cy="8.19" r="0.13"><title>I1</title></circle>
+      <line class="seat" x1="2.25" y1="8.060" x2="2.25" y2="7.980"/>
+      <circle class="seat" cx="2.80" cy="8.19" r="0.13"><title>I2</title></circle>
+      <line class="seat" x1="2.80" y1="8.060" x2="2.80" y2="7.980"/>
+      <circle class="seat" cx="3.35" cy="8.19" r="0.13"><title>I3</title></circle>
+      <line class="seat" x1="3.35" y1="8.060" x2="3.35" y2="7.980"/>
+      <circle class="seat" cx="3.90" cy="8.19" r="0.13"><title>I4</title></circle>
+      <line class="seat" x1="3.90" y1="8.060" x2="3.90" y2="7.980"/>
+      <circle class="seat" cx="4.45" cy="8.19" r="0.13"><title>I5</title></circle>
+      <line class="seat" x1="4.45" y1="8.060" x2="4.45" y2="7.980"/>
+      <circle class="seat" cx="5.00" cy="8.19" r="0.13"><title>I6</title></circle>
+      <line class="seat" x1="5.00" y1="8.060" x2="5.00" y2="7.980"/>
+      <circle class="seat" cx="5.55" cy="8.19" r="0.13"><title>I7</title></circle>
+      <line class="seat" x1="5.55" y1="8.060" x2="5.55" y2="7.980"/>
+      <circle class="seat" cx="6.10" cy="8.19" r="0.13"><title>I8</title></circle>
+      <line class="seat" x1="6.10" y1="8.060" x2="6.10" y2="7.980"/>
+      <circle class="seat" cx="6.65" cy="8.19" r="0.13"><title>I9</title></circle>
+      <line class="seat" x1="6.65" y1="8.060" x2="6.65" y2="7.980"/>
+      <circle class="seat" cx="7.20" cy="8.19" r="0.13"><title>I10</title></circle>
+      <line class="seat" x1="7.20" y1="8.060" x2="7.20" y2="7.980"/>
+      <circle class="seat" cx="7.75" cy="8.19" r="0.13"><title>I11</title></circle>
+      <line class="seat" x1="7.75" y1="8.060" x2="7.75" y2="7.980"/>
+      <circle class="seat" cx="2.25" cy="8.97" r="0.13"><title>J1</title></circle>
+      <line class="seat" x1="2.25" y1="8.840" x2="2.25" y2="8.760"/>
+      <circle class="seat" cx="2.80" cy="8.97" r="0.13"><title>J2</title></circle>
+      <line class="seat" x1="2.80" y1="8.840" x2="2.80" y2="8.760"/>
+      <circle class="seat" cx="3.35" cy="8.97" r="0.13"><title>J3</title></circle>
+      <line class="seat" x1="3.35" y1="8.840" x2="3.35" y2="8.760"/>
+      <circle class="seat" cx="3.90" cy="8.97" r="0.13"><title>J4</title></circle>
+      <line class="seat" x1="3.90" y1="8.840" x2="3.90" y2="8.760"/>
+      <circle class="seat" cx="4.45" cy="8.97" r="0.13"><title>J5</title></circle>
+      <line class="seat" x1="4.45" y1="8.840" x2="4.45" y2="8.760"/>
+      <circle class="seat" cx="5.00" cy="8.97" r="0.13"><title>J6</title></circle>
+      <line class="seat" x1="5.00" y1="8.840" x2="5.00" y2="8.760"/>
+      <circle class="seat" cx="5.55" cy="8.97" r="0.13"><title>J7</title></circle>
+      <line class="seat" x1="5.55" y1="8.840" x2="5.55" y2="8.760"/>
+      <circle class="seat" cx="6.10" cy="8.97" r="0.13"><title>J8</title></circle>
+      <line class="seat" x1="6.10" y1="8.840" x2="6.10" y2="8.760"/>
+      <circle class="seat" cx="6.65" cy="8.97" r="0.13"><title>J9</title></circle>
+      <line class="seat" x1="6.65" y1="8.840" x2="6.65" y2="8.760"/>
+      <circle class="seat" cx="7.20" cy="8.97" r="0.13"><title>J10</title></circle>
+      <line class="seat" x1="7.20" y1="8.840" x2="7.20" y2="8.760"/>
+      <circle class="seat" cx="7.75" cy="8.97" r="0.13"><title>J11</title></circle>
+      <line class="seat" x1="7.75" y1="8.840" x2="7.75" y2="8.760"/>
+      <circle class="seat" cx="2.25" cy="9.75" r="0.13"><title>K1</title></circle>
+      <line class="seat" x1="2.25" y1="9.620" x2="2.25" y2="9.540"/>
+      <circle class="seat" cx="2.80" cy="9.75" r="0.13"><title>K2</title></circle>
+      <line class="seat" x1="2.80" y1="9.620" x2="2.80" y2="9.540"/>
+      <circle class="seat" cx="3.35" cy="9.75" r="0.13"><title>K3</title></circle>
+      <line class="seat" x1="3.35" y1="9.620" x2="3.35" y2="9.540"/>
+      <circle class="seat" cx="3.90" cy="9.75" r="0.13"><title>K4</title></circle>
+      <line class="seat" x1="3.90" y1="9.620" x2="3.90" y2="9.540"/>
+      <circle class="seat" cx="4.45" cy="9.75" r="0.13"><title>K5</title></circle>
+      <line class="seat" x1="4.45" y1="9.620" x2="4.45" y2="9.540"/>
+      <circle class="seat" cx="5.00" cy="9.75" r="0.13"><title>K6</title></circle>
+      <line class="seat" x1="5.00" y1="9.620" x2="5.00" y2="9.540"/>
+      <circle class="seat" cx="5.55" cy="9.75" r="0.13"><title>K7</title></circle>
+      <line class="seat" x1="5.55" y1="9.620" x2="5.55" y2="9.540"/>
+      <circle class="seat" cx="6.10" cy="9.75" r="0.13"><title>K8</title></circle>
+      <line class="seat" x1="6.10" y1="9.620" x2="6.10" y2="9.540"/>
+      <circle class="seat" cx="6.65" cy="9.75" r="0.13"><title>K9</title></circle>
+      <line class="seat" x1="6.65" y1="9.620" x2="6.65" y2="9.540"/>
+      <circle class="seat" cx="7.20" cy="9.75" r="0.13"><title>K10</title></circle>
+      <line class="seat" x1="7.20" y1="9.620" x2="7.20" y2="9.540"/>
+      <circle class="seat" cx="7.75" cy="9.75" r="0.13"><title>K11</title></circle>
+      <line class="seat" x1="7.75" y1="9.620" x2="7.75" y2="9.540"/>
+      <g class="z1"><circle class="speaker-ring" cx="2" cy="3.5" r="0.26"/><circle class="speaker" cx="2" cy="3.5" r="0.11"/></g>
+      <g class="z1"><circle class="speaker-ring" cx="4" cy="3.5" r="0.26"/><circle class="speaker" cx="4" cy="3.5" r="0.11"/></g>
+      <g class="z1"><circle class="speaker-ring" cx="6" cy="3.5" r="0.26"/><circle class="speaker" cx="6" cy="3.5" r="0.11"/></g>
+      <g class="z1"><circle class="speaker-ring" cx="8" cy="3.5" r="0.26"/><circle class="speaker" cx="8" cy="3.5" r="0.11"/></g>
+      <g class="z2"><circle class="speaker-ring" cx="2" cy="7.4" r="0.26"/><circle class="speaker" cx="2" cy="7.4" r="0.11"/></g>
+      <g class="z2"><circle class="speaker-ring" cx="4" cy="7.4" r="0.26"/><circle class="speaker" cx="4" cy="7.4" r="0.11"/></g>
+      <g class="z2"><circle class="speaker-ring" cx="6" cy="7.4" r="0.26"/><circle class="speaker" cx="6" cy="7.4" r="0.11"/></g>
+      <g class="z2"><circle class="speaker-ring" cx="8" cy="7.4" r="0.26"/><circle class="speaker" cx="8" cy="7.4" r="0.11"/></g>
+      <g class="z1"><text class="label label--zone" x="0.35" y="3.62">Zone 1</text></g>
+      <g class="z2"><text class="label label--zone" x="0.35" y="7.52">Zone 2</text></g>
+      <line class="lobe" x1="5.275" y1="2.34" x2="2.5" y2="0.95"/>
+      <circle class="lobe" cx="2.5" cy="0.95" r="0.6"/>
+      <text class="lobe-label" x="2.5" y="1.03" text-anchor="middle">L1</text>
+      <line class="lobe" x1="5.275" y1="2.34" x2="5.0" y2="0.95"/>
+      <circle class="lobe" cx="5.0" cy="0.95" r="0.6"/>
+      <text class="lobe-label" x="5.0" y="1.03" text-anchor="middle">L2</text>
+      <line class="lobe" x1="5.275" y1="2.34" x2="6.9" y2="0.95"/>
+      <circle class="lobe" cx="6.9" cy="0.95" r="0.6"/>
+      <text class="lobe-label" x="6.9" y="1.03" text-anchor="middle">L3</text>
+      <line class="lobe" x1="5.275" y1="2.34" x2="5.0" y2="1.95"/>
+      <circle class="lobe" cx="5.0" cy="1.95" r="0.6"/>
+      <text class="lobe-label" x="5.0" y="2.03" text-anchor="middle">L4</text>
+      <rect class="mic" x="5.055" y="2.120" width="0.44" height="0.44" rx="0.04"/>
+      <text class="label" x="5.595" y="2.430">MXA920</text>
+      <circle class="measure-point" cx="2.8" cy="3.51" r="0.22"/><text class="label" x="3.1" y="3.6">P1</text>
+      <circle class="measure-point" cx="6.65" cy="5.07" r="0.22"/><text class="label" x="6.95" y="5.16">P2</text>
+      <circle class="measure-point" cx="3.35" cy="6.63" r="0.22"/><text class="label" x="3.65" y="6.72">P3</text>
+      <circle class="measure-point" cx="7.2" cy="9.75" r="0.22"/><text class="label" x="7.5" y="9.84">P4</text>
+    </svg>
+  </main>
+  <aside class="panel">
+    <section class="section">
+      <h3>Thuộc tính · Ghế C5</h3>
+      <div class="fields">
+        <label>Vai trò</label>
+        <div class="segmented"><button class="on" type="button">○ Nghe</button><button type="button">◉ Nói và nghe</button></div>
+        <label>X</label><div class="input"><input value="4,45"><span class="unit">m</span></div>
+        <label>Y</label><div class="input"><input value="6,49"><span class="unit">m</span></div>
+        <label>Hướng mặt</label><div class="input"><input value="90"><span class="unit">°</span></div>
+        <label>Tai</label><div class="input"><input value="1,20"><span class="unit">m trên sàn</span></div>
+        <label>Sàn tại chỗ</label><div class="input"><input value="0,00" disabled><span class="unit">m</span></div>
+      </div>
+      <p class="hint">Shift + bấm để chọn nhiều ghế; ô nào khác nhau giữa các ghế sẽ trống và sửa một lần cho cả nhóm.</p>
+    </section>
+    <section class="section">
+      <h3>Kiểm tra bản vẽ</h3>
+      <ul class="checks">
+        <li><span class="status status--fail"><span class="status__icon">✕</span>Lỗi</span><span>Bục giảng (8,0; 9,0) không nằm trong lobe nào. Người nói ở đây sẽ không được nghe.</span></li>
+        <li><span class="status status--warn"><span class="status__icon">!</span>Cảnh báo</span><span>Góc sau trái (hàng H–K, cột 1–5) chưa có điểm đo nào.</span></li>
+        <li><span class="status status--warn"><span class="status__icon">!</span>Cảnh báo</span><span>Loa zone 1 gần nhất cách MXA920 1,37 m. Có thể giới hạn biên hồi tiếp.</span></li>
+        <li><span class="status status--pass"><span class="status__icon">✓</span>Đạt</span><span>121 ghế, không ghế nào chồng lên bàn hoặc vật cản.</span></li>
+      </ul>
+    </section>
+    <section class="section">
+      <h3>Lớp hiển thị</h3>
+      <div class="fields">
+        <label>Nội thất</label><div class="segmented"><button class="on" type="button">Hiện</button><button type="button">Ẩn</button></div>
+        <label>Loa và zone</label><div class="segmented"><button class="on" type="button">Hiện</button><button type="button">Ẩn</button></div>
+        <label>Lobe</label><div class="segmented"><button class="on" type="button">Hiện</button><button type="button">Ẩn</button></div>
+        <label>Vòng EAD</label><div class="segmented"><button class="on" type="button">Hiện</button><button type="button">Ẩn</button></div>
+      </div>
+    </section>
+    <section class="section">
+      <h3>Zone</h3>
+      <table class="table">
+        <tr><th>Zone</th><th class="num">Loa</th><th class="num">Ghế phủ</th></tr>
+        <tr><td><span class="zone-tag z1"><span class="swatch"></span>Zone 1 · trước</span></td><td class="num">4</td><td class="num">55</td></tr>
+        <tr><td><span class="zone-tag z2"><span class="swatch"></span>Zone 2 · sau</span></td><td class="num">4</td><td class="num">66</td></tr>
+      </table>
+    </section>
+  </aside>
+  <footer class="statusbar">
+    <span class="muted">Còn thiếu:</span>
+    <div class="missing">
+      <span class="missing__item missing__item--done">Phòng</span>
+      <span class="missing__item missing__item--done">121 ghế</span>
+      <span class="missing__item missing__item--done">Khu vực người nói</span>
+      <span class="missing__item missing__item--done">8 loa · 2 zone</span>
+      <span class="missing__item">Lobe phủ bục giảng</span>
+      <span class="missing__item">Điểm đo góc sau trái</span>
+    </div>
+    <span class="statusbar__spacer"></span>
+    <span class="num">x 4,45 m · y 6,49 m</span>
+    <button class="btn btn--primary" type="button" disabled title="Còn 2 mục trong 'Còn thiếu'">Sang bước Kết nối →</button>
+  </footer>
+</div>
+<div class="demo-banner">Dữ liệu minh hoạ — không phải số đo thật</div>
+</body>
+</html>

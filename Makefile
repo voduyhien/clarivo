@@ -1,4 +1,4 @@
-.PHONY: help setup check fmt lint type arch test coverage test-hw spike ui-check
+.PHONY: help setup check fmt lint type arch test coverage test-hw spike mockups ui-check
 
 help:
 	@echo "make setup    - install engine deps (uv, all extras) and enable git hooks"
@@ -6,6 +6,7 @@ help:
 	@echo "make fmt      - auto-format"
 	@echo "make test-hw  - bench tests with real hardware (manual only)"
 	@echo "make spike    - format check, lint, types and tests of spike/ (no hardware)"
+	@echo "make mockups  - check the UI mockups against the design system (task 3.1)"
 
 setup:
 	cd engine && uv sync --all-extras
@@ -50,8 +51,18 @@ spike:
 	$(SPIKE_RUN) mypy bench tests
 	$(SPIKE_RUN) pytest -m "not hardware"
 
+# UI mockups (task 3.1): the checker runs in the engine's environment, like spike/.
+MOCKUPS_RUN := cd ui/mockups && uv run --project ../../engine
+
+mockups:
+	$(MOCKUPS_RUN) ruff format --no-cache --check .
+	$(MOCKUPS_RUN) ruff check --no-cache .
+	$(MOCKUPS_RUN) mypy check_mockups.py tests
+	$(MOCKUPS_RUN) pytest -p no:cacheprovider
+	$(MOCKUPS_RUN) python check_mockups.py .
+
 ui-check:
 	@if [ -f ui/package.json ]; then cd ui && npm run check; else echo "ui/ not created yet"; fi
 
-check: lint type arch test coverage spike ui-check
+check: lint type arch test coverage spike mockups ui-check
 	@echo "✅ all checks passed"

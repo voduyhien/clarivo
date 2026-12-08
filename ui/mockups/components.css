@@ -1,0 +1,1114 @@
+/*
+ * Clarivo components (docs/spec/ui-design.md §5). Colours only through var(--…) from tokens.css.
+ */
+
+/* --- Base -------------------------------------------------------------------------------- */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg-0);
+  color: var(--text-1);
+  font-family: var(--font-ui);
+  font-size: var(--font-md);
+  line-height: var(--line-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Every number lines up in columns (tabular figures). */
+.num,
+td,
+input,
+.value {
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: var(--weight-bold);
+  line-height: var(--line-tight);
+}
+
+h1 {
+  font-size: var(--font-xl);
+}
+
+h2 {
+  font-size: var(--font-lg);
+}
+
+/* No text-transform: it would turn units such as dB into DB. */
+h3 {
+  font-size: var(--font-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-2);
+  letter-spacing: 0.02em;
+}
+
+a {
+  color: var(--accent-text);
+}
+
+.unit {
+  color: var(--text-2);
+  font-size: var(--font-sm);
+  margin-left: 2px;
+}
+
+.muted {
+  color: var(--text-2);
+}
+
+.hint {
+  color: var(--text-3);
+  font-size: var(--font-sm);
+}
+
+.kbd {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-1);
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+  color: var(--text-2);
+}
+
+.demo-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--statusbar-h) + var(--space-2));
+  transform: translateX(-50%);
+  padding: var(--space-1) var(--space-3);
+  border: var(--line-1) dashed var(--warn);
+  border-radius: var(--radius-2);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: var(--font-sm);
+  z-index: 20;
+}
+
+/* --- App frame: top bar, tool rail, work area, property panel, status bar ---------------- */
+.app {
+  display: grid;
+  grid-template-columns: var(--rail-w) 1fr var(--panel-w);
+  grid-template-rows: var(--topbar-h) 1fr var(--statusbar-h);
+  grid-template-areas:
+    "top top top"
+    "rail main panel"
+    "status status status";
+  height: 100vh;
+  min-width: 1280px;
+  min-height: 800px;
+}
+
+.app--no-rail {
+  grid-template-columns: 0 1fr var(--panel-w);
+}
+
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-3);
+  background: var(--bg-1);
+  border-bottom: var(--line-1) solid var(--border);
+}
+
+.brand {
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.02em;
+}
+
+.project {
+  display: flex;
+  flex-direction: column;
+  line-height: var(--line-tight);
+  min-width: 0;
+  max-width: 260px;
+  white-space: nowrap;
+}
+
+.project > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project__room {
+  color: var(--text-2);
+  font-size: var(--font-sm);
+}
+
+.save-state {
+  color: var(--text-3);
+  font-size: var(--font-xs);
+}
+
+/* Wizard steps 1-9: always visible; a blocked step says why in its tooltip. */
+.steps {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0 auto;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 30px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-2);
+  color: var(--text-2);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.step__n {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: var(--line-1) solid var(--border-strong);
+  font-size: var(--font-xs);
+}
+
+.step--done .step__n {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.step--current {
+  background: var(--bg-select);
+  color: var(--text-1);
+}
+
+.step--current .step__n {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.step--blocked {
+  color: var(--text-3);
+}
+
+/* Below the design width a blocked step shows its number only; its name stays in the tooltip. */
+@media (max-width: 1439px) {
+  .step--blocked .step__label {
+    display: none;
+  }
+}
+
+.step--stale .step__n {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* E-STOP: top right on every screen, the largest red thing; Esc anywhere. */
+.estop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: var(--estop-w);
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius-2);
+  background: var(--estop-bg);
+  color: var(--estop-text);
+  font: inherit;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.estop:hover {
+  background: var(--estop-bg-hover);
+}
+
+.estop:focus-visible {
+  outline: var(--line-2) solid var(--estop-ring);
+  outline-offset: 2px;
+}
+
+/* Visible focus on every control (WCAG 2.4.7); inputs show it on their frame. */
+.btn:focus-visible,
+.tab:focus-visible,
+.tool:focus-visible,
+.step:focus-visible,
+.segmented button:focus-visible,
+.screens a:focus-visible,
+.input:focus-within {
+  outline: var(--line-2) solid var(--accent);
+  outline-offset: 1px;
+}
+
+.estop .kbd {
+  border-color: var(--estop-text);
+  color: var(--estop-text);
+}
+
+.estop--large {
+  width: 100%;
+  height: 72px;
+  font-size: var(--font-xl);
+}
+
+/* Audio state next to E-STOP: says whether anything can make sound right now. */
+.audio-state {
+  display: flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--text-2);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.dot--live {
+  background: var(--fail);
+}
+
+.dot--ok {
+  background: var(--ok);
+}
+
+.rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-1);
+  background: var(--bg-1);
+  border-right: var(--line-1) solid var(--border);
+}
+
+.tool {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+
+.tool svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.tool:hover {
+  background: var(--bg-2);
+  color: var(--text-1);
+}
+
+.tool--active {
+  background: var(--bg-select);
+  color: var(--text-1);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.rail__sep {
+  height: var(--line-1);
+  margin: var(--space-1) var(--space-2);
+  background: var(--border);
+}
+
+.main {
+  grid-area: main;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel {
+  grid-area: panel;
+  overflow-y: auto;
+  background: var(--bg-1);
+  border-left: var(--line-1) solid var(--border);
+}
+
+.statusbar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-3);
+  background: var(--bg-1);
+  border-top: var(--line-1) solid var(--border);
+  color: var(--text-2);
+  font-size: var(--font-sm);
+}
+
+.statusbar__spacer {
+  flex: 1;
+}
+
+/* --- Sections, toolbar, tabs ---------------------------------------------------------- */
+.section {
+  padding: var(--space-3);
+  border-bottom: var(--line-1) solid var(--border);
+}
+
+.section > h3 {
+  margin-bottom: var(--space-2);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 40px;
+  padding: 0 var(--space-3);
+  background: var(--bg-1);
+  border-bottom: var(--line-1) solid var(--border);
+}
+
+.toolbar__sep {
+  width: var(--line-1);
+  height: 20px;
+  background: var(--border);
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.tab {
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab--active {
+  background: var(--bg-2);
+  color: var(--text-1);
+}
+
+/* --- Buttons ------------------------------------------------------------------------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-2);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  border-color: var(--text-2);
+}
+
+/* Disabled: dimmed (WCAG 1.4.3 exempts inactive controls); the tooltip says why. */
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+  font-weight: var(--weight-medium);
+}
+
+.btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.btn--sound::before {
+  content: "🔊";
+  font-size: var(--font-sm);
+}
+
+.btn--large {
+  height: var(--touch-min);
+  padding: 0 var(--space-5);
+  font-size: var(--font-lg);
+}
+
+/* --- Fields: label, input, unit -------------------------------------------------------- */
+.fields {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-2);
+  align-items: center;
+}
+
+.fields > .segmented {
+  justify-self: start;
+}
+
+.fields label {
+  color: var(--text-2);
+  font-size: var(--font-sm);
+}
+
+.input {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-2);
+  background: var(--bg-0);
+}
+
+.input input,
+.input select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  text-align: right;
+  outline: none;
+}
+
+.input select {
+  text-align: left;
+}
+
+.input--mixed input::placeholder {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.segmented {
+  display: inline-flex;
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-2);
+  overflow: hidden;
+}
+
+.segmented button {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--font-sm);
+}
+
+.segmented .on {
+  background: var(--bg-select);
+  color: var(--text-1);
+}
+
+/* --- Numeric tables: right-aligned numbers, unit in the header ---------------------------- */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  height: var(--row-h);
+  padding: 0 var(--space-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table th .unit {
+  font-size: var(--font-xs);
+}
+
+.table td {
+  height: var(--row-h);
+  padding: 0 var(--space-2);
+  border-bottom: var(--line-1) solid var(--border);
+  white-space: nowrap;
+}
+
+.table .num {
+  text-align: right;
+}
+
+.table tr:hover td {
+  background: var(--bg-2);
+}
+
+.table tr.selected td,
+.table td.selected-cell {
+  background: var(--bg-select);
+}
+
+.table td.selected-cell {
+  box-shadow: inset 0 0 0 var(--line-1) var(--accent);
+}
+
+/* --- Status: icon + word + colour (never colour alone) ----------------------------------- */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  height: 20px;
+  border-radius: var(--radius-2);
+  font-size: var(--font-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.status__icon {
+  font-weight: var(--weight-bold);
+}
+
+.status--pass {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.status--warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.status--fail {
+  background: var(--fail-bg);
+  color: var(--fail);
+}
+
+/* Where a number comes from: a model (dashed) or a measurement (solid). */
+.origin {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-1);
+  font-size: var(--font-xs);
+  color: var(--text-2);
+  border: var(--line-1) solid var(--border-strong);
+}
+
+.origin--predicted {
+  border-style: dashed;
+}
+
+/* "What is missing" list at the bottom of each step. */
+.missing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.missing__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-2);
+}
+
+.missing__item::before {
+  content: "○";
+  color: var(--warn);
+}
+
+.missing__item--done::before {
+  content: "●";
+  color: var(--ok);
+}
+
+/* --- Checks list (drawing check, template check) ---------------------------------------- */
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-2);
+  cursor: pointer;
+}
+
+.checks li:hover {
+  background: var(--bg-2);
+}
+
+/* --- Colour scales and legends ------------------------------------------------------------ */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  white-space: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-xs);
+  color: var(--text-2);
+}
+
+.legend__bar {
+  width: 160px;
+  height: 10px;
+  border-radius: var(--radius-1);
+  background: linear-gradient(
+    90deg,
+    var(--seq-0),
+    var(--seq-1),
+    var(--seq-2),
+    var(--seq-3),
+    var(--seq-4),
+    var(--seq-5),
+    var(--seq-6),
+    var(--seq-7),
+    var(--seq-8)
+  );
+}
+
+.legend__bar--div {
+  background: linear-gradient(
+    90deg,
+    var(--div-0),
+    var(--div-1),
+    var(--div-2),
+    var(--div-3),
+    var(--div-4),
+    var(--div-5),
+    var(--div-6)
+  );
+}
+
+/* Heatmap cells: background from the scale; dark text on the light half. */
+.h0 { background: var(--seq-0); color: var(--text-1); }
+.h1 { background: var(--seq-1); color: var(--text-1); }
+.h2 { background: var(--seq-2); color: var(--text-1); }
+.h3 { background: var(--seq-3); color: var(--text-1); }
+.h4 { background: var(--seq-4); color: var(--accent-on); }
+.h5 { background: var(--seq-5); color: var(--accent-on); }
+.h6 { background: var(--seq-6); color: var(--accent-on); }
+.h7 { background: var(--seq-7); color: var(--accent-on); }
+.h8 { background: var(--seq-8); color: var(--accent-on); }
+
+.heatmap {
+  border-collapse: separate;
+  border-spacing: 2px;
+  font-size: var(--font-sm);
+}
+
+.heatmap th {
+  padding: 0 var(--space-2);
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+}
+
+.heatmap td {
+  width: 64px;
+  height: 32px;
+  border-radius: var(--radius-1);
+  text-align: center;
+}
+
+.heatmap td.pending {
+  background: var(--bg-2);
+  color: var(--text-3);
+}
+
+/* --- Zone colour: set --zc, use it for swatches and plan objects ------------------------- */
+.z1 { --zc: var(--zone-1); }
+.z2 { --zc: var(--zone-2); }
+.z3 { --zc: var(--zone-3); }
+.z4 { --zc: var(--zone-4); }
+.z5 { --zc: var(--zone-5); }
+.z6 { --zc: var(--zone-6); }
+.z7 { --zc: var(--zone-7); }
+.z8 { --zc: var(--zone-8); }
+.z9 { --zc: var(--zone-9); }
+.z10 { --zc: var(--zone-10); }
+.z11 { --zc: var(--zone-11); }
+.z12 { --zc: var(--zone-12); }
+.z13 { --zc: var(--zone-13); }
+.z14 { --zc: var(--zone-14); }
+.z15 { --zc: var(--zone-15); }
+.z16 { --zc: var(--zone-16); }
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-1);
+  background: var(--zc);
+}
+
+.zone-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+}
+
+/* --- Progress ----------------------------------------------------------------------------- */
+.progress {
+  height: 6px;
+  border-radius: var(--radius-1);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.progress__bar {
+  height: 100%;
+  background: var(--accent);
+}
+
+/* Level meter (dBFS): the bar is the level, ticks mark the headroom limit. */
+.meter {
+  position: relative;
+  height: 8px;
+  border-radius: var(--radius-1);
+  background: var(--bg-0);
+  border: var(--line-1) solid var(--border);
+}
+
+.meter__bar {
+  height: 100%;
+  background: var(--ok);
+}
+
+.meter__bar--hot {
+  background: var(--warn);
+}
+
+/* --- Dialog, toast, tooltip ----------------------------------------------------------- */
+.dialog {
+  width: 420px;
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-3);
+  background: var(--bg-1);
+  box-shadow: var(--shadow-pop);
+}
+
+.dialog__head {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--line-1) solid var(--border);
+}
+
+.dialog__body {
+  padding: var(--space-4);
+}
+
+.dialog__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--line-1) solid var(--border);
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-2);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-pop);
+}
+
+.term {
+  border-bottom: var(--line-1) dotted var(--text-3);
+  cursor: help;
+}
+
+/* --- Charts (inline SVG) -------------------------------------------------------------------- */
+.chart {
+  width: 100%;
+  height: 100%;
+}
+
+.chart .grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.chart .axis {
+  fill: var(--chart-axis);
+  font-size: var(--font-xs);
+  font-family: var(--font-ui);
+}
+
+.chart .target {
+  stroke: var(--chart-target);
+  stroke-width: 1.2;
+  stroke-dasharray: 6 4;
+  fill: none;
+}
+
+.chart .target-label {
+  fill: var(--chart-target);
+  font-size: var(--font-xs);
+}
+
+.chart .s1 {
+  stroke: var(--chart-series-1);
+  stroke-width: 1.6;
+  fill: none;
+}
+
+.chart .s2 {
+  stroke: var(--chart-series-2);
+  stroke-width: 1.6;
+  fill: none;
+}
+
+.chart .s1-label {
+  fill: var(--chart-series-1);
+  font-size: 11px;
+}
+
+.chart .s2-label {
+  fill: var(--chart-series-2);
+  font-size: 11px;
+}
+
+.chart .predicted {
+  stroke-dasharray: 4 3;
+}
+
+.chart .worst {
+  fill: var(--fail);
+}
+
+.chart .worst-label {
+  fill: var(--fail);
+  font-size: 11px;
+  font-weight: var(--weight-bold);
+}
+
+/* --- Floor plan (inline SVG) ------------------------------------------------------------- */
+.plan {
+  width: 100%;
+  height: 100%;
+  background: var(--bg-0);
+}
+
+.plan .floor { fill: var(--plan-floor); }
+.plan .grid { stroke: var(--plan-grid); stroke-width: 0.02; }
+.plan .wall { fill: none; stroke: var(--plan-wall); stroke-width: 0.08; }
+.plan .board { stroke: var(--plan-board); stroke-width: 0.12; }
+.plan .furniture { fill: var(--plan-furniture); }
+.plan .talker-area {
+  fill: var(--plan-talker-area);
+  fill-opacity: 0.12;
+  stroke: var(--plan-talker-area);
+  stroke-width: 0.03;
+  stroke-dasharray: 0.12 0.08;
+}
+.plan .seat { fill: none; stroke: var(--plan-seat-listen); stroke-width: 0.03; }
+.plan .seat--speak { stroke: var(--plan-seat-speak); }
+.plan .seat-dot { fill: var(--plan-seat-speak); }
+.plan .seat--selected { stroke: var(--accent); stroke-width: 0.06; }
+.plan .speaker { fill: var(--zc); }
+.plan .speaker-ring { fill: none; stroke: var(--zc); stroke-width: 0.025; stroke-opacity: 0.7; }
+.plan .speaker-ring--live { stroke-width: 0.09; stroke-opacity: 1; }
+.plan .mic { fill: var(--bg-0); stroke: var(--plan-mic); stroke-width: 0.04; }
+.plan .lobe { fill: var(--accent); fill-opacity: 0.07; stroke: var(--accent); stroke-width: 0.025; }
+.plan .lobe-label { fill: var(--accent-text); font-size: 0.24px; font-family: var(--font-ui); }
+.plan .measure-point { fill: none; stroke: var(--plan-measure-point); stroke-width: 0.04; }
+.plan .measure-point--done { fill: var(--plan-measure-point); }
+.plan .measure-point--next { stroke-width: 0.08; }
+.plan .ead { fill: none; stroke: var(--ok); stroke-width: 0.03; stroke-dasharray: 0.15 0.1; }
+.plan .label { fill: var(--text-2); font-size: 0.26px; font-family: var(--font-ui); }
+.plan .label--zone { fill: var(--zc); font-weight: var(--weight-bold); }
+.plan .dim { stroke: var(--text-3); stroke-width: 0.02; }
+.plan .dim-label { fill: var(--text-3); font-size: 0.22px; font-family: var(--font-ui); }
+.plan .cell { stroke: var(--border); stroke-width: 0.02; } /* keeps the dark end of the scale visible on the floor */
+.plan .h0 { fill: var(--seq-0); }
+.plan .h1 { fill: var(--seq-1); }
+.plan .h2 { fill: var(--seq-2); }
+.plan .h3 { fill: var(--seq-3); }
+.plan .h4 { fill: var(--seq-4); }
+.plan .h5 { fill: var(--seq-5); }
+.plan .h6 { fill: var(--seq-6); }
+.plan .h7 { fill: var(--seq-7); }
+.plan .h8 { fill: var(--seq-8); }
+
+/* --- Cards, key figures ----------------------------------------------------------------- */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-2);
+}
+
+.card {
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-1) solid var(--border);
+  border-radius: var(--radius-2);
+  background: var(--bg-1);
+}
+
+.card__label {
+  color: var(--text-2);
+  font-size: var(--font-xs);
+}
+
+.card__value {
+  font-size: var(--font-xl);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- iPad (LAN client): E-STOP, Measure and results only (CLAUDE.md §6) -------------- */
+.ipad-preview {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  background: var(--bg-1);
+}
+
+.ipad {
+  display: flex;
+  flex-direction: column;
+  width: 1024px;
+  height: 768px;
+  overflow: hidden;
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-3);
+  background: var(--bg-0);
+}
+
+.ipad__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--touch-min);
+  padding: 0 var(--space-4);
+  background: var(--bg-1);
+  border-bottom: var(--line-1) solid var(--border);
+}
+
+.ipad__body {
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  min-height: 0;
+}
+
+.ipad__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.ipad .checks li {
+  min-height: var(--touch-min);
+  align-items: center;
+}
+
+/* --- Index page: token specimens ---------------------------------------------------------- */
+.specimen {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-6) var(--space-8);
+}
+
+.specimen section {
+  margin-top: var(--space-8);
+}
+
+.specimen h2 {
+  margin-bottom: var(--space-3);
+}
+
+.screens {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-3);
+}
+
+.screens a {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-3);
+  background: var(--bg-1);
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.screens a:hover {
+  border-color: var(--accent);
+}
+
+.chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-2);
+}
+
+.chip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: var(--line-1) solid var(--border);
+  border-radius: var(--radius-2);
+  font-size: var(--font-xs);
+  color: var(--text-2);
+}
+
+.chip__sample {
+  height: 36px;
+  border-radius: var(--radius-1);
+  border: var(--line-1) solid var(--border);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}

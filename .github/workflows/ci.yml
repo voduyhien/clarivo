@@ -79,6 +79,17 @@ jobs:
           uv run --project ../engine mypy bench tests
           uv run --project ../engine pytest -m "not hardware"
 
+      # UI mockups (task 3.1): design-system rules, same steps as `make mockups`.
+      - name: Mockups (format, lint, types, tests, design-system check)
+        working-directory: ui/mockups
+        shell: bash -e {0}
+        run: |
+          uv run --project ../../engine ruff format --check .
+          uv run --project ../../engine ruff check .
+          uv run --project ../../engine mypy check_mockups.py tests
+          uv run --project ../../engine pytest -p no:cacheprovider
+          uv run --project ../../engine python check_mockups.py .
+
   ui:
     name: UI
     runs-on: ubuntu-latest
