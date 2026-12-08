@@ -28,6 +28,11 @@ Phần còn lại cần MXA920 và Tesira thật. Anh đang làm ở nhà, chưa
 4. Nếu cổng Phase 1 trượt: viết ADR phân tích nguyên nhân như phase file yêu cầu, rồi **xem lại** mọi phần đã làm trước theo mục 2
    trước khi đi tiếp.
 
+5. Task 3.1 (anh chốt cùng ngày):
+   - Giao diện **tiếng Việt và tiếng Anh**: mọi chuỗi qua khoá i18n; mockup viết tiếng Việt, tiếng Anh thêm ở 3.3.
+   - **Chỉ làm giao diện tối.** Token đặt tên theo vai trò, nên thêm giao diện sáng sau này không phải sửa thành phần. Báo cáo PDF luôn nền trắng.
+   - Mockup xem bằng file local, kèm một trang artifact riêng tư để anh xem và comment trên iPad.
+
 ## Hệ quả
 
 - Màn hình Thiết kế trong mockup 3.1 dựa trên mô hình bốn ma trận (ADR-0010). Nếu cổng trượt, màn hình này phải làm lại.

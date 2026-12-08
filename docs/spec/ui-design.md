@@ -43,10 +43,10 @@ Nguồn duy nhất: `ui/mockups/tokens.css`. Ở 3.3 file này được chép sa
 | `--bg-1` | `#161b22` | panel, thanh trên và dưới | — |
 | `--bg-2` | `#1f2630` | ô nhập, tiêu đề bảng, hàng đang trỏ | — |
 | `--bg-select` | `#22344d` | đối tượng hoặc hàng đang chọn | — |
-| `--text-1` | `#e6e9ee` | số liệu, tiêu đề | 4,5 : 1 trên mọi nền (thực tế ≥ 12,5) |
-| `--text-2` | `#a9b2bf` | nhãn, đơn vị | 4,5 : 1 (thực tế ≥ 7,1) |
-| `--text-3` | `#7c8694` | gợi ý, mục bị khoá; không bao giờ là nơi duy nhất mang thông tin | 3 : 1 (thực tế ≥ 4,1) |
-| `--border-strong` | `#667183` | viền ô nhập, nút | 3 : 1 (WCAG 1.4.11) |
+| `--text-1` | `#e6e9ee` | số liệu, tiêu đề | 4,5 : 1 trên mọi nền, kể cả `--plan-floor` (thực tế ≥ 10,3) |
+| `--text-2` | `#a9b2bf` | nhãn, đơn vị | 4,5 : 1 (thực tế ≥ 5,8) |
+| `--text-3` | `#949eac` | gợi ý, mục bị khoá; vẫn là chữ nên cũng phải đạt | 4,5 : 1 (thực tế ≥ 4,6) |
+| `--border-strong` | `#8590a2` | viền ô nhập, nút | 3 : 1 (WCAG 1.4.11; thực tế ≥ 3,9) |
 | `--accent` / `--accent-text` | `#5b9bff` / `#7fb0ff` | bước hiện tại, hành động chính, liên kết | 4,5 : 1 |
 
 **Một** màu nhấn duy nhất (xanh lam). **Đỏ đặc** chỉ dành cho E-STOP; đỏ dạng chữ chỉ dành cho "không đạt" và "lỗi". Nhờ vậy E-STOP luôn là thứ nổi nhất trên màn hình.
@@ -69,13 +69,16 @@ Markup bắt buộc là `<span class="status status--pass"><span class="status__
   - loa tô màu theo zone của nó.
 - **Vai trò ghế** khác nhau bằng **hình dạng**: vòng tròn rỗng là NGHE, vòng tròn có chấm là NÓI VÀ NGHE. Màu chỉ là phụ (ADR-0015).
 - **Lobe:** vòng phủ màu nhấn, trong suốt, có nhãn L1…; đường nối từ MXA920 tới điểm ngắm.
-- **Khu vực người nói:** viền đứt, màu cam nhạt. **Vòng EAD:** viền đứt, màu xanh lá.
-- **Điểm đo:** vòng đỏ nhạt; đo xong thì tô đặc; điểm tiếp theo có thêm vòng ngoài.
+- **Khu vực người nói:** viền đứt, màu cam nhạt (`--plan-talker-area`, khác màu vàng cảnh báo). **Vòng EAD:** viền đứt, màu xanh lá.
+- **Điểm đo:** vòng trắng có tâm chữ thập (`--plan-measure-point`), không dùng đỏ để khỏi lẫn với "không đạt"; đo xong thì tô đặc; điểm tiếp theo có thêm vòng ngoài.
+- **Thứ tự màu zone:** xanh ngọc, cam, tím, vàng… Xanh lam nhấn (`--zone-15`) và đỏ (`--zone-16`) để cuối, nên hệ nhỏ không bao giờ dùng tới.
 
 ### 2.4 Thang màu (dùng chung cho mọi biểu đồ)
 
 - **Thang tuần tự** `--seq-0` … `--seq-8`, theo viridis (van der Walt & Smith 2015). Dùng cho mọi heatmap và tô màu theo giá trị dB hoặc STI: ghép âm |H|, lift, EAD, STI, mức tại ghế.
   - Đều về cảm nhận; độ sáng L\* tăng đơn điệu từ 15 lên 91.
+  - `--seq-3` tối hơn viridis gốc một chút (L\* 42,4) để chữ sáng trên ô đạt 4,5 : 1.
+  - Ô ghế trên mặt bằng có viền `--border`, để đầu tối của thang vẫn thấy được trên nền sàn.
   - An toàn cho người mù màu; in đen trắng vẫn đọc được.
   - Mỗi biểu đồ có legend ghi rõ dải giá trị và đơn vị.
 - **Thang phân kỳ** `--div-0` … `--div-6` (xanh – tối – cam). Dùng **chỉ** cho chênh lệch *dự đoán − đo* ở bước ⑧.
@@ -142,8 +145,8 @@ Markup bắt buộc là `<span class="status status--pass"><span class="status__
 
 | Thành phần | Mô tả | Lớp CSS |
 |---|---|---|
-| E-STOP | Nút đỏ đặc 132 × 36 px ở góc trên phải; trên iPad là nút 72 px cao nhất màn hình. Phím **Esc** ở mọi nơi. Bấm: tắt kích thích ≤ 50 ms và gửi lệnh mute `CL_Master` ≤ 100 ms (ADR-0016, ADR-0017); hiện toast "Đã dừng…" với nút "Mở lại…" (reset rõ ràng, SafetyGuard 1.0) | `.estop`, `.estop--large` |
-| Trạng thái âm thanh | Chấm + chữ cạnh E-STOP: "Im lặng" (xanh lá) hoặc "Đang phát · Zone 2 · −18 dBFS" (đỏ) | `.audio-state` |
+| E-STOP | Nút đỏ đặc 132 × 36 px ở góc trên phải; trên iPad là nút 72 px cao nhất màn hình. Phím **Esc** ở mọi nơi. Bấm: tắt kích thích ≤ 50 ms và gửi lệnh mute `CL_Master` **và** `CL_MeasMute` ≤ 100 ms qua kết nối TTP an toàn riêng (ADR-0016, ADR-0017). Toast chỉ báo điều đã xảy ra: "Kích thích đã tắt lúc …; Tesira xác nhận mute `CL_Master` và `CL_MeasMute`", hoặc "chưa xác nhận" nếu Tesira chưa trả lời. Có nút "Mở lại…" (reset rõ ràng, SafetyGuard 1.0) | `.estop`, `.estop--large` |
+| Trạng thái âm thanh | Chấm + chữ cạnh E-STOP: "Im lặng" (chấm xanh lá) hoặc "Đang phát · Zone 2 · −18 dBFS" (**chấm đỏ, chữ thường**, để chữ đỏ vẫn chỉ có nghĩa "không đạt") | `.audio-state` |
 | Hộp thoại "Sắp phát âm thanh" | Tín hiệu, đường ra, mức đỉnh (kèm trần SafetyGuard), thời gian; nút "Phát" có biểu tượng loa | `.dialog` |
 | Nút | Chính (nhấn), thường, nhẹ; nút phát âm có biểu tượng 🔊; nút bị khoá mờ đi và tooltip nói lý do | `.btn`, `--primary`, `--ghost`, `--sound` |
 | Ô nhập số | Căn phải, đơn vị trong ô; chọn nhiều đối tượng có giá trị khác nhau thì ô để trống, gõ vào là áp cho cả nhóm | `.input` |
@@ -179,11 +182,16 @@ Markup bắt buộc là `<span class="status status--pass"><span class="status__
   - Hộp thoại ghi mức đỉnh và trần của SafetyGuard.
   - Vượt trần thì **từ chối**, không tự hạ mức (task 1.0).
 - Trong lúc phát:
-  - trạng thái âm thanh chuyển đỏ;
+  - chấm trạng thái âm thanh chuyển đỏ;
   - zone đang phát được tô đậm trên mặt bằng;
   - các thao tác đổi mức bị khoá.
 - Áp thiết kế xuống DSP (bước ⑧) luôn có ramp. Giao diện hiện tiến trình ramp, không nhảy mức.
-- Mất kết nối Tesira hoặc DVS: thanh trên hiện trạng thái lỗi, mọi nút phát âm bị khoá, và có thông báo đã khôi phục snapshot an toàn.
+- Mất kết nối Tesira hoặc DVS trong lúc đo: kích thích tắt ngay ở phía PC, mọi nút phát âm bị khoá, thanh trên hiện lỗi. Giao diện **chỉ báo điều đã được xác nhận**, theo ba trạng thái:
+  1. "Đang khôi phục snapshot an toàn…" khi lệnh đã gửi nhưng Tesira chưa trả lời;
+  2. "Đã khôi phục snapshot an toàn lúc …" khi Tesira xác nhận;
+  3. "Không liên lạc được Tesira: chưa khôi phục được. Kiểm tra mute trên Tesira bằng tay." khi hết thời gian chờ hoặc mất mạng.
+
+  Không bao giờ hiện "đã khôi phục" khi chưa có xác nhận.
 - **iPad** (CLAUDE.md §6):
   - chỉ có E-STOP, Đo và xem kết quả;
   - không có ô nào đổi mức, áp thiết kế hay chạy ring-out;
@@ -211,6 +219,9 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
   - kéo–thả; tay nắm đổi kích thước và xoay; ô số nhập chính xác; căn hàng; nền DXF;
   - mặt cắt đứng theo đường cắt bất kỳ; xem 3D (chỉ xem).
 - **"Còn thiếu":** phòng, ghế, khu vực người nói, loa và zone, lobe phủ mọi khu vực người nói, điểm đo đủ cho mỗi zone.
+- **Rỗng:** canvas trống có ba lựa chọn lớn: "Chọn mẫu phòng", "Vẽ tường", "Nhập DXF"; panel chỉ có kích thước phòng.
+- **Đang chạy:** nhập DXF lớn hiện tiến trình; canvas vẫn dùng được.
+- **Lỗi:** đối tượng chồng nhau, ghế ngoài phòng, lobe không phủ khu vực người nói: mục "Kiểm tra bản vẽ" chuyển "!" hoặc "✕", bấm là nhảy tới đối tượng. DXF hỏng thì báo lớp và dòng lỗi; bản vẽ hiện tại không bị đổi.
 
 ### 8.3 Kết nối (bước ②)
 - **Mục đích:** nối Tesira, MXA920, DVS và hiệu chuẩn M23.
@@ -245,6 +256,10 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
 - **What-if:** tính lại ngay khi gõ, so cạnh phương án hiện tại; **không** áp xuống DSP.
 - **Thuật ngữ:** giao diện dùng 4 tên lift (Lift cần, Lift tối đa, Lift thiết kế, Lift đo được); NAG/PAG chỉ nằm trong tooltip.
 - **Đi tiếp:** "Áp và kiểm chứng →" có biểu tượng loa, vì bước ⑧ áp có ramp rồi đo lại.
+- **Rỗng:** chưa đủ bốn ma trận thì không có phương án; màn hình liệt kê ma trận còn thiếu (D, M, S, H) và nút về bước đo tương ứng.
+- **Đang chạy:** solver hiện tiến trình và giá trị tốt nhất đến lúc đó; có nút "Dừng". Thẻ chỉ tiêu ghi "đang tính", không hiện số cũ như số mới.
+- **Lỗi, solver không tìm được nghiệm** (không có G nào vừa đạt biên ≥ 6 dB vừa đạt EAD ở mọi ghế): nói thẳng "Không đạt được EAD 2,5 m với biên 6 dB"; liệt kê ghế không đạt và cặp zone–lobe giới hạn; gợi ý nới mục tiêu (EAD, biên) hoặc đổi vật lý (thêm zone, dời loa, thu hẹp lobe). Vẫn hiện phương án tốt nhất, ghi rõ "không đạt mục tiêu". Nút "Áp" bị khoá.
+- **Lỗi, dữ liệu đo nghi ngờ** (độ lặp lại hoặc SNR không đạt): phương án vẫn tính, nhưng mỗi thẻ có "!" kèm lý do.
 
 ### 8.6 Kiểm chứng (bước ⑧)
 - **Mục đích:** áp G có ramp, đo lại T tại ghế, chạy STIPA và ring-out có bảo vệ; so dự đoán với đo.
@@ -254,10 +269,16 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
   - mặt bằng tô thang **phân kỳ** cho phần lệch;
   - ring-out: Master hiện tại, bước, ngưỡng dự đoán, trần.
 - **Tiêu chí** (00-overview §7): lệch biên ≤ 2 dB, lift ≤ 2 dB, STI ≤ 0,05; mỗi chỉ tiêu có trạng thái.
+- **Rỗng:** chưa áp phương án nào: nút "Áp phương án A" (có biểu tượng loa) và tóm tắt phương án.
+- **Đang chạy:** tiến trình ramp rồi tiến trình đo; trạng thái âm thanh chấm đỏ; E-STOP luôn sẵn.
+- **Lỗi:** lệch vượt tiêu chí thì chỉ tiêu đó "✕" kèm ghế lệch nhiều nhất; **không** tự chỉnh lại G cho khớp (CLAUDE.md §8.7). Ring-out chạm trần thì dừng và giữ mức an toàn cuối. Mất kết nối theo §7.
 
 ### 8.7 Báo cáo (bước ⑨)
 - **Mục đích:** xem trước PDF, ký nghiệm thu, xuất preset, lưu dự án.
 - **Bố cục:** xem trước trang (nền trắng) và danh sách mục bật/tắt; thông tin người ký.
+- **Rỗng:** chưa kiểm chứng thì báo cáo vẫn xuất được, nhưng mọi số ghi "dự đoán" và trang đầu có dòng "chưa kiểm chứng bằng đo".
+- **Đang chạy:** tạo PDF có tiến trình.
+- **Lỗi:** không ghi được file thì báo đường dẫn và lý do; dự án không bị đổi.
 
 ### 8.8 ★ iPad, `ui/mockups/ipad.html`
 - **Mục đích:** người cầm M23 hoặc loa giả làm việc trong phòng, laptop để xa.
@@ -279,7 +300,7 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
 ## 10. Khả năng tiếp cận
 
 - Tương phản theo WCAG 2.1: chữ ≥ 4,5 : 1 (§1.4.3); viền điều khiển và màu zone ≥ 3 : 1 (§1.4.11).
-- Mọi thao tác dùng được bằng bàn phím; vòng focus rõ ràng (2 px).
+- Mọi thao tác dùng được bằng bàn phím; vòng focus 2 px màu nhấn trên mọi nút, tab, công cụ và ô nhập (`:focus-visible`, WCAG 2.4.7).
 - Phím tắt có trong tooltip.
 - Trạng thái luôn có chữ (§2.2); mặt bằng và heatmap luôn có legend.
 
@@ -289,10 +310,10 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
 
 1. Mã màu chỉ nằm trong `tokens.css`. SVG tô màu bằng class hoặc `style`, vì thuộc tính `fill="…"` không nhận `var()`.
 2. Mọi `var(--x)` đều đã được khai báo.
-3. Tương phản của chữ, viền và màu zone trên mọi nền; chữ trên nút đặc (E-STOP, nút chính).
-4. Thang tuần tự có L\* tăng đơn điệu. Thang phân kỳ có cực trị ở giữa, hai nhánh lệch L\* ≤ 3.
+3. Tương phản của chữ, viền và màu zone trên mọi nền; chữ trên nút đặc (E-STOP, nút chính, chip trạng thái); và mọi khối CSS đặt cả `background` lẫn `color` bằng token.
+4. Thang tuần tự có L\* tăng đơn điệu. Thang phân kỳ có cực trị ở giữa; script cho phép hai nhánh lệch L\* ≤ 3, bảng màu hiện tại lệch < 0,3 (§2.4). Chỉ số thang liền nhau từ 0; token trong suốt bị từ chối.
 5. Mọi trạng thái có biểu tượng và chữ.
-6. Không tải gì từ mạng.
+6. Không tải gì từ mạng (kể cả URL `//…`, `xlink:href`, `srcset`).
 
 Ở 3.3, các quy tắc này chuyển sang lint của `ui/` (stylelint và test).
 
@@ -306,3 +327,9 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
 | U4 | Màn hình tối thiểu | 1280 × 800; iPad 1024 × 768 cả ngang lẫn dọc | |
 | U5 | Chuỗi bước ①–⑨ | Luôn hiện; bước bị khoá mờ đi, tooltip nói lý do; dưới 1440 px chỉ hiện số | |
 | U6 | Phím E-STOP | Esc ở mọi nơi. Esc cũng đóng hộp thoại, nhưng việc đó an toàn vì dừng âm thanh không bao giờ gây hại | |
+| U7 | Hướng M23 khi đo tại ghế | Mockup chưa ghi hướng mic. Anh chốt: hướng lên trần, hướng về người nói, hay hướng theo zone đang đo | |
+| U8 | Ngưỡng lặp lại cho S và D | Mockup dùng 0,5 dB như H (task 1.4). Cần chốt độ phân giải hiển thị (0,1 dB?) và ngưỡng riêng cho đo tại ghế | |
+| U9 | Hộp thoại "Sắp phát âm thanh" khi đo từ iPad | Hiện trên laptop và iPad chờ xác nhận, vì iPad không được đổi mức (CLAUDE.md §6) | |
+| U10 | Báo trạng thái "Đang phát" | Chấm đỏ, chữ thường; chữ đỏ chỉ dành cho "không đạt" | |
+| U11 | Chiều thang phân kỳ | Xanh = đo cao hơn dự đoán, cam = đo thấp hơn | |
+| U12 | Cách quy biên ổn định về từng điểm giao ("nhạy nhất") | Đạo hàm của biên theo gain điểm giao, tính từ véc-tơ riêng của L_z; chốt ở Phase 4 | |
