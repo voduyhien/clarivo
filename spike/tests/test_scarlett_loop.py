@@ -4,6 +4,7 @@ import json
 import math
 import sys
 import types
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from bench.__main__ import EXIT_ESTOP, EXIT_OK, main
 from bench.config import load_config
 from bench.devices import EmergencyStoppedError, RecordingError
 from bench.ringout_report import DETECTOR_EARLY_DB, GATE_FREQUENCY_OCTAVES, detector_late_db
-from bench.safe_player import LatencyBudgetError
+from bench.safe_player import LatencyBudgetError, SafeBlockSource
 from bench.scarlett_loop import LoopError, ScarlettLoop, measure_loop
 from clarivo.application import SafetyGuard
 from tests.bench_fixtures import EXAMPLE, ScriptedOperator
@@ -273,8 +274,34 @@ def test_a_stalled_stream_trips_and_raises(tmp_path: Path, monkeypatch: pytest.M
     assert guard.trip_reason == "audio stream stalled"
 
 
-def test_a_device_problem_during_the_probe_is_raised(tmp_path: Path) -> None:
-    RoomStream.status = iter(["", "", "input overflow"])
+def _count_probes(monkeypatch: pytest.MonkeyPatch) -> list[SafeBlockSource]:
+    """The source of each probe, appended once it has started (``start_probe`` returned).
+
+    The tests schedule device events from these flags, not from a block count: the idle stream is
+    not paced, so a fixed block can come and go before a probe starts on a slow machine.
+    """
+    started: list[SafeBlockSource] = []
+    start_probe = scarlett_loop.LoopProcessor.start_probe
+
+    def start_and_flag(self: scarlett_loop.LoopProcessor, source: SafeBlockSource) -> None:
+        start_probe(self, source)
+        started.append(source)
+
+    monkeypatch.setattr(scarlett_loop.LoopProcessor, "start_probe", start_and_flag)
+    return started
+
+
+def _overflow_once_probing(probes: list[SafeBlockSource]) -> Iterator[str]:
+    """No problem until the first probe has started, then one overflow."""
+    while not probes:
+        yield ""
+    yield "input overflow"
+
+
+def test_a_device_problem_during_the_probe_is_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RoomStream.status = _overflow_once_probing(_count_probes(monkeypatch))
     guard = SafetyGuard()
     config = load_config(_config_file(tmp_path), guard=guard)
     with ScarlettLoop(config, guard=guard) as rig, pytest.raises(RecordingError, match="overflow"):
@@ -305,10 +332,12 @@ def test_estop_during_the_probe_stops_it(tmp_path: Path) -> None:
     np.testing.assert_array_equal(stream.outputs[-1], 0.0)
 
 
-def test_a_round_trip_change_between_runs_is_refused(tmp_path: Path) -> None:
-    # The first run (2 s at 48 kHz) is 188 blocks of 512; the round trip grows by 10 samples
-    # during the second.
-    RoomStream.slip_after_blocks = 200
+def test_a_round_trip_change_between_runs_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The round trip grows by 10 samples as the second run starts.
+    probes = _count_probes(monkeypatch)
+    RoomStream.slip_when = lambda: len(probes) >= 2
     RoomStream.slip_samples = 10
     with pytest.raises(LoopError, match="round trip changed"):
         _measure(tmp_path, ScriptedOperator(answers=[True]))

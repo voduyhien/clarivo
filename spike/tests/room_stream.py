@@ -78,8 +78,10 @@ class RoomStream:
     stall: ClassVar[bool] = False
     status: ClassVar[Iterator[str]] = iter(())
     seed: ClassVar[int] = 0
-    # After this many blocks the round trip grows by `slip_samples` (a device re-buffering).
-    slip_after_blocks: ClassVar[int | None] = None
+    # Once this returns True the round trip grows by `slip_samples`, once (a device re-buffering).
+    # A condition, not a block count: the idle stream is not paced, so a block count races the
+    # session on a slow machine.
+    slip_when: ClassVar[Callable[[], bool] | None] = None
     slip_samples: ClassVar[int] = 0
     # The loopback path: Output 2 level and Line In 3 gain, set by hand, not 0 dB in general.
     loopback_gain: ClassVar[float] = 1.0
@@ -129,13 +131,13 @@ class RoomStream:
         # the first `block` of them.
         history = np.zeros(ROUND_TRIP_SAMPLES)
         states = {col: np.zeros(ir.size - 1) for col, ir in RoomStream.irs.items()}
-        n_blocks = 0
+        slipped = False
         try:
             while not self._halt.is_set():
                 self._pace()
-                if n_blocks == RoomStream.slip_after_blocks:
+                if not slipped and RoomStream.slip_when is not None and RoomStream.slip_when():
                     history = np.concatenate([np.zeros(RoomStream.slip_samples), history])
-                n_blocks += 1
+                    slipped = True
                 arriving = history[:block].copy()
                 indata = np.zeros((block, self.n_in), dtype=np.float32)
                 indata[:, RoomStream.loopback] = RoomStream.loopback_gain * arriving
@@ -184,7 +186,7 @@ def fake_sounddevice() -> types.ModuleType:
     RoomStream.stall = False
     RoomStream.status = iter(())
     RoomStream.seed = 0
-    RoomStream.slip_after_blocks = None
+    RoomStream.slip_when = None
     RoomStream.slip_samples = 0
     RoomStream.bad_input = False
     RoomStream.loopback_gain = 1.0
