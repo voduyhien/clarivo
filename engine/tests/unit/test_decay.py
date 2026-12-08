@@ -107,6 +107,13 @@ class TestDecayTime:
         with pytest.raises(InsufficientDynamicRangeError, match="does not decay"):
             decay_time_s(edc, fs_hz=FS_HZ, start_db=-5.0, end_db=-35.0)
 
+    def test_a_rounding_size_slope_is_flat_too(self) -> None:
+        # A flat curve fitted with another BLAS (macOS CI) gave a slope of about -1e-13 dB/s and
+        # a reverberation time of ~1e14 s instead of a refusal; this reproduces it on any OS.
+        edc = np.array([0.0, -5.0, -5.0 - 1e-12, -5.0 - 2e-12, -36.0])
+        with pytest.raises(InsufficientDynamicRangeError, match="does not decay"):
+            decay_time_s(edc, fs_hz=FS_HZ, start_db=-5.0, end_db=-35.0)
+
     def test_invalid_range_is_refused(self) -> None:
         with pytest.raises(InvalidParameterError):
             decay_time_s(np.linspace(0.0, -60.0, 100), fs_hz=FS_HZ, start_db=-25.0, end_db=-5.0)
