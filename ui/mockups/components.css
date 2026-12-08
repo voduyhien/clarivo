@@ -244,6 +244,18 @@ a {
   outline-offset: 2px;
 }
 
+/* Visible focus on every control (WCAG 2.4.7); inputs show it on their frame. */
+.btn:focus-visible,
+.tab:focus-visible,
+.tool:focus-visible,
+.step:focus-visible,
+.segmented button:focus-visible,
+.screens a:focus-visible,
+.input:focus-within {
+  outline: var(--line-2) solid var(--accent);
+  outline-offset: 1px;
+}
+
 .estop .kbd {
   border-color: var(--estop-text);
   color: var(--estop-text);
@@ -862,7 +874,7 @@ a {
 
 .chart .axis {
   fill: var(--chart-axis);
-  font-size: 10px;
+  font-size: var(--font-xs);
   font-family: var(--font-ui);
 }
 
@@ -875,7 +887,7 @@ a {
 
 .chart .target-label {
   fill: var(--chart-target);
-  font-size: 10px;
+  font-size: var(--font-xs);
 }
 
 .chart .s1 {
@@ -951,6 +963,7 @@ a {
 .plan .label--zone { fill: var(--zc); font-weight: var(--weight-bold); }
 .plan .dim { stroke: var(--text-3); stroke-width: 0.02; }
 .plan .dim-label { fill: var(--text-3); font-size: 0.22px; font-family: var(--font-ui); }
+.plan .cell { stroke: var(--border); stroke-width: 0.02; } /* keeps the dark end of the scale visible on the floor */
 .plan .h0 { fill: var(--seq-0); }
 .plan .h1 { fill: var(--seq-1); }
 .plan .h2 { fill: var(--seq-2); }
