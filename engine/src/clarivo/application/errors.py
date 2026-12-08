@@ -19,3 +19,7 @@ class LevelAboveCeilingError(SafetyError, ValueError):
 
 class EmergencyStopActiveError(SafetyError):
     """The E-STOP is tripped; nothing may be authorised until an explicit reset."""
+
+
+class InvalidDetectorInputError(ApplicationError, ValueError):
+    """Feedback detector settings are out of range, or an audio block has the wrong shape."""
