@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mục lục · Clarivo mockup</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+</head>
+<body>
+<main class="specimen">
+  <h1>Clarivo · mockup giao diện (task 3.1)</h1>
+  <p class="muted">Bản tĩnh để anh Hiển duyệt trước khi code UI (task 3.3). Quy tắc và mô tả đầy đủ: <code>docs/spec/ui-design.md</code>. Mọi số liệu là <b>dữ liệu minh hoạ</b>, không phải số đo thật.</p>
+
+  <section>
+    <h2>Bốn màn hình chính</h2>
+    <div class="screens">
+      <a href="draw.html"><b>① Vẽ</b><br><span class="hint">Mặt bằng lớp học 10 × 10 m, 121 ghế, 2 zone, MXA920</span></a>
+      <a href="measure.html"><b>④ Đo</b><br><span class="hint">Đo H đang chạy: mức thu, SNR, lặp lại, ghép âm</span></a>
+      <a href="design.html"><b>⑦ Thiết kế</b><br><span class="hint">Ma trận G, biên, regeneration, lift, giải thích</span></a>
+      <a href="ipad.html"><b>iPad</b><br><span class="hint">Người cầm M23: E-STOP, Đo, xem kết quả</span></a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Màu nền và chữ</h2>
+    <div class="chips"><div class="chip"><div class="chip__sample" style="background: var(--bg-0)"></div><code>--bg-0</code>nền ứng dụng, canvas</div><div class="chip"><div class="chip__sample" style="background: var(--bg-1)"></div><code>--bg-1</code>panel, thanh</div><div class="chip"><div class="chip__sample" style="background: var(--bg-2)"></div><code>--bg-2</code>ô nhập, tiêu đề bảng</div><div class="chip"><div class="chip__sample" style="background: var(--bg-select)"></div><code>--bg-select</code>đang chọn</div></div>
+    <div class="chips" style="margin-top: var(--space-2)"><div class="chip"><div class="chip__sample" style="background: var(--bg-1); display: grid; place-items: center; color: var(--text-1); font-size: var(--font-lg)">Aa 12,3 dB</div><code>--text-1</code>số liệu, tiêu đề · ≥ 4,5:1</div><div class="chip"><div class="chip__sample" style="background: var(--bg-1); display: grid; place-items: center; color: var(--text-2); font-size: var(--font-lg)">Aa 12,3 dB</div><code>--text-2</code>nhãn, đơn vị · ≥ 4,5:1</div><div class="chip"><div class="chip__sample" style="background: var(--bg-1); display: grid; place-items: center; color: var(--text-3); font-size: var(--font-lg)">Aa 12,3 dB</div><code>--text-3</code>gợi ý · ≥ 3:1</div><div class="chip"><div class="chip__sample" style="background: var(--bg-1); display: grid; place-items: center; color: var(--accent-text); font-size: var(--font-lg)">Aa 12,3 dB</div><code>--accent-text</code>liên kết, bước hiện tại</div></div>
+  </section>
+
+  <section>
+    <h2>Trạng thái: luôn có biểu tượng và chữ</h2>
+    <div class="row">
+      <span class="status status--pass"><span class="status__icon">✓</span>Đạt</span>
+      <span class="status status--warn"><span class="status__icon">!</span>Cảnh báo</span>
+      <span class="status status--fail"><span class="status__icon">✕</span>Không đạt</span>
+      <span class="origin origin--predicted">dự đoán</span>
+      <span class="origin">đo</span>
+      <span class="hint">Số dự đoán viền đứt, số đo viền liền; đồ thị cũng vậy (đường đứt = dự đoán).</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Zone (tối đa 16)</h2>
+    <div class="row"><span class="zone-tag z1"><span class="swatch"></span>Zone 1</span><span class="zone-tag z2"><span class="swatch"></span>Zone 2</span><span class="zone-tag z3"><span class="swatch"></span>Zone 3</span><span class="zone-tag z4"><span class="swatch"></span>Zone 4</span><span class="zone-tag z5"><span class="swatch"></span>Zone 5</span><span class="zone-tag z6"><span class="swatch"></span>Zone 6</span><span class="zone-tag z7"><span class="swatch"></span>Zone 7</span><span class="zone-tag z8"><span class="swatch"></span>Zone 8</span><span class="zone-tag z9"><span class="swatch"></span>Zone 9</span><span class="zone-tag z10"><span class="swatch"></span>Zone 10</span><span class="zone-tag z11"><span class="swatch"></span>Zone 11</span><span class="zone-tag z12"><span class="swatch"></span>Zone 12</span><span class="zone-tag z13"><span class="swatch"></span>Zone 13</span><span class="zone-tag z14"><span class="swatch"></span>Zone 14</span><span class="zone-tag z15"><span class="swatch"></span>Zone 15</span><span class="zone-tag z16"><span class="swatch"></span>Zone 16</span></div>
+    <p class="hint">Màu zone luôn đi kèm số zone; trên mặt bằng có thêm nhãn.</p>
+  </section>
+
+  <section>
+    <h2>Thang màu</h2>
+    <div class="row">
+      <div class="legend"><span>Tuần tự (dB, STI)</span><span class="num">thấp</span><span class="legend__bar"></span><span class="num">cao</span></div>
+      <div class="legend"><span>Phân kỳ (dự đoán − đo)</span><span class="num">−3 dB</span><span class="legend__bar legend__bar--div"></span><span class="num">+3 dB</span></div>
+    </div>
+    <p class="hint">Một thang tuần tự duy nhất cho mọi heatmap và biểu đồ dB/STI: viridis, đều về cảm nhận, an toàn cho người mù màu, in đen trắng vẫn đọc được.</p>
+  </section>
+
+  <section>
+    <h2>Chữ</h2>
+    <div style="display: grid; grid-template-columns: 160px 1fr; gap: var(--space-2); align-items: baseline">
+      <code>--font-xl · 20</code><span style="font-size: var(--font-xl)">Biên ổn định 7,2 dB</span>
+      <code>--font-lg · 15</code><span style="font-size: var(--font-lg)">Tiêu đề panel</span>
+      <code>--font-md · 13</code><span>Chữ thường, số trong bảng: 0,18 · 11,8 ms · −21,4 dB</span>
+      <code>--font-sm · 12</code><span style="font-size: var(--font-sm)">Nhãn, đơn vị</span>
+      <code>--font-xs · 11</code><span style="font-size: var(--font-xs)">Trục biểu đồ, chú thích</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Nút và ô nhập</h2>
+    <div class="row">
+      <button class="btn btn--primary" type="button">Hành động chính</button>
+      <button class="btn" type="button">Thường</button>
+      <button class="btn btn--ghost" type="button">Nhẹ</button>
+      <button class="btn btn--primary btn--sound" type="button">Có phát âm</button>
+      <button class="btn" type="button" disabled>Chưa đủ điều kiện</button>
+      <div class="input" style="width: 140px"><input value="2,50"><span class="unit">m</span></div>
+      <div class="segmented"><button class="on" type="button">m</button><button type="button">ft-in</button></div>
+      <button class="estop" type="button">■ E-STOP <span class="kbd">Esc</span></button>
+    </div>
+    <p class="hint">Nút nào phát âm thanh có biểu tượng loa; bấm vào luôn mở hộp thoại xác nhận bên dưới.</p>
+  </section>
+
+  <section>
+    <h2>Trước khi phát âm</h2>
+    <div class="row" style="align-items: flex-start">
+      <div class="dialog" role="dialog" aria-label="Sắp phát âm thanh">
+        <div class="dialog__head"><h2>Sắp phát âm thanh</h2></div>
+        <div class="dialog__body">
+          <table class="table">
+            <tr><td>Tín hiệu</td><td class="num">Sweep 20 Hz – 20 kHz · 2,0 s × 3</td></tr>
+            <tr><td>Đường ra</td><td class="num">CL_ZoneSum_1, CL_ZoneSum_2</td></tr>
+            <tr><td>Mức đỉnh</td><td class="num">−18,0 dBFS <span class="hint">(trần −12,0)</span></td></tr>
+            <tr><td>Thời gian</td><td class="num">khoảng 20 s</td></tr>
+          </table>
+          <p class="hint">Ma trận voice lift đang mute. Nhấn E-STOP hoặc Esc bất cứ lúc nào để dừng.</p>
+        </div>
+        <div class="dialog__foot"><button class="btn" type="button">Huỷ</button><button class="btn btn--primary btn--sound" type="button">Phát</button></div>
+      </div>
+      <div class="toast"><span class="status status--fail"><span class="status__icon">■</span>E-STOP</span><span>Đã dừng mọi âm thanh và mute CL_Master lúc 14:58:03.</span><button class="btn" type="button">Mở lại…</button></div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

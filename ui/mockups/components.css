@@ -46,11 +46,12 @@ h2 {
   font-size: var(--font-lg);
 }
 
+/* No text-transform: it would turn units such as dB into DB. */
 h3 {
   font-size: var(--font-sm);
+  font-weight: var(--weight-bold);
   color: var(--text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
 }
 
 a {
@@ -563,8 +564,13 @@ a {
   background: var(--bg-2);
 }
 
-.table tr.selected td {
+.table tr.selected td,
+.table td.selected-cell {
   background: var(--bg-select);
+}
+
+.table td.selected-cell {
+  box-shadow: inset 0 0 0 var(--line-1) var(--accent);
 }
 
 /* --- Status: icon + word + colour (never colour alone) ----------------------------------- */
@@ -663,6 +669,8 @@ a {
 /* --- Colour scales and legends ------------------------------------------------------------ */
 .legend {
   display: flex;
+  flex-wrap: wrap;
+  white-space: nowrap;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--font-xs);
@@ -740,6 +748,18 @@ a {
 .z2 { --zc: var(--zone-2); }
 .z3 { --zc: var(--zone-3); }
 .z4 { --zc: var(--zone-4); }
+.z5 { --zc: var(--zone-5); }
+.z6 { --zc: var(--zone-6); }
+.z7 { --zc: var(--zone-7); }
+.z8 { --zc: var(--zone-8); }
+.z9 { --zc: var(--zone-9); }
+.z10 { --zc: var(--zone-10); }
+.z11 { --zc: var(--zone-11); }
+.z12 { --zc: var(--zone-12); }
+.z13 { --zc: var(--zone-13); }
+.z14 { --zc: var(--zone-14); }
+.z15 { --zc: var(--zone-15); }
+.z16 { --zc: var(--zone-16); }
 
 .swatch {
   display: inline-block;
@@ -919,6 +939,7 @@ a {
 .plan .seat--selected { stroke: var(--accent); stroke-width: 0.06; }
 .plan .speaker { fill: var(--zc); }
 .plan .speaker-ring { fill: none; stroke: var(--zc); stroke-width: 0.025; stroke-opacity: 0.7; }
+.plan .speaker-ring--live { stroke-width: 0.09; stroke-opacity: 1; }
 .plan .mic { fill: var(--bg-0); stroke: var(--plan-mic); stroke-width: 0.04; }
 .plan .lobe { fill: var(--accent); fill-opacity: 0.07; stroke: var(--accent); stroke-width: 0.025; }
 .plan .lobe-label { fill: var(--accent-text); font-size: 0.24px; font-family: var(--font-ui); }
@@ -963,4 +984,118 @@ a {
   font-size: var(--font-xl);
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
+}
+
+/* --- iPad (LAN client): E-STOP, Measure and results only (CLAUDE.md §6) -------------- */
+.ipad-preview {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  background: var(--bg-1);
+}
+
+.ipad {
+  display: flex;
+  flex-direction: column;
+  width: 1024px;
+  height: 768px;
+  overflow: hidden;
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-3);
+  background: var(--bg-0);
+}
+
+.ipad__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--touch-min);
+  padding: 0 var(--space-4);
+  background: var(--bg-1);
+  border-bottom: var(--line-1) solid var(--border);
+}
+
+.ipad__body {
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  min-height: 0;
+}
+
+.ipad__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.ipad .checks li {
+  min-height: var(--touch-min);
+  align-items: center;
+}
+
+/* --- Index page: token specimens ---------------------------------------------------------- */
+.specimen {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-6) var(--space-8);
+}
+
+.specimen section {
+  margin-top: var(--space-8);
+}
+
+.specimen h2 {
+  margin-bottom: var(--space-3);
+}
+
+.screens {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-3);
+}
+
+.screens a {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  border: var(--line-1) solid var(--border-strong);
+  border-radius: var(--radius-3);
+  background: var(--bg-1);
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.screens a:hover {
+  border-color: var(--accent);
+}
+
+.chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-2);
+}
+
+.chip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: var(--line-1) solid var(--border);
+  border-radius: var(--radius-2);
+  font-size: var(--font-xs);
+  color: var(--text-2);
+}
+
+.chip__sample {
+  height: 36px;
+  border-radius: var(--radius-1);
+  border: var(--line-1) solid var(--border);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
 }
