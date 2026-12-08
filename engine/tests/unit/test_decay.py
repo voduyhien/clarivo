@@ -7,6 +7,7 @@ import pytest
 
 from clarivo.dsp.decay import (
     LundebyResult,
+    _crossing_samples,
     curvature_percent,
     decay_time_s,
     find_onset,
@@ -124,20 +125,32 @@ class TestCurvature:
 class TestLundeby:
     @pytest.mark.parametrize("t60_s", [0.3, 0.6, 1.2, 2.0])
     def test_truncation_is_where_the_decay_meets_the_noise(self, t60_s: float) -> None:
-        # Tail at 0 dB decays 60 dB per T60 into a floor at -60 dB: they meet at t = T60. Lundeby
-        # et al. 1995 report the crossing point within a few intervals; 10 % is that scale.
+        # Tail at 0 dB decays 60 dB per T60 into a floor at -60 dB: they meet at t = T60. Over 30
+        # seeds per T60 the truncation error was at most 1.1 % (task 2.1 review); 3 % leaves
+        # margin for seed-to-seed scatter without hiding a misplaced crossing.
         ir = exponential_noise_ir(
             t60_s=t60_s, fs_hz=FS_HZ, length_s=3.0 * t60_s, noise_floor_db=-60.0, seed=2
         )
         result = lundeby(ir, fs_hz=FS_HZ)
         assert isinstance(result, LundebyResult)
-        assert result.truncation_samples / FS_HZ == pytest.approx(t60_s, rel=0.10)
+        assert result.truncation_samples / FS_HZ == pytest.approx(t60_s, rel=0.03)
         assert result.noise_level_db == pytest.approx(-60.0, abs=1.0)
         assert result.inr_db == pytest.approx(60.0, abs=2.0)
 
     def test_compensated_t30_beats_integrating_the_noise(self) -> None:
+        # Median over 20 seeds, so the test does not rest on one lucky realisation. Measured over
+        # 40 seeds (task 2.1 review): compensated error +1.1 % median (sd 0.4 %), the residue of
+        # the noise before the truncation (open question A7); naive error +233 % (min +203 %).
+        errors = [self._t30_errors(seed) for seed in range(20)]
+        compensated = float(np.median([c for c, _ in errors]))
+        naive = float(np.median([n for _, n in errors]))
+        assert abs(compensated) < 0.02
+        assert abs(naive) > 2.0 * abs(compensated)
+
+    @staticmethod
+    def _t30_errors(seed: int) -> tuple[float, float]:
         ir = exponential_noise_ir(
-            t60_s=0.8, fs_hz=FS_HZ, length_s=3.0, noise_floor_db=-50.0, seed=3
+            t60_s=0.8, fs_hz=FS_HZ, length_s=3.0, noise_floor_db=-50.0, seed=seed
         )
         result = lundeby(ir, fs_hz=FS_HZ)
         compensated = decay_time_s(
@@ -154,8 +167,7 @@ class TestLundeby:
             start_db=-5.0,
             end_db=-35.0,
         )
-        assert abs(compensated / 0.8 - 1.0) < 0.02
-        assert abs(naive / 0.8 - 1.0) > 2.0 * abs(compensated / 0.8 - 1.0)
+        return compensated / 0.8 - 1.0, naive / 0.8 - 1.0
 
     def test_noise_free_decay_reports_the_decay_range_it_holds(self) -> None:
         # 1 s at T = 0.5 s holds a 120 dB decay: the end of the decay is taken as the "noise",
@@ -239,3 +251,10 @@ class TestLundeby:
     def test_too_short_signal_is_refused(self) -> None:
         with pytest.raises(InvalidSignalError, match="short"):
             lundeby(np.ones(100), fs_hz=FS_HZ)
+
+
+def test_a_decay_too_flat_to_meet_the_noise_is_refused() -> None:
+    # A slope this small passes the "is it a decay" check in the fit, but the crossing point
+    # overflows; it must become a dynamic-range reason, not an OverflowError in round().
+    with pytest.raises(InsufficientDynamicRangeError, match="too flat"):
+        _crossing_samples(-60.0, -1e-320, 0.0)

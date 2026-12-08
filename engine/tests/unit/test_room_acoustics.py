@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from clarivo.dsp.bands import Band, octave_bands, third_octave_bands
-from clarivo.dsp.decay import find_onset
+from clarivo.dsp.decay import LundebyResult, find_onset
 from clarivo.dsp.errors import InvalidParameterError
 from clarivo.dsp.filterbank import apply_band_filter, design_band_filter
 from clarivo.dsp.room_acoustics import (
@@ -106,6 +106,29 @@ class TestDecayParametersValidity:
         assert params.t20_s.value is not None
         assert params.edt_s.value is not None
         assert params.curvature_percent.value is None
+
+    def test_a_decay_that_stops_short_gives_a_reason_despite_a_high_inr(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The INR gate passes, but a tail compensation as large as the response itself keeps the
+        # Schroeder curve above -10 dB, so no evaluation range is reached. The decay-time error
+        # must surface as a reason. Lundeby is stubbed because a real decay with an INR this high
+        # never stops short; the branch guards a disagreement between the two estimates.
+        ir = exponential_noise_ir(t60_s=0.5, fs_hz=FS_HZ, length_s=1.0, seed=7)
+        stub = LundebyResult(
+            truncation_samples=ir.size,
+            tail_energy=10.0 * float(np.sum(ir**2)),
+            noise_level_db=-100.0,
+            late_decay_db_per_s=-120.0,
+            inr_db=100.0,
+        )
+        monkeypatch.setattr("clarivo.dsp.room_acoustics.lundeby", lambda *_a, **_k: stub)
+        params = decay_parameters(ir, fs_hz=FS_HZ)
+        for estimate in (params.edt_s, params.t20_s, params.t30_s):
+            assert estimate.value is None
+            assert estimate.reason is not None
+            assert "does not reach" in estimate.reason
+        assert params.inr_db == 100.0
 
     def test_noise_only_gives_reasons_everywhere(self) -> None:
         noise = np.random.default_rng(6).standard_normal(round(FS_HZ))
