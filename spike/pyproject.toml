@@ -11,6 +11,8 @@ known-first-party = ["bench", "clarivo"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D", "ANN", "PLR2004", "S101"]
+# Vietnamese report text uses the notation of the docs: ρ, −, ×.
+"bench/ringout_report.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"

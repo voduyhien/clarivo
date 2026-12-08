@@ -82,3 +82,30 @@ name = "level_minus_10"
 instruction = "Như ref: cửa đóng, phòng trống. Lần này sweep phát thấp hơn 10 dB (kiểm tuyến tính)."
 level_offset_db = -10.0
 in_budget = false
+
+# Task 1.5: ring-out (python -m bench ringout --simulate). Until the TTP commands of groups A and
+# G are VERIFIED only the simulated loop runs; see docs/decisions/2026-12-07-task-1.5-open-questions.md.
+[ringout]
+common_latency_ms = 6.0            # Dante receive + Tesira processing (measure-g, B17)
+band_hz = [50.0, 12000.0]          # where the loop may ring; also the detector band
+start_offset_db = 10.0             # PENDING-DECISION(task-1.5, Q4): start at master* - 10 dB
+step_db = 0.5                      # CL_Master step; <= 3 dB (SafetyGuard ramp rule)
+dwell_s = 3.0                      # PENDING-DECISION(task-1.5, Q5)
+max_overshoot_db = 4.0             # PENDING-DECISION(task-1.5, Q4): never above master* + 4 dB
+max_master_db = 12.0               # PENDING-DECISION(task-1.5, Q4): absolute CL_Master ceiling, <= +12 dB
+n_worst_subsets = 2                # PENDING-DECISION(task-1.5, Q6): plus every lobe and each lobe
+
+# G configurations at CL_Master = 0 dB. Rows = zones (in [zones] order), columns = lobes (in
+# [lobes] order); "off" leaves the crosspoint out. delays_ms is optional (0 ms everywhere).
+[[ringout.config]]
+name = "uniform"
+levels_db = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+
+[[ringout.config]]
+name = "mix_minus"                 # lobes near a zone are left out of it
+levels_db = [[0.0, 0.0, -6.0, "off"], ["off", -6.0, 0.0, 0.0]]
+
+[[ringout.config]]
+name = "mix_minus_delay"
+levels_db = [[0.0, 0.0, -6.0, "off"], ["off", -6.0, 0.0, 0.0]]
+delays_ms = [[10.0, 12.0, 15.0, 0.0], [0.0, 15.0, 12.0, 10.0]]

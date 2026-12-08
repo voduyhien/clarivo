@@ -263,3 +263,70 @@ class TestScarlettDryRun:
         data["device"]["dante_latency_ms"] = -1.0
         with pytest.raises(ConfigError, match="dante_latency_ms"):
             parse_config(data, guard=SafetyGuard())
+
+
+class TestRingout:
+    """The [ringout] section (task 1.5)."""
+
+    def test_example_ringout_loads(self) -> None:
+        config = load_config(EXAMPLE, guard=SafetyGuard())
+        ringout = config.ringout
+        assert ringout is not None
+        assert [c.name for c in ringout.configs] == ["uniform", "mix_minus", "mix_minus_delay"]
+        assert ringout.step_db == 0.5
+        assert ringout.start_offset_db == 10.0
+        mix_minus = ringout.configs[1]
+        # Rows are zones, columns lobes; "off" leaves the crosspoint out.
+        assert ("Z1", "L1") in mix_minus.crosspoints
+        assert ("Z1", "L4") not in mix_minus.crosspoints
+        delayed = ringout.configs[2]
+        assert delayed.crosspoints[("Z1", "L1")] == (0.0, 10.0)
+
+    def test_ringout_section_is_optional(self) -> None:
+        data = _data()
+        del data["ringout"]
+        assert parse_config(data, guard=SafetyGuard()).ringout is None
+
+    def test_matrix_shape_must_match_zones_and_lobes(self) -> None:
+        data = _data()
+        data["ringout"]["config"][0]["levels_db"] = [[0.0, 0.0]]
+        with pytest.raises(ConfigError, match="zones x lobes"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_a_config_with_every_crosspoint_off_is_refused(self) -> None:
+        data = _data()
+        data["ringout"]["config"][0]["levels_db"] = [["off"] * 4, ["off"] * 4]
+        with pytest.raises(ConfigError, match="no crosspoint"):
+            parse_config(data, guard=SafetyGuard())
+
+    @pytest.mark.parametrize(
+        ("key", "value", "match"),
+        [
+            ("step_db", 3.5, "step_db"),
+            ("step_db", 0.0, "step_db"),
+            ("max_overshoot_db", 4.5, "max_overshoot_db"),
+            ("start_offset_db", 0.0, "start_offset_db"),
+            ("dwell_s", 0.0, "dwell_s"),
+            ("n_worst_subsets", -1, "n_worst_subsets"),
+            ("max_master_db", 12.5, "max_master_db"),
+        ],
+    )
+    def test_unsafe_procedure_settings_are_refused(
+        self, key: str, value: float, match: str
+    ) -> None:
+        data = _data()
+        data["ringout"][key] = value
+        with pytest.raises(ConfigError, match=match):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_duplicate_config_name_is_refused(self) -> None:
+        data = _data()
+        data["ringout"]["config"][1]["name"] = "uniform"
+        with pytest.raises(ConfigError, match="unique"):
+            parse_config(data, guard=SafetyGuard())
+
+    def test_negative_delay_is_refused(self) -> None:
+        data = _data()
+        data["ringout"]["config"][2]["delays_ms"][0][0] = -1.0
+        with pytest.raises(ConfigError, match="delay"):
+            parse_config(data, guard=SafetyGuard())

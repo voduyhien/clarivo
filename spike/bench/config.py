@@ -10,12 +10,14 @@ from __future__ import annotations
 import math
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 from bench.analysis import linear_ir_length
 from clarivo.application import OutputPath, SafetyGuard
+from clarivo.application.safety import MAX_GAIN_STEP_DB
 from clarivo.dsp.errors import DspError
 from clarivo.dsp.sweep import ExponentialSweep
 
@@ -30,6 +32,15 @@ MIN_REPEATS: Final = 2
 # side from raising the DVS level the guard allowed.
 MAX_G_TEST_BRANCH_GAIN_DB: Final = 0.0
 _MS_PER_S: Final = 1e3
+# PENDING-DECISION(task-1.5, Q4): the ring-out never raises CL_Master more than this above the
+# predicted threshold; beyond +2 dB the gate has already failed.
+MAX_RINGOUT_OVERSHOOT_DB: Final = 4.0
+# PENDING-DECISION(task-1.5, Q4): absolute ceiling of CL_Master during a ring-out, whatever the
+# prediction says (a wrong H could put master* anywhere); +12 dB is the top of a Tesira level
+# control.
+MAX_RINGOUT_MASTER_DB: Final = 12.0
+# A crosspoint left out of a G configuration (TOML has no null).
+CROSSPOINT_OFF: Final = "off"
 # A scenario name names a directory and is joined to the zone in the device route with "@".
 SCENARIO_NAME: Final = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -91,6 +102,47 @@ class SurveyScenario:
 
 
 @dataclass(frozen=True, slots=True)
+class GConfiguration:
+    """One DSP matrix setting for the ring-out, at CL_Master = 0 dB (task 1.5).
+
+    Attributes:
+        name: Plain word; names the configuration in the report.
+        crosspoints: ``(zone, lobe) -> (level_db, delay_ms)`` of every active crosspoint.
+    """
+
+    name: str
+    crosspoints: Mapping[tuple[str, str], tuple[float, float]]
+
+
+@dataclass(frozen=True, slots=True)
+class RingoutSettings:
+    """The ring-out procedure (task 1.5); see ``bench.ringout``.
+
+    Attributes:
+        configs: G configurations to ring out, in order.
+        common_latency_ms: Dante receive + Tesira processing latency inside G (B17).
+        band_hz: Band where the loop may ring; prediction and detector band.
+        start_offset_db: First CL_Master level, this far under the predicted threshold.
+        step_db: CL_Master step, at most the SafetyGuard's ramp step.
+        dwell_s: Time at each step while the detector listens.
+        max_overshoot_db: CL_Master never goes above the predicted threshold plus this.
+        max_master_db: Absolute ceiling of CL_Master, whatever the prediction.
+        n_worst_subsets: Lobe subsets with the lowest predicted threshold rung out besides
+            every lobe open and each lobe alone (decision 1.2-N1).
+    """
+
+    configs: tuple[GConfiguration, ...]
+    common_latency_ms: float
+    band_hz: tuple[float, float]
+    start_offset_db: float
+    step_db: float
+    dwell_s: float
+    max_overshoot_db: float
+    max_master_db: float
+    n_worst_subsets: int
+
+
+@dataclass(frozen=True, slots=True)
 class BenchConfig:
     """Everything a bench measurement needs. Channels are zero-based."""
 
@@ -115,6 +167,7 @@ class BenchConfig:
     meas_in_gain_db: float
     g_test: GTestSettings | None
     survey: tuple[SurveyScenario, ...] | None = None
+    ringout: RingoutSettings | None = None
 
 
 def load_config(path: Path, *, guard: SafetyGuard) -> BenchConfig:
@@ -227,7 +280,128 @@ def parse_config(data: dict[str, Any], *, guard: SafetyGuard) -> BenchConfig:
         meas_in_gain_db=_number(measurement, "meas_in_gain_db"),
         g_test=_g_test(data, lobes=lobes, zones=zones, sweep_band=sweep_band),
         survey=_survey(data, guard=guard, zone_dbfs=zone_dbfs, default_repeats=n_repeats),
+        ringout=_ringout(data, lobes=tuple(lobe.name for lobe in lobes), zones=zones),
     )
+
+
+def _ringout(
+    data: dict[str, Any], *, lobes: tuple[str, ...], zones: tuple[str, ...]
+) -> RingoutSettings | None:
+    if "ringout" not in data:
+        return None
+    section = _section(data, "ringout")
+    items = _value(section, "config", list)
+    if not items or not all(isinstance(item, dict) for item in items):
+        msg = "[ringout] needs at least one [[ringout.config]] table"
+        raise ConfigError(msg)
+    configs = tuple(_g_configuration(item, lobes=lobes, zones=zones) for item in items)
+    names = [config.name for config in configs]
+    if len(set(names)) != len(names):
+        msg = "[[ringout.config]] names must be unique"
+        raise ConfigError(msg)
+    step_db = _positive(section, "step_db")
+    if step_db > MAX_GAIN_STEP_DB:
+        msg = f"step_db {step_db:g} dB is above the SafetyGuard ramp step {MAX_GAIN_STEP_DB:g} dB"
+        raise ConfigError(msg)
+    overshoot_db = _non_negative(section, "max_overshoot_db")
+    if overshoot_db > MAX_RINGOUT_OVERSHOOT_DB:
+        msg = (
+            f"max_overshoot_db {overshoot_db:g} dB is above the limit "
+            f"{MAX_RINGOUT_OVERSHOOT_DB:g} dB"
+        )
+        raise ConfigError(msg)
+    max_master_db = _number(section, "max_master_db")
+    if max_master_db > MAX_RINGOUT_MASTER_DB:
+        msg = f"max_master_db {max_master_db:g} dB is above the limit {MAX_RINGOUT_MASTER_DB:g} dB"
+        raise ConfigError(msg)
+    n_worst = _value(section, "n_worst_subsets", int)
+    if n_worst < 0:
+        msg = f"n_worst_subsets must be >= 0, got {n_worst}"
+        raise ConfigError(msg)
+    low, high = (float(f) for f in _value(section, "band_hz", list))
+    if not (math.isfinite(low) and math.isfinite(high) and 0.0 < low < high):
+        msg = f"[ringout] band_hz must satisfy 0 < low < high, got {[low, high]!r}"
+        raise ConfigError(msg)
+    return RingoutSettings(
+        configs=configs,
+        common_latency_ms=_non_negative(section, "common_latency_ms"),
+        band_hz=(low, high),
+        start_offset_db=_positive(section, "start_offset_db"),
+        step_db=step_db,
+        dwell_s=_positive(section, "dwell_s"),
+        max_overshoot_db=overshoot_db,
+        max_master_db=max_master_db,
+        n_worst_subsets=n_worst,
+    )
+
+
+def _g_configuration(
+    item: dict[str, Any], *, lobes: tuple[str, ...], zones: tuple[str, ...]
+) -> GConfiguration:
+    name = _value(item, "name", str)
+    if not SCENARIO_NAME.fullmatch(name):
+        msg = f"[[ringout.config]] name {name!r} must use only letters, digits, _ and -"
+        raise ConfigError(msg)
+    levels = _matrix(item, "levels_db", lobes=lobes, zones=zones, name=name)
+    delays = (
+        _matrix(item, "delays_ms", lobes=lobes, zones=zones, name=name)
+        if "delays_ms" in item
+        else [[0.0] * len(lobes) for _ in zones]
+    )
+    crosspoints: dict[tuple[str, str], tuple[float, float]] = {}
+    for z, zone in enumerate(zones):
+        for k, lobe in enumerate(lobes):
+            level = levels[z][k]
+            if level == CROSSPOINT_OFF:
+                continue
+            delay = delays[z][k]
+            if not isinstance(delay, float) or delay < 0.0:
+                msg = f"ringout config {name!r}: delay of ({zone}, {lobe}) must be >= 0 ms"
+                raise ConfigError(msg)
+            if not isinstance(level, float):
+                msg = f"ringout config {name!r}: level of ({zone}, {lobe}) must be dB or 'off'"
+                raise ConfigError(msg)
+            crosspoints[(zone, lobe)] = (level, delay)
+    if not crosspoints:
+        msg = f"ringout config {name!r} has no crosspoint on"
+        raise ConfigError(msg)
+    return GConfiguration(name=name, crosspoints=crosspoints)
+
+
+def _matrix(
+    item: dict[str, Any],
+    key: str,
+    *,
+    lobes: tuple[str, ...],
+    zones: tuple[str, ...],
+    name: str,
+) -> list[list[float | str]]:
+    """A zones x lobes table of numbers (ints become floats) or ``"off"``."""
+    rows = _value(item, key, list)
+    if len(rows) != len(zones) or not all(
+        isinstance(row, list) and len(row) == len(lobes) for row in rows
+    ):
+        msg = (
+            f"ringout config {name!r}: {key} must be a {len(zones)} x {len(lobes)} table "
+            "(zones x lobes)"
+        )
+        raise ConfigError(msg)
+    table: list[list[float | str]] = []
+    for row in rows:
+        cells: list[float | str] = []
+        for cell in row:
+            if isinstance(cell, str) and cell == CROSSPOINT_OFF:
+                cells.append(cell)
+            elif isinstance(cell, int | float) and not isinstance(cell, bool):
+                if not math.isfinite(cell):
+                    msg = f"ringout config {name!r}: {key} values must be finite"
+                    raise ConfigError(msg)
+                cells.append(float(cell))
+            else:
+                msg = f"ringout config {name!r}: {key} values must be numbers or 'off'"
+                raise ConfigError(msg)
+        table.append(cells)
+    return table
 
 
 def _survey(
