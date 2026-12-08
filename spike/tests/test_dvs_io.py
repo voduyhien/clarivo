@@ -75,19 +75,25 @@ class FakeStream:
             return  # never calls back and never finishes: a lost device
         try:
             while not self._halt.is_set():
-                n_in = 2 if FakeStream.bad_input else self.n_in  # 2 does not broadcast to 4
-                indata = np.tile(np.arange(n_in, dtype=np.float32), (BLOCK, 1))
-                outdata = np.full((BLOCK, self.n_out), 9.0, dtype=np.float32)
-                status = next(FakeStream.status, "")
-                try:
-                    self.callback(indata, outdata, BLOCK, None, status)
-                finally:
-                    self.outputs.append(outdata.copy())
+                self._render(next(FakeStream.status, ""))
                 self._halt.wait(BLOCK_PERIOD_S)
+            # Once stopped, render one more block, as a real device plays out what it is given
+            # after the stop: on a slow machine this thread may render no block between an
+            # E-STOP and the stop, and the tests check the stream ends on silence.
+            self._render("")
         except (CallbackStop, CallbackAbort):
             pass
         finally:
             self.finished()
+
+    def _render(self, status: str) -> None:
+        n_in = 2 if FakeStream.bad_input else self.n_in  # 2 does not broadcast to 4
+        indata = np.tile(np.arange(n_in, dtype=np.float32), (BLOCK, 1))
+        outdata = np.full((BLOCK, self.n_out), 9.0, dtype=np.float32)
+        try:
+            self.callback(indata, outdata, BLOCK, None, status)
+        finally:
+            self.outputs.append(outdata.copy())
 
     def stop(self) -> None:
         self.stopped = True
