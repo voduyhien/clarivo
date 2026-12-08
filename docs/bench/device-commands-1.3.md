@@ -73,7 +73,7 @@ Task 1.2 đã có code tính G từ các thông số dưới đây (`model/dsp_m
 | # | Mục đích | Trong bảng | Cần anh xác minh |
 |---|---|---|---|
 | F1 | Đọc tên thiết bị, kiểm kết nối | ✅ `GET DEVICE_ID` | Cú pháp |
-| F2 | Bypass IntelliMix: automix, AEC, NR, AGC trên kênh lobe (ADR-0009, B19) | ⚠️ "tên tham số cần tra" | Tên tham số; có bypass được **từng kênh lobe** không. Task 1.4 cần cả bật lẫn tắt |
+| F2 | Bypass IntelliMix: automix, AEC, NR, AGC trên kênh lobe (ADR-0009, B19) | ⚠️ "tên tham số cần tra" | Tên tham số; có bypass được **từng kênh lobe** không. Task 1.4 cần cả bật lẫn tắt (hiện làm bằng tay, `docs/bench/mxa920-findings.md`) |
 | F3 | Chế độ Steerable Coverage; đọc vị trí và độ rộng lobe | ⚠️ | Tên tham số; ghi vào kết quả đo để biết H ứng với cấu hình lobe nào |
 | F4 | Gain kênh lobe | ✅ `AUDIO_GAIN_HI_RES` | Đơn vị (bước 0,1 dB?); ghi vào kết quả đo |
 | F5 | Mute thiết bị khi E-STOP (tuỳ chọn, ngoài `CL_Master`) | ✅ `DEVICE_AUDIO_MUTE` | Cú pháp |

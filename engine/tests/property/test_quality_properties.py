@@ -4,7 +4,7 @@ import numpy as np
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from clarivo.dsp.bands import band_levels_db, third_octave_bands
+from clarivo.dsp.bands import band_levels_db, band_minimum, third_octave_bands
 from clarivo.dsp.quality import level_spread_db
 
 FS_HZ = 48_000.0
@@ -37,3 +37,16 @@ def test_band_level_ignores_phase(seed: int) -> None:
     # Only floating-point rounding of |m·e^{jφ}|² differs: relative 1e-15 on the power, far below
     # 1e-9 dB.
     np.testing.assert_allclose(rotated, plain, atol=1e-9)
+
+
+@settings(max_examples=30, deadline=None)
+@given(seed=st.integers(0, 2**31 - 1))
+def test_band_minimum_lies_between_the_global_minimum_and_the_band_mean(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    freqs = np.fft.rfftfreq(4_800, d=1.0 / 48_000.0)
+    values = rng.normal(0.0, 5.0, freqs.size)
+    bands = third_octave_bands(200.0, 8_000.0)
+    minima = band_minimum(values, freqs, bands)
+    means = [np.mean(values[(freqs >= b.lower_hz) & (freqs < b.upper_hz)]) for b in bands]
+    assert np.all(minima >= values.min())
+    assert np.all(minima <= np.asarray(means))
