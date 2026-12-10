@@ -25,6 +25,7 @@ Phần còn lại cần MXA920 và Tesira thật. Anh đang làm ở nhà, chưa
    - **3.1**: hệ thiết kế giao diện và mockup. Phase file đã cho phép làm song song từ Phase 1.
    - **2.1**: phân tích IR theo ISO 3382; **2.2**: STI theo IEC 60268-16; **2.4**: phòng ảo và thiết bị giả.
 3. **Chưa làm** trước khi qua cổng: 2.5 (adapter thật), 2.6 (use case đo), toàn bộ Phase 4 (mô hình vòng kín, solver).
+   *Mục này đã được thay bằng `2026-12-10-phase2-before-gate.md`: được làm 2.6 trên giả lập và khung 2.5; Phase 4 vẫn chờ cổng.*
 4. Nếu cổng Phase 1 trượt: viết ADR phân tích nguyên nhân như phase file yêu cầu, rồi **xem lại** mọi phần đã làm trước theo mục 2
    trước khi đi tiếp.
 
