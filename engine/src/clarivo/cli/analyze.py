@@ -13,16 +13,18 @@ reason in the notes. Reading the WAV file is done here, in ``cli``, never in the
 Units: times in s, C50 and C80 in dB, INR in dB; D50 is shown in % in the table and as a ratio
 0..1 in the ``--json`` output.
 
-``--sti`` adds the STI by the indirect method (IEC 60268-16, male speech): the speech level at
-the listener is ``--speech-dba`` (default 60 dBA, normal effort, ADR-0012) and the background
-noise ``--noise-dbspl`` (seven octave levels 125 Hz - 8 kHz, dB SPL; default none), so without
-noise the STI reflects the reverberation of the file only.
+``--sti`` adds the STI by the indirect method (IEC 60268-16, male speech). The speech level at
+the listener is ``--speech-dba``, default 60 dBA: the ADR-0012 reference (normal effort at
+1 m), taken on purpose as the level at the listener, since a bare IR carries no distance or
+gain. The background noise is ``--noise-dbspl``: seven octave levels 125 Hz - 8 kHz in dB SPL,
+default none, so that the STI reflects the reverberation of the file only.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -87,7 +89,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--sti", action="store_true", help="add the STI (indirect method)")
     parser.add_argument(
         "--speech-dba",
-        type=float,
+        type=_finite_float,
         default=None,
         help=f"speech level at the listener for --sti, dBA (default {DEFAULT_SPEECH_DBA:g})",
     )
@@ -100,12 +102,20 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _band_levels(text: str) -> tuple[float, ...]:
+def _finite_float(text: str) -> float:
     try:
-        values = tuple(float(part) for part in text.split(","))
+        value = float(text)
     except ValueError as error:
-        msg = f"not a list of numbers: {text!r}"
+        msg = f"not a number: {text!r}"
         raise argparse.ArgumentTypeError(msg) from error
+    if not math.isfinite(value):
+        msg = f"must be a finite number, got {text!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
+def _band_levels(text: str) -> tuple[float, ...]:
+    values = tuple(_finite_float(part) for part in text.split(","))
     if len(values) != N_STI_BANDS:
         msg = f"need {N_STI_BANDS} levels (125 Hz - 8 kHz), got {len(values)}"
         raise argparse.ArgumentTypeError(msg)
@@ -152,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = _report(path, args.channel, result, notes)
         if sti is not None:
             report["sti"] = sti
-        sys.stdout.write(json.dumps(report, indent=2) + "\n")
+        sys.stdout.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
     else:
         sys.stdout.write(_table(path, args.channel, result, notes, sti))
     return _EXIT_OK

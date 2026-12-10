@@ -222,17 +222,23 @@ def test_sti_uses_the_given_speech_level_and_noise(
 
 
 @pytest.mark.parametrize(
-    "extra",
-    [["--noise-dbspl", "1,2,3"], ["--noise-dbspl", "a,b,c,d,e,f,g"], ["--speech-dba", "60"]],
-    ids=["six-values", "not-numbers", "speech-without-sti"],
+    "args",
+    [
+        ["--sti", "--noise-dbspl", "1,2,3"],
+        ["--sti", "--noise-dbspl", "a,b,c,d,e,f,g"],
+        ["--sti", "--noise-dbspl", "nan,1,1,1,1,1,1"],
+        ["--sti", "--speech-dba", "nan"],
+        ["--sti", "--speech-dba", "inf"],
+        ["--speech-dba", "60"],
+    ],
+    ids=["three-values", "not-numbers", "noise-nan", "speech-nan", "speech-inf", "speech-alone"],
 )
 def test_sti_options_are_checked(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: list[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: list[str]
 ) -> None:
     wav = _write(tmp_path / "room.wav", _ir().astype(np.float32))
-    args = [str(wav), *extra] if extra[0] == "--speech-dba" else [str(wav), "--sti", *extra]
     with pytest.raises(SystemExit) as stop:
-        main(args)
+        main([str(wav), *args])
     assert stop.value.code == 2
     assert capsys.readouterr().err
 
