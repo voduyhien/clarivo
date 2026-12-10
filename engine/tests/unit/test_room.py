@@ -4,7 +4,6 @@ import dataclasses
 import uuid
 
 import pytest
-from room_fixtures import lobe, m, p, speak_seat, valid_room
 from tolerances import ROUNDING_TOLERANCE
 
 from clarivo.domain.devices import MicArray, MicArrayId
@@ -17,6 +16,7 @@ from clarivo.domain.room import DesignCounts, Project, ProjectId
 from clarivo.domain.seating import seats_around_table
 from clarivo.domain.talkers import TALKER_GROUP_SECOND_POSITION_SPREAD, talker_groups
 from clarivo.domain.units import UnitSystem
+from room_fixtures import lobe, m, p, speak_seat, valid_room
 
 
 class TestRoom:

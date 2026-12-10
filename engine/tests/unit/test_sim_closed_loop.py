@@ -145,3 +145,47 @@ def test_runs_only_whole_blocks_of_the_right_width() -> None:
         loop.run(np.zeros((loop.block_frames + 1, 2)))
     with pytest.raises(InvalidSimulationParameterError, match="excitation"):
         loop.run(np.zeros((loop.block_frames, 3)))
+
+
+class TestZonesAndScale:
+    def test_zone_signals_are_g_applied_to_the_lobes(self) -> None:
+        loop = ClosedLoop(_random_h(), _settings())
+        rng = np.random.default_rng(3)
+        n = 20 * loop.block_frames
+        lobes, zones = loop.run_with_zones(rng.standard_normal((n, 2)))
+        master = 10 ** (-6.0 / 20)
+        expected = np.zeros((n, 2))
+        expected[48:, 0] = master * 10 ** (-3.0 / 20) * lobes[:-48, 1]
+        expected[:, 1] = master * lobes[:, 0]
+        # Same products, no FFT in between: rounding only.
+        assert np.allclose(zones, expected, atol=1e-12)
+
+    def test_a_zero_scale_opens_the_loop_from_that_block(self) -> None:
+        # The E-STOP mutes CL_Master mid-run: from that block the zones carry nothing.
+        loop = ClosedLoop(_random_h(), _settings(master_db=0.0))
+        block = loop.block_frames
+        n = 20 * block
+        excitation = np.random.default_rng(4).standard_normal((n, 2))
+        scale = np.ones(20)
+        scale[8:] = 0.0
+        _, zones = loop.run_with_zones(excitation, block_scale=scale)
+        assert np.any(zones[: 8 * block])
+        assert not np.any(zones[8 * block :])
+
+    def test_zone_limit_clips_like_a_converter_at_full_scale(self) -> None:
+        loop = ClosedLoop(_pure_delay(0.5, 480), _single(master_db=12.0), zone_limit=1.0)
+        n = 400 * loop.block_frames
+        excitation = np.zeros((n, 1))
+        excitation[0, 0] = 1.0
+        lobes, zones = loop.run_with_zones(excitation)
+        assert np.max(np.abs(zones)) <= 1.0
+        assert np.all(np.isfinite(lobes))
+
+    def test_rejects_a_scale_of_the_wrong_length(self) -> None:
+        loop = ClosedLoop(_random_h(), _settings())
+        with pytest.raises(InvalidSimulationParameterError, match="block_scale"):
+            loop.run_with_zones(np.zeros((2 * loop.block_frames, 2)), block_scale=np.ones(3))
+
+
+def _single(master_db: float) -> DspMatrixSettings:
+    return DspMatrixSettings({(ZONES[0], LOBES[0]): Crosspoint(0.0, 0.0)}, master_db=master_db)

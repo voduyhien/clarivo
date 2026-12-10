@@ -5,10 +5,15 @@ from collections.abc import Callable
 
 import pytest
 
+from clarivo.adapters.sim.sim_dsp import SimDsp, SimEmergencyMute
 from clarivo.ports.emergency import EMERGENCY_MUTE_TIMEOUT_S, EmergencyMute
 from port_fakes import FakeMuter
+from room_fixtures import valid_room
 
-IMPLEMENTATIONS: dict[str, Callable[[], EmergencyMute]] = {"fake": FakeMuter}
+IMPLEMENTATIONS: dict[str, Callable[[], EmergencyMute]] = {
+    "fake": FakeMuter,
+    "sim": lambda: SimEmergencyMute(SimDsp(valid_room())),
+}
 
 
 @pytest.fixture(params=sorted(IMPLEMENTATIONS))
