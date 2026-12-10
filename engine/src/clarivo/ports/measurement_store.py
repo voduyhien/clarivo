@@ -29,6 +29,8 @@ from clarivo.ports.errors import InvalidPortValueError
 from clarivo.ports.placement import MicAtPoint, MicAtSeat, MicAtTalkerReference, MicPlacement
 
 MeasurementId = NewType("MeasurementId", UUID)
+# Identity of an M23 level calibration (ADR-0002, glossary); None on a record means uncalibrated.
+CalibrationId = NewType("CalibrationId", str)
 
 # Highest stimulus level a record can carry: digital full scale.
 _FULL_SCALE_DBFS = 0.0
@@ -116,15 +118,17 @@ class MeasurementRecord:
         receivers: The receivers, one per IR column.
         ir: Linear IR of every receiver, FS/FS against the loopback; for a noise recording the
             recorded noise itself, in FS.
-        pnr_db: Peak-to-noise ratio of each receiver's IR (decision task-1.3 Q3); for a noise
-            recording ``-inf``.
+        pnr_db: Peak-to-noise ratio of each receiver's IR (decision task-1.3 Q3); ``+inf`` for a
+            noiseless (simulated) path; ``-inf`` for every receiver of a noise recording, and
+            only there.
         stimulus_level_dbfs: Peak level of the sweep as played; None for a noise recording.
         measured_at: When it was measured, timezone-aware.
         repeat_index: Which repetition of the same path this is (0 for the first).
         meas_in_gain_db: ``CL_MeasIn`` gain when an M23 receiver was measured (ADR-0010), else
             None.
         talker_reference_id: For D and M, the talker reference R they are normalised by.
-        calibration_id: M23 level calibration in force, if any (ADR-0002, glossary).
+        calibration_id: M23 level calibration in force; None when the M23 was uncalibrated
+            (ADR-0002, glossary).
     """
 
     id: MeasurementId
@@ -139,7 +143,7 @@ class MeasurementRecord:
     repeat_index: int = 0
     meas_in_gain_db: float | None = None
     talker_reference_id: MeasurementId | None = None
-    calibration_id: str | None = None
+    calibration_id: CalibrationId | None = None
 
     def __post_init__(self) -> None:
         self._check_source()
@@ -173,6 +177,23 @@ class MeasurementRecord:
         if allowed is not None and not all(isinstance(r, allowed) for r in self.receivers):
             msg = f"a {self.kind.value} record cannot have receivers {self.receivers!r}"
             raise InvalidPortValueError(msg)
+        if len(set(self.receivers)) != len(self.receivers):
+            msg = f"a receiver is listed twice: {self.receivers!r}"
+            raise InvalidPortValueError(msg)
+        mics = [r for r in self.receivers if not isinstance(r, LobeReceiver)]
+        if len(mics) > 1:
+            msg = f"there is one M23, so at most one M23 placement per record, got {mics!r}"
+            raise InvalidPortValueError(msg)
+        if (
+            self.kind is MeasurementKind.TALKER_REFERENCE
+            and isinstance(self.source, TalkerSource)
+            and any(
+                isinstance(r, MicAtTalkerReference) and r.talker_id != self.source.talker_id
+                for r in self.receivers
+            )
+        ):
+            msg = "a talker reference is measured in front of the talker that plays it"
+            raise InvalidPortValueError(msg)
         n = len(self.receivers)
         if self.ir.samples.ndim != 2 or self.ir.samples.shape[1] != n:  # noqa: PLR2004 - (n, ch)
             msg = f"ir must have one column per receiver ({n}), got {self.ir.samples.shape}"
@@ -180,8 +201,11 @@ class MeasurementRecord:
         if len(self.pnr_db) != n or any(math.isnan(p) for p in self.pnr_db):
             msg = f"pnr_db must hold one number per receiver ({n}), got {self.pnr_db!r}"
             raise InvalidPortValueError(msg)
-        has_mic = any(not isinstance(r, LobeReceiver) for r in self.receivers)
-        if has_mic and self.meas_in_gain_db is None:
+        noise = self.kind is MeasurementKind.NOISE
+        if any((p == -math.inf) != noise for p in self.pnr_db):
+            msg = f"pnr_db is -inf for a noise recording, and only there: {self.pnr_db!r}"
+            raise InvalidPortValueError(msg)
+        if mics and self.meas_in_gain_db is None:
             msg = "a measurement with the M23 must record the CL_MeasIn gain (ADR-0010)"
             raise InvalidPortValueError(msg)
 
@@ -196,6 +220,9 @@ class MeasurementRecord:
         gain = self.meas_in_gain_db
         if gain is not None and not math.isfinite(gain):
             msg = f"meas_in_gain_db must be finite, got {gain!r}"
+            raise InvalidPortValueError(msg)
+        if self.calibration_id is not None and not self.calibration_id.strip():
+            msg = "calibration_id must not be blank; use None for an uncalibrated M23"
             raise InvalidPortValueError(msg)
 
 
@@ -218,7 +245,7 @@ class MeasurementStore(Protocol):
         """
         ...
 
-    def list(
+    def list_records(
         self, room_id: RoomId, kind: MeasurementKind | None = None
     ) -> tuple[MeasurementRecord, ...]:
         """Records of a room, optionally of one kind, oldest first."""

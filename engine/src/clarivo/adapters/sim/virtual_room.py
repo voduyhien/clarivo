@@ -547,7 +547,8 @@ class RoomPaths:
     point_from_output: ImpulseResponses[MeasurementPointId, int]
     """Tesira output channels to the M23 at each measurement point."""
     reference_from_talker: ImpulseResponses[TalkerPositionId, TalkerPositionId]
-    """Talkers to the M23 at each talker's reference point, 1 m in front on axis (rows)."""
+    """Talkers to the M23 at each talker's reference point, 1 m in front on axis (rows); a
+    talker whose point does not fit in the room has no row."""
     reference_from_output: ImpulseResponses[TalkerPositionId, int]
     """Tesira output channels to the M23 at each talker's reference point."""
 
@@ -644,16 +645,29 @@ class VirtualRoom:
             for mp in room.measurement_points
         ]
 
+        # R is measured only where its point fits in the room with the usual clearance; a
+        # talker facing a wall within 1 m has no reference (placing the M23 there is refused),
+        # and every other path is simulated as usual.
         references = []
         for t in room.talker_positions:
             facing = Direction3D.from_angles(t.facing, 0.0)
             at = _xyz(t.mouth_point(floor)) + TALKER_REFERENCE_DISTANCE_M * np.array(
                 [facing.x, facing.y, facing.z]
             )
-            box.local(at, f"talker reference of {t.name or t.id}")
-            references.append(
-                (t.id, Receiver(at, Direction3D.from_components(0.0, 0.0, 1.0), OMNI))
-            )
+            local = at - box.origin_m
+            if np.all(local >= SURFACE_CLEARANCE_M) and np.all(
+                local <= box.size_m - SURFACE_CLEARANCE_M
+            ):
+                references.append(
+                    (t.id, Receiver(at, Direction3D.from_components(0.0, 0.0, 1.0), OMNI))
+                )
+            else:
+                _LOGGER.warning(
+                    "talker %s: the point 1 m in front is within %s m of a surface or outside "
+                    "the room, so its talker reference is not simulated",
+                    t.name or t.id,
+                    SURFACE_CLEARANCE_M,
+                )
 
         _LOGGER.info(
             "simulating %d talkers, %d output channels, %d seats, %d lobes, %d points",

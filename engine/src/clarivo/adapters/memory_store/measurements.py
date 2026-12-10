@@ -38,7 +38,7 @@ class InMemoryMeasurementStore:
                 msg = f"no measurement {measurement_id}"
                 raise MeasurementNotFoundError(msg) from error
 
-    def list(
+    def list_records(
         self, room_id: RoomId, kind: MeasurementKind | None = None
     ) -> tuple[MeasurementRecord, ...]:
         """Records of a room, optionally of one kind, oldest first."""

@@ -79,7 +79,7 @@ def test_list_is_per_room_and_oldest_first(store: MeasurementStore) -> None:
     store.add(late)
     store.add(early)
     store.add(_record(room=RoomId(uuid.uuid4())))
-    assert [r.id for r in store.list(ROOM)] == [early.id, late.id]
+    assert [r.id for r in store.list_records(ROOM)] == [early.id, late.id]
 
 
 def test_list_filters_by_kind(store: MeasurementStore) -> None:
@@ -87,5 +87,5 @@ def test_list_filters_by_kind(store: MeasurementStore) -> None:
     noise = _record(kind=MeasurementKind.NOISE)
     store.add(h)
     store.add(noise)
-    assert [r.id for r in store.list(ROOM, MeasurementKind.NOISE)] == [noise.id]
-    assert store.list(ROOM, MeasurementKind.ZONE_TO_SEAT) == ()
+    assert [r.id for r in store.list_records(ROOM, MeasurementKind.NOISE)] == [noise.id]
+    assert store.list_records(ROOM, MeasurementKind.ZONE_TO_SEAT) == ()

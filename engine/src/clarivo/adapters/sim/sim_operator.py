@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import assert_never
+
 from clarivo.adapters.sim.sim_audio import SimAudioIO
 from clarivo.ports.cancellation import CancelToken
 from clarivo.ports.placement import MicAtPoint, MicAtSeat, MicAtTalkerReference, Placement, TalkerAt
@@ -27,4 +29,6 @@ class SimOperator:
                 self._audio.place_measurement_mic_at_talker_reference(talker_id)
             case TalkerAt(talker_id):
                 self._audio.place_talker_simulator(talker_id)
+            case _:
+                assert_never(placement)
         self.placements.append(placement)
