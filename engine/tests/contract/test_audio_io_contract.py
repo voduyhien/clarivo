@@ -4,19 +4,45 @@ Parametrised over the in-memory fake today; the simulator (task 2.4) and the DVS
 (task 2.5, marked hardware) join the list.
 """
 
+import functools
 from collections.abc import Callable
 
 import numpy as np
 import pytest
 
+from clarivo.adapters.sim.virtual_room import (
+    OctaveAbsorption,
+    SurfaceAbsorption,
+    VirtualRoomConfig,
+)
+from clarivo.bootstrap import SimulatedBench, build_simulated_bench
 from clarivo.ports.audio import AudioIO, PlayRecordRequest
 from clarivo.ports.cancellation import CancelToken, no_progress
 from clarivo.ports.errors import OperationCancelledError
 from port_fakes import FakeAudioIO
+from room_fixtures import valid_room
 
 FS_HZ = 48_000.0
 
-IMPLEMENTATIONS: dict[str, Callable[..., AudioIO]] = {"fake": FakeAudioIO}
+
+@functools.cache
+def _sim_bench() -> SimulatedBench:
+    config = VirtualRoomConfig(
+        fs_hz=FS_HZ,
+        absorption=SurfaceAbsorption.uniform(OctaveAbsorption.uniform(0.3)),
+        ir_length_s=0.1,
+        n_rays=2000,
+    )
+    return build_simulated_bench(valid_room(), config, noise=None)
+
+
+def _sim_audio(fs_hz: float) -> AudioIO:
+    # Input 0 is the loopback: the stimulus itself, as the fake's loopback card records it.
+    assert fs_hz == FS_HZ
+    return _sim_bench().audio
+
+
+IMPLEMENTATIONS: dict[str, Callable[..., AudioIO]] = {"fake": FakeAudioIO, "sim": _sim_audio}
 
 
 class CountingSource:
