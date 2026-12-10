@@ -33,7 +33,8 @@ _LOGGER = logging.getLogger(__name__)
 # block already handed to the device plus the device's output latency.
 ESTOP_AUDIO_BUDGET_S: Final = 0.050
 _MS_PER_S: Final = 1e3
-_DB_PER_DECADE: Final = 20.0
+# Amplitude ratio to dB: 20·log10.
+_AMPLITUDE_DB_FACTOR: Final = 20.0
 
 
 class GuardedStimulus:
@@ -71,7 +72,7 @@ class GuardedStimulus:
             msg = "stimulus is silent"
             raise InvalidStimulusError(msg)
         self._signal: NDArray[np.float64] = stimulus * (
-            10.0 ** (level_dbfs / _DB_PER_DECADE) / peak
+            10.0 ** (level_dbfs / _AMPLITUDE_DB_FACTOR) / peak
         )
         self._guard = guard
         self._position = 0
@@ -154,7 +155,7 @@ def play_guarded(
     request: PlayRecordRequest,
     cancel: CancelToken,
     progress: ProgressCallback,
-    extra_latency_s: float = 0.0,
+    extra_latency_s: float,
 ) -> Recording:
     """Play a stimulus through the guard and record the inputs.
 
@@ -167,7 +168,9 @@ def play_guarded(
         request: Channels and tail; its sample rate must be the device's.
         cancel: Stops the run.
         progress: Progress callback.
-        extra_latency_s: Latency after the computer counted in the E-STOP budget.
+        extra_latency_s: Latency after the computer, counted in the E-STOP budget: Dante
+            receive plus Tesira processing (measured in Phase 1), plus how fast the E-STOP press
+            is noticed. Required, so that the budget is never checked on the computer alone.
 
     Returns:
         The recording.

@@ -56,6 +56,6 @@ class SafeMeasurementSession:
             self._guard.trip(f"measurement failed: {type(exc).__name__}: {exc}")
         try:
             self._dsp.restore_safe_state()
-        except Exception as restore_error:
+        except Exception as restore_error:  # reason: logged and noted on the original error
             _LOGGER.exception("could not restore the safe DSP state after %r", exc)
             exc.add_note(f"restoring the safe state also failed: {restore_error!r}")

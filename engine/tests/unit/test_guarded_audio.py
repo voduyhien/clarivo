@@ -131,6 +131,7 @@ class TestPlayGuarded:
             request=_request(tail_s=0.01),
             cancel=CancelToken(),
             progress=no_progress,
+            extra_latency_s=0.0,
         )
         assert recording.samples.shape[1] == 2
         assert 20.0 * math.log10(float(np.max(np.abs(recording.samples)))) == pytest.approx(-20.0)
@@ -154,6 +155,7 @@ class TestPlayGuarded:
             request=_request(),
             cancel=CancelToken(),
             progress=no_progress,
+            extra_latency_s=0.0,
         )
         assert seen == [-20.0]
         assert guard.applied_dbfs(ZONE) == SILENCE_FLOOR_DBFS
@@ -169,6 +171,7 @@ class TestPlayGuarded:
                 request=_request(),
                 cancel=CancelToken(),
                 progress=no_progress,
+                extra_latency_s=0.0,
             )
 
     def test_a_device_over_the_budget_plays_nothing(self) -> None:
@@ -183,6 +186,7 @@ class TestPlayGuarded:
                 request=_request(),
                 cancel=CancelToken(),
                 progress=no_progress,
+                extra_latency_s=0.0,
             )
         assert audio.output_log == []
 
@@ -198,9 +202,34 @@ class TestPlayGuarded:
                 request=_request(),
                 cancel=CancelToken(),
                 progress=no_progress,
+                extra_latency_s=0.0,
             )
         assert guard.is_tripped()
         assert guard.applied_dbfs(ZONE) == SILENCE_FLOOR_DBFS
+
+    def test_any_other_error_still_returns_the_level_to_silence(self) -> None:
+        guard = SafetyGuard()
+
+        class Broken(FakeAudioIO):
+            def play_and_record(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+                msg = "adapter bug"
+                raise RuntimeError(msg)
+
+        with pytest.raises(RuntimeError, match="adapter bug"):
+            play_guarded(
+                Broken(fs_hz=FS_HZ),
+                guard,
+                stimulus=_tone(),
+                path=ZONE,
+                level_dbfs=-20.0,
+                request=_request(),
+                cancel=CancelToken(),
+                progress=no_progress,
+                extra_latency_s=0.0,
+            )
+        assert guard.applied_dbfs(ZONE) == SILENCE_FLOOR_DBFS
+        # Only a lost device trips here; other errors are left to SafeMeasurementSession.
+        assert not guard.is_tripped()
 
     def test_a_trip_during_playback_is_reported(self) -> None:
         guard = SafetyGuard()
@@ -216,6 +245,7 @@ class TestPlayGuarded:
                 request=_request(),
                 cancel=CancelToken(),
                 progress=no_progress,
+                extra_latency_s=0.0,
             )
         timer.join()
 
@@ -223,38 +253,50 @@ class TestPlayGuarded:
 def test_stimulus_is_silent_within_50_ms_of_a_trip() -> None:
     """ADR-0016: from the trip to silence at the output, at most 50 ms.
 
-    On the paced fake (256-frame blocks at 48 kHz = 5.3 ms, 5 ms output latency) the last
-    non-silent block is handed out before the trip, so silence follows within one block plus the
-    latency: 5.1-10.3 ms over 100 runs at random trip times (task 2.3). The budget itself is the
-    assertion, never widened.
+    The trip comes from another thread at a random moment after playback has started (the
+    fake signals its first block), well before the 1 s stimulus ends. What this proves: no loud
+    block is handed out after the trip, so the output is silent at most one block plus the
+    output latency later (256 frames at 48 kHz = 5.3 ms, plus 5 ms). Measured over 100 runs
+    (task 2.3): 5.1-10.3 ms. The budget itself is the assertion, never widened.
     """
     rng = random.Random(1)
     worst_s = 0.0
     for _ in range(30):
         guard = SafetyGuard()
         audio = FakeAudioIO(fs_hz=FS_HZ, realtime=True)
-        trip_at: list[float] = []
+        errors: list[BaseException] = []
 
-        def trip(guard: SafetyGuard = guard, trip_at: list[float] = trip_at) -> None:
-            trip_at.append(time.monotonic())
-            guard.trip("timing test")
+        def play(
+            audio: FakeAudioIO = audio,
+            guard: SafetyGuard = guard,
+            errors: list[BaseException] = errors,
+        ) -> None:
+            try:
+                play_guarded(
+                    audio,
+                    guard,
+                    stimulus=_tone(1.0),
+                    path=ZONE,
+                    level_dbfs=-20.0,
+                    request=_request(),
+                    cancel=CancelToken(),
+                    progress=no_progress,
+                    extra_latency_s=0.0,
+                )
+            except EmergencyStopActiveError as error:
+                errors.append(error)
 
-        timer = threading.Timer(rng.uniform(0.02, 0.06), trip)
-        timer.start()
-        with pytest.raises(EmergencyStopActiveError):
-            play_guarded(
-                audio,
-                guard,
-                stimulus=_tone(0.2),
-                path=ZONE,
-                level_dbfs=-20.0,
-                request=_request(),
-                cancel=CancelToken(),
-                progress=no_progress,
-            )
-        timer.join()
+        player = threading.Thread(target=play)
+        player.start()
+        assert audio.started.wait(5.0)
+        time.sleep(rng.uniform(0.0, 0.03))
+        tripped_at = time.monotonic()
+        guard.trip("timing test")
+        player.join()
+        assert len(errors) == 1, "the trip must interrupt the playback"
         loud = [b for b in audio.output_log if b.peak > 0.0]
+        assert loud, "playback had started"
         block_s = audio.block_frames / audio.fs_hz
         silent_at = loud[-1].handed_at_s + block_s + audio.output_latency_s
-        worst_s = max(worst_s, silent_at - trip_at[0])
+        worst_s = max(worst_s, silent_at - tripped_at)
     assert worst_s <= ESTOP_AUDIO_BUDGET_S, f"worst silence time {worst_s * 1e3:.1f} ms"
