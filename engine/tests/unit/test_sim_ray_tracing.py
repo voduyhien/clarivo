@@ -1,10 +1,19 @@
 """Ray tracer of the virtual room's late part (task 2.4, decision V9)."""
 
+import math
+
 import numpy as np
 import pytest
 
 from clarivo.adapters.sim.directivity import CARDIOID, OMNI, DirectivityPattern
-from clarivo.adapters.sim.ray_tracing import TraceBox, TraceReceiver, energy_histograms
+from clarivo.adapters.sim.ray_tracing import (
+    RECEIVER_RADIUS_M,
+    TraceBox,
+    TraceReceiver,
+    energy_histograms,
+    inside_volume_m3,
+    noise_tail,
+)
 
 SIZE = np.array([20.0, 20.0, 20.0])
 SOURCE = np.array([10.0, 10.0, 10.0])
@@ -77,3 +86,34 @@ def test_specular_rays_below_the_order_are_left_to_the_images() -> None:
     )
     # No scattering and only the direct path within 30 ms: nothing may be counted.
     assert hist.sum() == 0.0
+
+
+class _UnitBank:
+    """An octave bank stand-in: band b passes a fraction of the energy, summing to one."""
+
+    fractions = (0.25, 0.25, 0.5)
+
+    def analysis(self, x: np.ndarray, band: int) -> np.ndarray:
+        # Splitting by scaling keeps the test about the energy bookkeeping, not filter design.
+        return np.asarray(x * np.sqrt(self.fractions[band]), dtype=np.float64)
+
+
+def test_a_flat_histogram_gives_the_energy_it_holds() -> None:
+    # Review B1: every band holds the full energy of its bin; the bands of the bank split it,
+    # so the sum over bands must equal the histogram's energy, not n_bands times it.
+    n_bins = 200
+    histogram = np.ones((3, n_bins))
+    tail = noise_tail(histogram, _UnitBank(), fs_hz=48_000.0, n_samples=n_bins * 48, seed=1)
+    # 9 600 noise samples: the energy estimate spreads by about 2 %.
+    assert float(np.sum(tail**2)) == pytest.approx(n_bins, rel=0.05)
+
+
+def test_receiver_volume_inside_the_room() -> None:
+    # Review B3: a sphere 0.1 m below the ceiling has a cap of 0.4 m outside the room.
+    r = RECEIVER_RADIUS_M
+    cap = math.pi * (r - 0.1) ** 2 * (3 * r - (r - 0.1)) / 3
+    full = 4 / 3 * math.pi * r**3
+    assert inside_volume_m3(np.array([10.0, 10.0, 19.9]), SIZE) == pytest.approx(
+        full - cap, rel=0.01
+    )
+    assert inside_volume_m3(SOURCE, SIZE) == pytest.approx(full, rel=0.01)

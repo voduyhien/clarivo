@@ -85,7 +85,12 @@ DEFAULT_RAYS: Final = 20_000
 # virtual loop could ring far above any prediction band. 100 Hz - 8 kHz, 4th-order Butterworth,
 # as in the Phase 1 loop simulation.
 DEFAULT_SPEAKER_BAND_HZ: Final = (100.0, 8_000.0)
+# Butterworth prototype order; the band-pass has twice this order (8).
 SPEAKER_BAND_ORDER: Final = 4
+# A band centre matches a data centre within 1 % (nominal 1 kHz against exact 1 000.0 Hz).
+_BAND_MATCH_RATIO: Final = 1.01
+# A lobe aim shorter than this has no direction.
+_MIN_AIM_LENGTH_M: Final = 1e-3
 _RECTANGLE_CORNERS: Final = 4
 _DISTINCT_COORDINATES: Final = 2
 
@@ -210,6 +215,11 @@ class BoxRoom:
                 raise UnsupportedRoomError(msg)
 
     @property
+    def origin_m(self) -> NDArray[np.float64]:
+        """``[x0, y0, 0]``: the room-frame position of the box corner."""
+        return np.array([self.origin_x_m, self.origin_y_m, 0.0])
+
+    @property
     def size_m(self) -> NDArray[np.float64]:
         """``[width, depth, height]``."""
         return np.array([self.width_m, self.depth_m, self.height_m])
@@ -225,6 +235,8 @@ class BoxRoom:
             msg = f"{what} at {tuple(point.round(3))} m is outside the room"
             raise UnsupportedRoomError(msg)
         clipped = np.clip(local, SURFACE_CLEARANCE_M, self.size_m - SURFACE_CLEARANCE_M)
+        if not np.array_equal(clipped, local):
+            _LOGGER.info("%s simulated %s m inside the nearest surface", what, SURFACE_CLEARANCE_M)
         return np.asarray(clipped, dtype=np.float64)
 
 
@@ -282,7 +294,7 @@ def _held(
     """Value of the nearest band at or below each wanted centre (held above the last one)."""
     out = []
     for center in wanted:
-        below = [v for v, c in zip(values, centers, strict=True) if c <= center * 1.01]
+        below = [v for v, c in zip(values, centers, strict=True) if c <= center * _BAND_MATCH_RATIO]
         out.append(below[-1] if below else values[0])
     return out
 
@@ -393,8 +405,11 @@ class _Simulator:
         delay = distance / SPEED_OF_SOUND_M_S * self.config.fs_hz
         half = FRACTIONAL_DELAY_TAPS // 2
         keep = delay < n - half - 1
+        # The rays carry the scattered share of every reflection, so an image keeps only the
+        # specular share (1 - s) per reflection, in energy (review B2).
+        specular = (1.0 - self.config.scattering) ** (images.orders[keep] / 2.0)
         band_amp = images.damping[:, keep] * (
-            gain[keep] * np.exp(-0.5 * self.air[:, None] * distance[keep])
+            specular * gain[keep] * np.exp(-0.5 * self.air[:, None] * distance[keep])
         )
         start = np.floor(delay[keep]).astype(np.int64)
         taps = self.kernel_offsets[None, :] - (delay[keep] - start)[:, None]
@@ -567,8 +582,12 @@ class VirtualRoom:
         ]
         lobes = []
         for array, lobe in room.lobes:
-            at = _xyz(array.position)
+            # Aim from where the array is simulated (kept off the ceiling), not where it is drawn.
+            at = box.local(_xyz(array.position), f"array {array.name!r}") + box.origin_m
             aim = _xyz(lobe.aim_point_3d(floor)) - at
+            if float(np.linalg.norm(aim)) < _MIN_AIM_LENGTH_M:
+                msg = f"lobe {lobe.name!r} is aimed at its own array; it has no direction"
+                raise UnsupportedRoomError(msg)
             lobes.append(
                 (
                     lobe.id,
@@ -580,39 +599,6 @@ class VirtualRoom:
                 )
             )
 
-        def matrix[R: Hashable, C: Hashable](
-            receivers: list[tuple[R, Receiver]],
-            sources: list[tuple[C, list[Emitter]]],
-            *,
-            loudspeakers: bool,
-        ) -> ImpulseResponses[R, C]:
-            samples = np.zeros((len(receivers), len(sources), config.ir_samples))
-            local = [sim.local(receiver) for _, receiver in receivers]
-            for col, (_, emitters) in enumerate(sources):
-                for emitter in emitters:
-                    index = source_index[id(emitter)]
-                    for row, response in enumerate(sim.responses(emitter, local, index)):
-                        samples[row, col] += response
-            if loudspeakers and config.speaker_band_hz is not None:
-                sos = scipy.signal.butter(
-                    SPEAKER_BAND_ORDER,
-                    config.speaker_band_hz,
-                    btype="bandpass",
-                    fs=config.fs_hz,
-                    output="sos",
-                )
-                samples = np.asarray(scipy.signal.sosfilt(sos, samples, axis=-1), dtype=np.float64)
-            return ImpulseResponses(
-                samples=samples,
-                fs_hz=config.fs_hz,
-                row_ids=tuple(r for r, _ in receivers),
-                column_ids=tuple(c for c, _ in sources),
-            )
-
-        talker_sources = [(tid, [emitter]) for tid, emitter in talkers]
-        # A fixed number per source, so that each one draws its own random rays.
-        all_emitters = [e for _, group in [*talker_sources, *zones] for e in group]
-        source_index = {id(e): k for k, e in enumerate(all_emitters)}
         _LOGGER.info(
             "simulating %d talkers, %d zones, %d seats, %d lobes",
             len(talkers),
@@ -620,9 +606,44 @@ class VirtualRoom:
             len(seats),
             len(lobes),
         )
+        receivers = [sim.local(receiver) for _, receiver in [*seats, *lobes]]
+        sources = [(tid, [emitter]) for tid, emitter in talkers] + zones
+        # Every emitter is traced once for all receivers (seats and lobes), with its own seed;
+        # a receiver's noise is seeded by its place in that one list, so no two are alike.
+        responses = np.zeros((len(receivers), len(sources), config.ir_samples))
+        emitter_index = 0
+        for col, (_, emitters) in enumerate(sources):
+            for emitter in emitters:
+                responses[:, col] += np.stack(sim.responses(emitter, receivers, emitter_index))
+                emitter_index += 1
+        n_talkers, n_seats = len(talkers), len(seats)
+        talker_part = responses[:, :n_talkers]
+        zone_part = responses[:, n_talkers:]
+        if config.speaker_band_hz is not None:
+            sos = scipy.signal.butter(
+                SPEAKER_BAND_ORDER,
+                config.speaker_band_hz,
+                btype="bandpass",
+                fs=config.fs_hz,
+                output="sos",
+            )
+            zone_part = np.asarray(scipy.signal.sosfilt(sos, zone_part, axis=-1), dtype=np.float64)
+
+        def paths[R: Hashable, C: Hashable](
+            block: NDArray[np.float64], rows: list[tuple[R, Receiver]], columns: list[C]
+        ) -> ImpulseResponses[R, C]:
+            return ImpulseResponses(
+                samples=np.ascontiguousarray(block),
+                fs_hz=config.fs_hz,
+                row_ids=tuple(r for r, _ in rows),
+                column_ids=tuple(columns),
+            )
+
+        talker_ids = [tid for tid, _ in talkers]
+        zone_ids = [zid for zid, _ in zones]
         return RoomPaths(
-            d=matrix(seats, talker_sources, loudspeakers=False),
-            m=matrix(lobes, talker_sources, loudspeakers=False),
-            s=matrix(seats, zones, loudspeakers=True),
-            h=matrix(lobes, zones, loudspeakers=True),
+            d=paths(talker_part[:n_seats], seats, talker_ids),
+            m=paths(talker_part[n_seats:], lobes, talker_ids),
+            s=paths(zone_part[:n_seats], seats, zone_ids),
+            h=paths(zone_part[n_seats:], lobes, zone_ids),
         )

@@ -70,17 +70,22 @@ class TestDirectSound:
             # The direct sound is the largest arrival here (alpha 0.9); +-1 sample (plan).
             assert abs(int(np.argmax(np.abs(ir))) - expected) <= 1.0
 
-    def test_amplitude_is_one_over_distance_re_1_m(self) -> None:
-        ir = _render(Receiver(NEAR, _toward(NEAR, SOURCE), OMNI))
-        level_db = 20 * math.log10(abs(ir[700]) * WHOLE_SAMPLE_DISTANCE_M)
+    @pytest.mark.parametrize("delay_samples", [300, 700, 1100])
+    def test_amplitude_is_one_over_distance_re_1_m(self, delay_samples: int) -> None:
+        # Whole-sample delays: the direct sound lands on a sample, so the sample is its amplitude.
+        distance_m = delay_samples * SPEED_OF_SOUND_M_S / FS_HZ
+        at = SOURCE + np.array([distance_m, 0.0, 0.0])
+        ir = _render(Receiver(at, _toward(at, SOURCE), OMNI))
+        level_db = 20 * math.log10(abs(ir[delay_samples]) * distance_m)
         # 0.1 dB: the octave filter bank sums to unity within 0.5 % (pyroomacoustics design).
         assert level_db == pytest.approx(0.0, abs=0.1)
 
     def test_lobe_on_axis_and_at_half_width(self) -> None:
         beam = GaussianBeam(width_deg=60.0, floor_db=-20.0)
+        axis = (SOURCE - NEAR) / np.linalg.norm(SOURCE - NEAR)  # here -x
+        half = math.radians(30.0)
+        tilted = np.array([axis[0] * math.cos(half), math.sin(half), 0.0])  # axis turned 30°
         on_axis = _render(Receiver(NEAR, _toward(NEAR, SOURCE), beam))[700]
-        axis = SOURCE - NEAR
-        tilted = np.array([axis[0] * math.cos(math.radians(30)), math.sin(math.radians(30)) * 5, 0])
         off = _render(Receiver(NEAR, _toward(np.zeros(3), tilted), beam))[700]
         assert 20 * math.log10(abs(off / on_axis)) == pytest.approx(-6.02, abs=0.1)
 
@@ -197,6 +202,37 @@ class TestConfig:
             dataclasses.replace(_config(), **change)  # type: ignore[arg-type]
 
 
+class TestEdgeCases:
+    def test_a_room_without_talkers_or_seats_has_empty_d_and_m(self) -> None:
+        room = dataclasses.replace(valid_room(), seats=())
+        paths = VirtualRoom(room, _config()).paths()
+        assert paths.d.samples.shape[:2] == (0, 0)
+        assert paths.m.samples.shape[:2] == (len(room.lobes), 0)
+        assert paths.h.samples.shape[:2] == (len(room.lobes), len(room.zones))
+
+    def test_a_lobe_aimed_at_its_own_array_is_refused(self) -> None:
+        room = valid_room()
+        array = room.mic_arrays[0]
+        # Aim point right under the array, at the array's own height.
+        lobe = dataclasses.replace(
+            array.lobes[0],
+            aim_point=p(array.position.x.value_m, array.position.y.value_m),
+            aim_height_above_floor=m(array.position.z.value_m - 0.1),
+        )
+        moved = dataclasses.replace(room, mic_arrays=(dataclasses.replace(array, lobes=(lobe,)),))
+        with pytest.raises(UnsupportedRoomError, match="own array"):
+            VirtualRoom(moved, _config()).paths()
+
+    def test_seats_and_lobes_get_their_own_late_noise(self) -> None:
+        # Review: seat j and lobe j once shared a noise seed, making D and M tails coherent.
+        room, _ = _room_with_talker()
+        paths = VirtualRoom(room, _config()).paths()
+        late = slice(int(0.05 * FS_HZ), None)
+        seat, lobe = paths.d.samples[0, 0, late], paths.m.samples[0, 0, late]
+        correlation = float(np.corrcoef(seat, lobe)[0, 1])
+        assert abs(correlation) < 0.5
+
+
 class TestBox:
     def test_axis_aligned_rectangle_anywhere(self) -> None:
         room = dataclasses.replace(
@@ -224,3 +260,43 @@ class TestBox:
         moved = dataclasses.replace(room, speakers=(outside, *room.speakers[1:]))
         with pytest.raises(UnsupportedRoomError, match="outside"):
             VirtualRoom(moved, _config()).paths()
+
+
+def _late_energy(config: VirtualRoomConfig, box: BoxRoom, window_s: float) -> float:
+    source = np.array([1.3, 1.1, 1.4])
+    at = np.array([box.width_m - 1.7, box.depth_m - 1.2, 1.2])
+    ir = render_impulse_response(
+        box,
+        Emitter(source, _toward(source, at), OMNI),
+        Receiver(at, _toward(at, source), OMNI),
+        config,
+    )
+    direct_end = int((np.linalg.norm(at - source) / SPEED_OF_SOUND_M_S + 0.002) * FS_HZ)
+    return float(np.sum(ir[direct_end : int(window_s * FS_HZ)] ** 2))
+
+
+def test_the_split_between_images_and_rays_does_not_count_twice() -> None:
+    # Review B2: images to order 3 plus rays must carry the energy of rays alone (order 0),
+    # in the early part where they overlap. 5 %: the ray estimate's spread at 20 000 rays.
+    box = BoxRoom(8.0, 6.0, 3.0)
+    hybrid = _late_energy(_config(0.2, ir_length_s=0.08), box, 0.06)
+    rays = _late_energy(
+        dataclasses.replace(_config(0.2, ir_length_s=0.08), ism_max_order=0), box, 0.06
+    )
+    assert hybrid == pytest.approx(rays, rel=0.05)
+
+
+def test_reflected_energy_matches_barrons_revised_theory() -> None:
+    # Review B1: the energy after the direct sound, relative to the 1 m free field of an omni
+    # source, is (31200 T / V)·e^(-0.04 r / T) / 100 (M. Barron and L.-J. Lee, "Energy relations
+    # in concert auditoriums", JASA 84(2), 1988; their direct sound is 100 / r²), with T the
+    # decay the room follows (Eyring). 15 %: the theory assumes a diffuse field, and measured
+    # rooms scatter about it by +-1 dB (26 %) in Barron and Lee's data.
+    alpha = 0.15
+    box = BoxRoom(8.0, 6.0, 3.0)
+    volume = 8.0 * 6.0 * 3.0
+    distance = float(np.linalg.norm(np.array([6.3, 4.8, 1.2]) - np.array([1.3, 1.1, 1.4])))
+    t60 = _eyring_t60_s(box, alpha, 0.0)
+    expected = 31_200 * t60 / volume * math.exp(-0.04 * distance / t60) / 100
+    energy = _late_energy(_config(alpha, ir_length_s=1.2 * t60), box, 1.2 * t60)
+    assert energy == pytest.approx(expected, rel=0.15)

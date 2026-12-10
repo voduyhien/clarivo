@@ -11,7 +11,8 @@ path twice, as in hybrid models):
   ``s`` (scattering coefficient) it leaves in a Lambert (cosine) direction, else
   specularly; air absorbs ``e^(-m·d)`` along the way;
 - a receiver is a sphere of radius ``RECEIVER_RADIUS_M``; a ray crossing it adds
-  ``E · L / V`` to the energy-time histogram (``L`` the chord, ``V`` the sphere's volume), which
+  ``E · L / V`` to the energy-time histogram (``L`` the chord, ``V`` the sphere's volume inside
+  the room), which
   for a free field gives the energy density ``1 / d²`` of the image-source normalisation;
 - the histogram is turned into an impulse response by shaping band-filtered Gaussian noise to
   the energy of each time bin.
@@ -81,6 +82,27 @@ class TraceReceiver:
     pattern: DirectivityPattern
 
 
+# Grid points per axis used to measure the part of a receiver sphere inside the room:
+# 48³ points over the sphere's cube put the volume within 0.5 % (checked against caps).
+_VOLUME_GRID_POINTS: Final = 48
+
+
+def inside_volume_m3(centre_m: NDArray[np.float64], size_m: NDArray[np.float64]) -> float:
+    """Volume of the receiver sphere at ``centre_m`` that lies inside the box (review B3).
+
+    A device near a surface (0.1 m below the ceiling) has part of its sphere outside the room,
+    where no ray can pass; dividing by the full volume would understate its energy.
+    """
+    r = RECEIVER_RADIUS_M
+    axis = (np.arange(_VOLUME_GRID_POINTS) + 0.5) / _VOLUME_GRID_POINTS * 2 * r - r
+    grid = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"), axis=-1).reshape(-1, _AXES)
+    in_sphere = np.einsum("ij,ij->i", grid, grid) <= r**2
+    points = centre_m + grid[in_sphere]
+    inside = np.all((points >= 0.0) & (points <= size_m), axis=1)
+    cell = (2 * r / _VOLUME_GRID_POINTS) ** 3
+    return float(np.count_nonzero(inside) * cell)
+
+
 def _random_directions(rng: np.random.Generator, n: int) -> NDArray[np.float64]:
     v = rng.standard_normal((n, _AXES))
     return np.asarray(v / np.linalg.norm(v, axis=1, keepdims=True), dtype=np.float64)
@@ -135,7 +157,7 @@ def energy_histograms(  # noqa: PLR0915 - one tracing loop, kept whole
     n_bands = box.air_per_m.size
     n_bins = math.ceil(length_s / HISTOGRAM_BIN_S)
     out = np.zeros((len(receivers), n_bands, n_bins))
-    volume = 4.0 / 3.0 * math.pi * RECEIVER_RADIUS_M**3
+    volumes = [inside_volume_m3(r.position_m, box.size_m) for r in receivers]
 
     directions = _random_directions(rng, n_rays)
     weight = _FULL_SPHERE_SR / n_rays * source_pattern.gain(directions @ source_aim) ** 2
@@ -176,7 +198,7 @@ def energy_histograms(  # noqa: PLR0915 - one tracing loop, kept whole
             contribution = (
                 energy[idx[rows]]
                 * np.exp(-np.outer(at_m - travelled[idx[rows]], box.air_per_m))
-                * (rgain * chord[rows] / volume)[:, None]
+                * (rgain * chord[rows] / volumes[j])[:, None]
             )
             bins = (at_m / box.speed_m_s / HISTOGRAM_BIN_S).astype(np.int64)
             for band in range(n_bands):
@@ -227,18 +249,16 @@ def noise_tail(
     """
     rng = np.random.default_rng(seed)
     bin_samples = round(HISTOGRAM_BIN_S * fs_hz)
+    n_bins = min(histogram.shape[1], math.ceil(n_samples / bin_samples))
     out = np.zeros(n_samples)
     for band in range(histogram.shape[0]):
-        noise = rng.standard_normal(n_samples)
-        shaped = np.asarray(band_filter.analysis(noise, band=band), dtype=np.float64).reshape(
+        # White noise of unit energy per sample, scaled per bin to the bin's energy, then
+        # filtered into the band: the band keeps its share of the broadband energy, exactly as
+        # an image-source impulse does (review B1; Vorländer 2020, §11.3).
+        envelope = np.repeat(np.sqrt(histogram[band, :n_bins] / bin_samples), bin_samples)
+        envelope = np.pad(envelope, (0, max(0, n_samples - envelope.size)))[:n_samples]
+        noise = rng.standard_normal(n_samples) * envelope
+        out += np.asarray(band_filter.analysis(noise, band=band), dtype=np.float64).reshape(
             n_samples
         )
-        for b, target in enumerate(histogram[band]):
-            lo = b * bin_samples
-            if lo >= n_samples or target <= 0.0:
-                continue
-            piece = shaped[lo : lo + bin_samples]
-            have = float(np.sum(piece**2))
-            if have > 0.0:
-                out[lo : lo + bin_samples] += piece * math.sqrt(target / have)
     return out
