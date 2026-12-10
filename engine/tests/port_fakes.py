@@ -22,6 +22,8 @@ from clarivo.ports.dsp_controller import (
     BandFilter,
     CrosspointSetting,
     DspController,
+    DspSnapshot,
+    EqPoint,
     LevelPoint,
     MeasurementRoute,
     PeqBand,
@@ -95,7 +97,7 @@ class FakeDsp:
         self._record("read_crosspoints", None)
         return tuple(self.crosspoints.values())
 
-    def set_peq_band(self, point: LevelPoint, band: PeqBand) -> None:
+    def set_peq_band(self, point: EqPoint, band: PeqBand) -> None:
         self._record("set_peq_band", (point, band))
 
     def set_band_filter(self, band: BandFilter) -> None:
@@ -107,6 +109,13 @@ class FakeDsp:
     def restore_safe_state(self) -> None:
         self._record("restore_safe_state", None)
 
+    def take_snapshot(self) -> DspSnapshot:
+        self._record("take_snapshot", None)
+        return DspSnapshot(f"snapshot-{len(self.calls)}")
+
+    def restore_snapshot(self, snapshot: DspSnapshot) -> None:
+        self._record("restore_snapshot", snapshot)
+
     def check_template(self) -> TemplateReport:
         self._record("check_template", None)
         return self.template
@@ -115,23 +124,35 @@ class FakeDsp:
 class FakeMuter:
     """Safety connection: records each mute with ``time.monotonic()``.
 
-    ``failures`` makes the next calls raise; ``delay_s`` simulates the network round trip.
+    ``failures`` makes the next calls raise; ``always_fail`` names mutes that never succeed;
+    ``delay_s`` simulates the network round trip; ``hang`` blocks every call until released.
     """
 
-    def __init__(self, *, failures: int = 0, delay_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        *,
+        failures: int = 0,
+        delay_s: float = 0.0,
+        always_fail: frozenset[str] = frozenset(),
+    ) -> None:
         self.sent: list[tuple[str, float]] = []
+        self.attempts: list[tuple[str, float]] = []
         self.failures = failures
         self.delay_s = delay_s
-        self.attempts = 0
+        self.always_fail = always_fail
+        self.hang = threading.Event()
+        self.hang.set()
         self._lock = threading.Lock()
 
     def _send(self, name: str) -> None:
+        self.hang.wait()
         if self.delay_s:
             time.sleep(self.delay_s)
         with self._lock:
-            self.attempts += 1
-            if self.failures > 0:
-                self.failures -= 1
+            self.attempts.append((name, time.monotonic()))
+            if name in self.always_fail or self.failures > 0:
+                if name not in self.always_fail:
+                    self.failures -= 1
                 msg = f"fake safety connection lost while sending {name}"
                 raise DeviceConnectionError(msg)
             self.sent.append((name, time.monotonic()))
@@ -210,6 +231,7 @@ class FakeAudioIO:
         self.fail_after_blocks = fail_after_blocks
         self._monitor_blocks: Iterator[NDArray[np.float64]] = iter(monitor_blocks)
         self.output_log: list[OutputBlock] = []
+        self.started = threading.Event()
         self.requests: list[PlayRecordRequest] = []
 
     @property
@@ -254,6 +276,7 @@ class FakeAudioIO:
             block = source.next_block(self._block_frames)
             self.output_log.append(OutputBlock(time.monotonic(), float(np.max(np.abs(block)))))
             blocks.append(block)
+            self.started.set()
             index += 1
             if finished_before:
                 if remaining_tail == 0:

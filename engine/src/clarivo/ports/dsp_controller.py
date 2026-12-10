@@ -145,6 +145,50 @@ class BandFilter:
             raise InvalidPortValueError(msg)
 
 
+class EqRole(Enum):
+    """Parametric EQ blocks of the template, by role."""
+
+    ZONE = "zone"
+    """``CL_ZonePEQ_<k>``: numbered by zone (inside G)."""
+    SPEAKER = "speaker"
+    """``CL_SpkPEQ_<j>``: numbered by output channel (inside S and H)."""
+
+
+@dataclass(frozen=True, slots=True)
+class EqPoint:
+    """One parametric EQ block.
+
+    Attributes:
+        role: Zone or speaker EQ.
+        index: Zone or output-channel number, 1-based.
+    """
+
+    role: EqRole
+    index: int
+
+    def __post_init__(self) -> None:
+        require_device_number(self.index, f"{self.role.value} EQ index")
+
+
+@dataclass(frozen=True, slots=True)
+class DspSnapshot:
+    """A handle on DSP settings saved by ``DspSnapshots.take_snapshot``.
+
+    Opaque to the application: what it holds (settings read back, or a device preset) is the
+    adapter's choice (decision P9 of task 2.3).
+
+    Attributes:
+        snapshot_id: Identifier the adapter gave it; not empty.
+    """
+
+    snapshot_id: str
+
+    def __post_init__(self) -> None:
+        if not self.snapshot_id:
+            msg = "snapshot_id must not be empty"
+            raise InvalidPortValueError(msg)
+
+
 class RouteTarget(Enum):
     """Where ``CL_MeasRouter`` sends the DVS stimulus."""
 
@@ -188,6 +232,9 @@ class MeasurementRoute:
 @dataclass(frozen=True, slots=True)
 class ChannelMismatch:
     """A template block whose channel count differs from the project.
+
+    The template check reports instance tags as text for the engineer to read; tags never come
+    back into a command through this port.
 
     Attributes:
         tag: Instance tag of the block.
@@ -249,8 +296,8 @@ class DspMatrix(Protocol):
 class DspEqualizer(Protocol):
     """Parametric EQ bands and the voice-lift band filter."""
 
-    def set_peq_band(self, point: LevelPoint, band: PeqBand) -> None:
-        """Write one PEQ band of the zone or speaker EQ numbered like ``point``."""
+    def set_peq_band(self, point: EqPoint, band: PeqBand) -> None:
+        """Write one band of a zone or speaker EQ."""
         ...
 
     def set_band_filter(self, band: BandFilter) -> None:
@@ -274,6 +321,22 @@ class DspSafeState(Protocol):
         ...
 
 
+class DspSnapshots(Protocol):
+    """Save the DSP settings before a measurement and put them back after (CLAUDE.md §6)."""
+
+    def take_snapshot(self) -> DspSnapshot:
+        """Save the current settings and return a handle on them."""
+        ...
+
+    def restore_snapshot(self, snapshot: DspSnapshot) -> None:
+        """Put back the settings saved under ``snapshot``.
+
+        Raises:
+            DeviceCommandError: If the snapshot is unknown or the DSP refused it.
+        """
+        ...
+
+
 class TemplateChecker(Protocol):
     """Step ②: does the design follow the template."""
 
@@ -283,6 +346,13 @@ class TemplateChecker(Protocol):
 
 
 class DspController(
-    DspLevels, DspMatrix, DspEqualizer, MeasurementRouter, DspSafeState, TemplateChecker, Protocol
+    DspLevels,
+    DspMatrix,
+    DspEqualizer,
+    MeasurementRouter,
+    DspSafeState,
+    DspSnapshots,
+    TemplateChecker,
+    Protocol,
 ):
     """Everything the normal Tesira command connection offers."""

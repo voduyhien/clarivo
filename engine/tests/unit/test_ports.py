@@ -16,6 +16,9 @@ from clarivo.ports.dsp_controller import (
     BandFilter,
     ChannelMismatch,
     CrosspointSetting,
+    DspSnapshot,
+    EqPoint,
+    EqRole,
     LevelPoint,
     LevelRole,
     MeasurementRoute,
@@ -216,6 +219,21 @@ class TestMeasurementRoute:
     def test_others_take_no_index(self, target: RouteTarget) -> None:
         with pytest.raises(InvalidPortValueError, match="index"):
             MeasurementRoute(target, 1)
+
+
+class TestEqPoint:
+    @pytest.mark.parametrize("role", list(EqRole))
+    def test_index_is_one_based(self, role: EqRole) -> None:
+        assert EqPoint(role, 3).index == 3
+        with pytest.raises(InvalidPortValueError, match="index"):
+            EqPoint(role, 0)
+
+
+class TestDspSnapshot:
+    def test_id_must_not_be_empty(self) -> None:
+        assert DspSnapshot("before-H").snapshot_id == "before-H"
+        with pytest.raises(InvalidPortValueError, match="snapshot_id"):
+            DspSnapshot("")
 
 
 class TestTemplateReport:
