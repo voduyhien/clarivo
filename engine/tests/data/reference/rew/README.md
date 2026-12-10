@@ -24,9 +24,15 @@ Values copied from REW for the **same** WAV file (REW: File → Export → impul
   "bands_hz": [125, 250, 500, 1000, 2000, 4000],
   "edt_s": [0.62, 0.58, 0.55, 0.54, 0.52, 0.47],
   "t30_s": [0.65, 0.60, 0.57, 0.55, 0.53, 0.49],
-  "c50_db": [1.2, 2.0, 2.4, 2.9, 3.1, 3.8]
+  "c50_db": [1.2, 2.0, 2.4, 2.9, 3.1, 3.8],
+  "sti": 0.62
 }
 ```
 
-Tolerances (phase file, task 2.1): T30 and EDT ±5 %, C50 ±0.5 dB. A mismatch is analysed, never
+`sti` is optional (task 2.2). Take it from REW's STI for the same IR with **male** speech and
+**no** background noise or level correction, and copy the exact REW STI settings into
+`rew_settings` (which options REW offers is to verify, open question S7). Clarivo computes it
+for male speech at 60 dBA without noise.
+
+Tolerances (phase file, tasks 2.1 and 2.2): T30 and EDT ±5 %, C50 ±0.5 dB, STI ±0.02. A mismatch is analysed, never
 fixed by widening the tolerance.

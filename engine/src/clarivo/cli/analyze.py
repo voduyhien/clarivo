@@ -4,6 +4,7 @@ Usage::
 
     clarivo-analyze room.wav
     clarivo-analyze room.wav --bands third --channel 1 --json
+    clarivo-analyze room.wav --sti --speech-dba 60 --noise-dbspl 45,40,35,30,25,20,15
 
 Prints EDT, T20, T30, curvature, C50, C80, D50 and INR per octave (63 Hz - 8 kHz) or one-third
 octave (50 Hz - 10 kHz) band. A value the measurement cannot support is shown as "—" with its
@@ -11,12 +12,19 @@ reason in the notes. Reading the WAV file is done here, in ``cli``, never in the
 
 Units: times in s, C50 and C80 in dB, INR in dB; D50 is shown in % in the table and as a ratio
 0..1 in the ``--json`` output.
+
+``--sti`` adds the STI by the indirect method (IEC 60268-16, male speech). The speech level at
+the listener is ``--speech-dba``, default 60 dBA: the ADR-0012 reference (normal effort at
+1 m), taken on purpose as the level at the listener, since a bare IR carries no distance or
+gain. The background noise is ``--noise-dbspl``: seven octave levels 125 Hz - 8 kHz in dB SPL,
+default none, so that the STI reflects the reverberation of the file only.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -31,6 +39,7 @@ from clarivo.dsp.bands import Band, octave_bands, third_octave_bands
 from clarivo.dsp.errors import DspError
 from clarivo.dsp.filterbank import MAX_UPPER_EDGE_OF_FS
 from clarivo.dsp.room_acoustics import BandParameters, Estimate, RoomAcousticsResult, analyse_ir
+from clarivo.dsp.sti import N_STI_BANDS, male_speech_band_levels_dbspl, sti_indirect
 
 # Default band ranges (task 2.1 plan, open question A5).
 OCTAVE_RANGE_HZ: Final = (63.0, 8_000.0)
@@ -43,6 +52,8 @@ _EXIT_OK: Final = 0
 _EXIT_ERROR: Final = 1
 _EXIT_USAGE: Final = 2
 _MISSING: Final = "—"
+# ADR-0012: normal vocal effort, 60 dBA at 1 m, is the reference speech level.
+DEFAULT_SPEECH_DBA: Final = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +86,40 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--channel", type=int, default=0, help="channel to analyse, from 0")
     parser.add_argument("--json", action="store_true", help="print JSON instead of a table")
+    parser.add_argument("--sti", action="store_true", help="add the STI (indirect method)")
+    parser.add_argument(
+        "--speech-dba",
+        type=_finite_float,
+        default=None,
+        help=f"speech level at the listener for --sti, dBA (default {DEFAULT_SPEECH_DBA:g})",
+    )
+    parser.add_argument(
+        "--noise-dbspl",
+        type=_band_levels,
+        default=None,
+        help="background noise for --sti: 7 comma-separated octave levels 125 Hz-8 kHz, dB SPL",
+    )
     return parser
+
+
+def _finite_float(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as error:
+        msg = f"not a number: {text!r}"
+        raise argparse.ArgumentTypeError(msg) from error
+    if not math.isfinite(value):
+        msg = f"must be a finite number, got {text!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
+def _band_levels(text: str) -> tuple[float, ...]:
+    values = tuple(_finite_float(part) for part in text.split(","))
+    if len(values) != N_STI_BANDS:
+        msg = f"need {N_STI_BANDS} levels (125 Hz - 8 kHz), got {len(values)}"
+        raise argparse.ArgumentTypeError(msg)
+    return values
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -88,7 +132,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         SystemExit: With code 2 when argparse rejects the arguments (it exits rather than
             returning).
     """
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if not args.sti and (args.speech_dba is not None or args.noise_dbspl is not None):
+        parser.error("--speech-dba and --noise-dbspl need --sti")
     path: Path = args.wav
     try:
         fs_hz, data = wavfile.read(path)
@@ -110,11 +157,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     except DspError as error:
         sys.stderr.write(f"clarivo-analyze: {path}: {error}\n")
         return _EXIT_ERROR
+    sti = _sti(np.ascontiguousarray(ir), float(fs_hz), args) if args.sti else None
     if args.json:
-        sys.stdout.write(json.dumps(_report(path, args.channel, result, notes), indent=2) + "\n")
+        report = _report(path, args.channel, result, notes)
+        if sti is not None:
+            report["sti"] = sti
+        sys.stdout.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
     else:
-        sys.stdout.write(_table(path, args.channel, result, notes))
+        sys.stdout.write(_table(path, args.channel, result, notes, sti))
     return _EXIT_OK
+
+
+def _sti(ir: NDArray[np.float64], fs_hz: float, args: argparse.Namespace) -> dict[str, object]:
+    speech_dba = DEFAULT_SPEECH_DBA if args.speech_dba is None else float(args.speech_dba)
+    noise = None if args.noise_dbspl is None else list(args.noise_dbspl)
+    entry: dict[str, object] = {"speech_dba": speech_dba, "noise_dbspl": noise}
+    try:
+        result = sti_indirect(
+            ir,
+            fs_hz=fs_hz,
+            speech_band_dbspl=male_speech_band_levels_dbspl(speech_dba),
+            noise_band_dbspl=None if noise is None else np.array(noise, dtype=np.float64),
+        )
+    except DspError as error:
+        entry.update(value=None, reason=str(error), mti=None)
+    else:
+        entry.update(value=result.sti, reason=None, mti=[float(v) for v in result.mti])
+    return entry
 
 
 def wav_to_float(data: NDArray[np.generic]) -> NDArray[np.float64]:
@@ -183,7 +252,13 @@ def _report(
     }
 
 
-def _table(path: Path, channel: int, result: RoomAcousticsResult, notes: list[str]) -> str:
+def _table(
+    path: Path,
+    channel: int,
+    result: RoomAcousticsResult,
+    notes: list[str],
+    sti: dict[str, object] | None = None,
+) -> str:
     lines = [
         f"{path.name} · channel {channel} · {result.fs_hz:.0f} Hz · "
         f"onset {result.onset_s * 1_000.0:.2f} ms",
@@ -202,6 +277,14 @@ def _table(path: Path, channel: int, result: RoomAcousticsResult, notes: list[st
         inr = _MISSING if entry.inr_db is None else f"{entry.inr_db:.1f}"
         cells.append(f"{inr:>9}")
         lines.append("".join(cells))
+    if sti is not None:
+        noise = "no noise" if sti["noise_dbspl"] is None else "with the given noise"
+        context = f"(male speech {sti['speech_dba']:g} dBA, {noise})"
+        if isinstance(sti["value"], float):
+            lines.append(f"STI {sti['value']:.2f} {context}")
+        else:
+            lines.append(f"STI {_MISSING} {context}")
+            reasons.append(f"STI: {sti['reason']}")
     if reasons:
         lines.append("Notes:")
         lines.extend(f"  {reason}" for reason in reasons)
