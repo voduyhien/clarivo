@@ -10,10 +10,14 @@ The cut keeps a window just before time 0 as well: the two-channel regularisatio
 zero-phase band-pass around the sweep band, so the IR rings before its main peak, at the lowest
 frequencies for a long time. On the simulated bench of task 1.3, dropping that pre-ringing
 biased the band levels below 500 Hz by up to 0.34 dB. The window is half the distance to the
-2nd harmonic (``L·ln 2`` before time 0), so the harmonics stay outside it. The 2nd harmonic's
-own reverberant tail reaches into the window: ``0.5·L·ln 2`` after its onset it has decayed by
-``60 · 0.5·L·ln 2 / RT60`` dB (about 30 dB for a 5 s full-band sweep at RT60 = 0.5 s), on top of
-the harmonic's own level below the fundamental. Use longer sweeps in reverberant rooms.
+2nd harmonic (``L·ln 2`` before time 0), so the harmonics stay outside it.
+
+The harmonics of a path arrive with the path's delay ``d`` too, so the 2nd harmonic's onset lies
+``L·ln 2 - d`` before time 0 and the margin left to the window is ``0.5·L·ln 2 - d``. Its own
+reverberant tail reaches into the window, decayed by ``60·(0.5·L·ln 2 - d) / RT60`` dB, on top
+of the harmonic's own level below the fundamental: about 18 dB for the 3 s full-band sweep of
+task 2.6 (L5) at RT60 = 0.5 s and d = 0, 9 dB at RT60 = 1 s. Use longer sweeps in reverberant
+rooms.
 
 Re-implemented from the Phase 1 spike (``spike/bench/analysis.py``).
 """
@@ -28,7 +32,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
-from clarivo.dsp.signals import read_only, require_finite_non_empty
+from clarivo.dsp.signals import read_only, require_finite_non_empty, require_valid_sample_rate
 from clarivo.dsp.sweep import ExponentialSweep
 
 # Harmonics up to this order are cut from the end of the circular IR. Above the 20th order a
@@ -56,6 +60,27 @@ class LinearIr:
     samples: NDArray[np.float64]
     time_zero_sample: int
     fs_hz: float
+
+    def __post_init__(self) -> None:
+        if self.samples.ndim != _MAX_NDIM:
+            msg = f"samples must be (n_samples, n_channels), got shape {self.samples.shape}"
+            raise InvalidSignalError(msg)
+        if not np.all(np.isfinite(self.samples)):
+            msg = "samples must be finite"
+            raise InvalidSignalError(msg)
+        require_valid_sample_rate(self.fs_hz)
+        if isinstance(self.time_zero_sample, bool) or not (
+            0 <= self.time_zero_sample <= self.samples.shape[0]
+        ):
+            msg = (
+                f"time_zero_sample must lie in 0..{self.samples.shape[0]}, "
+                f"got {self.time_zero_sample!r}"
+            )
+            raise InvalidParameterError(msg)
+        # A private, read-only copy: records holding it are shared between threads.
+        object.__setattr__(
+            self, "samples", read_only(np.array(self.samples, dtype=np.float64, copy=True))
+        )
 
     def times_s(self) -> NDArray[np.float64]:
         """Time of every sample relative to time 0, in seconds (negative before time 0)."""
@@ -128,7 +153,11 @@ def extract_linear_ir(
         if not (math.isfinite(max_length_s) and max_length_s > 0.0):
             msg = f"max_length_s must be finite and > 0, got {max_length_s!r}"
             raise InvalidParameterError(msg)
-        n_linear = min(n_linear, round(max_length_s * sweep.fs_hz))
+        n_requested = round(max_length_s * sweep.fs_hz)
+        if n_requested < 1:
+            msg = f"max_length_s {max_length_s!r} keeps no sample at {sweep.fs_hz} Hz"
+            raise InvalidParameterError(msg)
+        n_linear = min(n_linear, n_requested)
     n_pre = pre_ringing_length(sweep)
     samples = np.concatenate([ir[n - n_pre :], ir[:n_linear]], axis=0).astype(np.float64)
-    return LinearIr(samples=read_only(samples), time_zero_sample=n_pre, fs_hz=sweep.fs_hz)
+    return LinearIr(samples=samples, time_zero_sample=n_pre, fs_hz=sweep.fs_hz)

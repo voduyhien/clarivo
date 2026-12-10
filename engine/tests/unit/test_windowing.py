@@ -10,10 +10,12 @@ from clarivo.dsp.sweep import ExponentialSweep
 from clarivo.dsp.windowing import (
     HARMONIC_GUARD_ORDER,
     PRE_RINGING_SHARE,
+    LinearIr,
     extract_linear_ir,
     linear_ir_length,
     pre_ringing_length,
 )
+from dsp_signals import bandlimited_pulse
 
 FS_HZ = 48_000.0
 SWEEP = ExponentialSweep(20.0, 20_000.0, 3.0, FS_HZ)
@@ -100,3 +102,58 @@ class TestExtractLinearIr:
     def test_three_dimensional_input_is_refused(self) -> None:
         with pytest.raises(InvalidSignalError):
             extract_linear_ir(np.zeros((N, 1, 1)), SWEEP)
+
+
+class TestPreRingingWindow:
+    def test_the_low_frequency_pre_ringing_is_kept(self) -> None:
+        # A zero-phase pulse band-limited from 20 Hz sits at time 0 and rings for tens of
+        # milliseconds on both sides, as the regularised two-channel IR does. The window keeps
+        # its 25-50 Hz level to 0.0001 dB (measured); a window 50 times shorter (share 0.01)
+        # loses 0.32 dB there, the size of the 0.34 dB bias seen in the spike. 0.01 dB lies
+        # between the two.
+        pulse = bandlimited_pulse(N, 0.0, FS_HZ, (20.0, 20_000.0))
+        linear = extract_linear_ir(pulse, SWEEP)
+        restored = np.zeros(N)
+        restored[: linear.samples.shape[0]] = linear.samples[:, 0]
+        restored = np.roll(restored, -linear.time_zero_sample)
+        freqs = np.fft.rfftfreq(N, 1 / FS_HZ)
+        band = (freqs >= 25.0) & (freqs < 50.0)
+
+        def level_db(x: np.ndarray) -> float:
+            return float(10 * np.log10(np.mean(np.abs(np.fft.rfft(x)[band]) ** 2)))
+
+        assert level_db(restored) == pytest.approx(level_db(pulse), abs=0.01)
+
+
+class TestLinearIrValue:
+    def test_samples_are_copied_and_read_only(self) -> None:
+        data = np.zeros((8, 1))
+        linear = LinearIr(samples=data, time_zero_sample=2, fs_hz=FS_HZ)
+        data[0, 0] = 1.0
+        assert linear.samples[0, 0] == 0.0
+        with pytest.raises(ValueError, match="read-only"):
+            linear.samples[0, 0] = 1.0
+
+    @pytest.mark.parametrize("shape", [(8,), (8, 1, 1)])
+    def test_samples_are_two_dimensional(self, shape: tuple[int, ...]) -> None:
+        with pytest.raises(InvalidSignalError):
+            LinearIr(samples=np.zeros(shape), time_zero_sample=0, fs_hz=FS_HZ)
+
+    def test_samples_are_finite(self) -> None:
+        data = np.zeros((8, 1))
+        data[3, 0] = math.inf
+        with pytest.raises(InvalidSignalError):
+            LinearIr(samples=data, time_zero_sample=0, fs_hz=FS_HZ)
+
+    @pytest.mark.parametrize("zero", [-1, 9])
+    def test_time_zero_lies_in_the_ir(self, zero: int) -> None:
+        with pytest.raises(InvalidParameterError):
+            LinearIr(samples=np.zeros((8, 1)), time_zero_sample=zero, fs_hz=FS_HZ)
+
+    def test_sample_rate_is_positive(self) -> None:
+        with pytest.raises(InvalidParameterError):
+            LinearIr(samples=np.zeros((8, 1)), time_zero_sample=0, fs_hz=0.0)
+
+    def test_a_length_shorter_than_one_sample_is_refused(self) -> None:
+        with pytest.raises(InvalidParameterError):
+            extract_linear_ir(np.zeros(N), SWEEP, max_length_s=1e-6)
