@@ -1,6 +1,6 @@
 # ADR-0018: Gửi lệnh mute E-STOP từ một tiến trình riêng
 
-- Trạng thái: **Đề xuất, chờ anh Hiển duyệt**
+- Trạng thái: Đã chấp nhận (anh Hiển, 2026-12-10)
 - Ngày: 2026-12-10
 - Người quyết định: Hiển
 - Thay thế: phần "E-STOP" của ADR-0016, chỉ ở chỗ lệnh mute Tesira được gửi từ đâu. Thứ tự, điểm mute (ADR-0017) và ngân sách thời gian giữ nguyên.
