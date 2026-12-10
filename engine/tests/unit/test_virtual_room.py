@@ -145,6 +145,47 @@ def test_reverberation_time_matches_eyring(
     assert t30_s == pytest.approx(expected_s, rel=0.10)
 
 
+def _t30_against_eyring(box: BoxRoom, alpha: float, scattering: float) -> tuple[float, float]:
+    expected_s = _eyring_t60_s(box, alpha, 0.0006)
+    config = dataclasses.replace(
+        _config(alpha, ir_length_s=0.8 * expected_s, air=True), scattering=scattering
+    )
+    source = np.array([1.3, 1.1, 1.4])
+    at = np.array([box.width_m - 1.7, box.depth_m - 1.2, 1.2])
+    ir = render_impulse_response(
+        box,
+        Emitter(source, _toward(source, at), OMNI),
+        Receiver(at, _toward(at, source), OMNI),
+        config,
+    )
+    band = octave_bands(450.0, 560.0)[0]
+    filtered = apply_band_filter(ir, design_band_filter(band, fs_hz=FS_HZ), time_reversed=True)
+    onset = int(np.argmax(np.abs(filtered)))
+    edc = schroeder_decay_db(
+        filtered[onset:], truncation_samples=filtered.size - onset, tail_energy=0.0
+    )
+    return decay_time_s(edc, fs_hz=FS_HZ, start_db=-5.0, end_db=-35.0), expected_s
+
+
+LARGE_FLAT = BoxRoom(12.0, 9.0, 4.0)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="not diffuse at scattering 0.3: +6.5 to +15 % above Eyring over 4 seeds (V9)",
+)
+def test_large_flat_absorbing_room_is_not_diffuse_at_default_scattering() -> None:
+    t30_s, expected_s = _t30_against_eyring(LARGE_FLAT, 0.25, 0.3)
+    assert t30_s == pytest.approx(expected_s, rel=0.10)
+
+
+def test_more_scattering_brings_the_large_flat_room_back_to_eyring() -> None:
+    # The evidence that the gap above is the field, not the code: at scattering 0.7 the same
+    # room measures +4 to +6 % (task 2.4 review), and four times more rays changed nothing.
+    t30_s, expected_s = _t30_against_eyring(LARGE_FLAT, 0.25, 0.7)
+    assert t30_s == pytest.approx(expected_s, rel=0.10)
+
+
 def _room_with_talker() -> tuple[Room, TalkerPosition]:
     room = valid_room()
     talker = TalkerPosition(TalkerPositionId(uuid.uuid4()), p(4.0, 1.0), Angle.from_deg(90))
