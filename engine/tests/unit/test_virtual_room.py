@@ -254,6 +254,43 @@ class TestVirtualRoom:
         at_point = np.abs(paths.point_from_talker.samples[0, 0])
         assert int(np.argmax(at_point)) == int(np.argmax(seat))
 
+    def test_the_talker_reference_is_1_m_in_front_on_axis(self) -> None:
+        # R (ADR-0010): the direct sound 1 m on axis is the on-axis free field at 1 m, which is
+        # how every path is normalised (amplitude 1, delay 1 m / c).
+        room, talker = _room_with_talker()
+        paths = VirtualRoom(room, _config()).paths()
+        reference = paths.reference_from_talker
+        assert (reference.row_ids, reference.column_ids) == ((talker.id,), (talker.id,))
+        assert paths.reference_from_output.row_ids == (talker.id,)
+        assert paths.reference_from_output.column_ids == paths.s_by_output.column_ids
+        ir = reference.samples[0, 0]
+        direct = round(FS_HZ / SPEED_OF_SOUND_M_S)
+        # The direct sound is the strongest arrival; reflections from 1.6 m above the floor and
+        # beyond come later and weaker.
+        assert int(np.argmax(np.abs(ir))) == pytest.approx(direct, abs=1)
+        # A fractional delay spreads the unit impulse over neighbouring samples, so sum their
+        # energy over +-3 samples. Measured: 0.990 (0.992 over +-20 samples: the truncated
+        # fractional-delay kernel keeps a little less than all of it); 2 % covers that.
+        energy = float(np.sum(ir[direct - 3 : direct + 4] ** 2))
+        assert energy == pytest.approx(1.0, rel=0.02)
+
+    def test_a_talker_facing_a_wall_within_1_m_has_no_reference(self) -> None:
+        # Its D and M are simulated as usual; only R, whose point is outside the room, is not.
+        room = valid_room()
+        talker = TalkerPosition(TalkerPositionId(uuid.uuid4()), p(4.0, 0.5), Angle.from_deg(-90))
+        room = dataclasses.replace(room, talker_positions=(talker,))
+        paths = VirtualRoom(room, _config()).paths()
+        assert paths.d.column_ids == (talker.id,)
+        assert paths.reference_from_talker.row_ids == ()
+        assert paths.reference_from_output.row_ids == ()
+
+    def test_a_reference_point_too_close_to_a_wall_is_not_moved_but_left_out(self) -> None:
+        # 1 m in front lands 0.05 m from the wall, inside the clearance that would move it.
+        room = valid_room()
+        talker = TalkerPosition(TalkerPositionId(uuid.uuid4()), p(4.0, 1.05), Angle.from_deg(-90))
+        room = dataclasses.replace(room, talker_positions=(talker,))
+        assert VirtualRoom(room, _config()).paths().reference_from_talker.row_ids == ()
+
     def test_adding_measurement_points_leaves_d_m_s_h_unchanged(self) -> None:
         room, _ = _room_with_talker()
         point = MeasurementPoint(

@@ -23,3 +23,7 @@ class DeviceCommandError(PortError):
 
 class ProjectNotFoundError(PortError, KeyError):
     """The repository holds no project with the requested id."""
+
+
+class MeasurementNotFoundError(PortError, KeyError):
+    """No stored measurement has the requested id."""

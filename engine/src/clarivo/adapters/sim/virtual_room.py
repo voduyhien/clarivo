@@ -100,6 +100,8 @@ DEFAULT_LOBE_FLOOR_DB: Final = -15.0
 _BAND_MATCH_RATIO: Final = 1.01
 # A lobe aim shorter than this has no direction.
 _MIN_AIM_LENGTH_M: Final = 1e-3
+# The talker reference R is the talker simulator's direct sound 1 m in front, on axis (ADR-0010).
+TALKER_REFERENCE_DISTANCE_M: Final = 1.0
 _RECTANGLE_CORNERS: Final = 4
 _DISTINCT_COORDINATES: Final = 2
 
@@ -544,6 +546,11 @@ class RoomPaths:
     """Talkers to the M23 at each measurement point (omni)."""
     point_from_output: ImpulseResponses[MeasurementPointId, int]
     """Tesira output channels to the M23 at each measurement point."""
+    reference_from_talker: ImpulseResponses[TalkerPositionId, TalkerPositionId]
+    """Talkers to the M23 at each talker's reference point, 1 m in front on axis (rows); a
+    talker whose point does not fit in the room has no row."""
+    reference_from_output: ImpulseResponses[TalkerPositionId, int]
+    """Tesira output channels to the M23 at each talker's reference point."""
 
 
 def _xyz(point: Point3D) -> NDArray[np.float64]:
@@ -638,6 +645,30 @@ class VirtualRoom:
             for mp in room.measurement_points
         ]
 
+        # R is measured only where its point fits in the room with the usual clearance; a
+        # talker facing a wall within 1 m has no reference (placing the M23 there is refused),
+        # and every other path is simulated as usual.
+        references = []
+        for t in room.talker_positions:
+            facing = Direction3D.from_angles(t.facing, 0.0)
+            at = _xyz(t.mouth_point(floor)) + TALKER_REFERENCE_DISTANCE_M * np.array(
+                [facing.x, facing.y, facing.z]
+            )
+            local = at - box.origin_m
+            if np.all(local >= SURFACE_CLEARANCE_M) and np.all(
+                local <= box.size_m - SURFACE_CLEARANCE_M
+            ):
+                references.append(
+                    (t.id, Receiver(at, Direction3D.from_components(0.0, 0.0, 1.0), OMNI))
+                )
+            else:
+                _LOGGER.warning(
+                    "talker %s: the point 1 m in front is within %s m of a surface or outside "
+                    "the room, so its talker reference is not simulated",
+                    t.name or t.id,
+                    SURFACE_CLEARANCE_M,
+                )
+
         _LOGGER.info(
             "simulating %d talkers, %d output channels, %d seats, %d lobes, %d points",
             len(talkers),
@@ -646,8 +677,9 @@ class VirtualRoom:
             len(lobes),
             len(points),
         )
-        # Measurement points come last so that seats and lobes keep their noise seeds.
-        receivers = [sim.local(receiver) for _, receiver in [*seats, *lobes, *points]]
+        # Measurement points and talker references come last so that seats and lobes keep their
+        # noise seeds.
+        receivers = [sim.local(receiver) for _, receiver in [*seats, *lobes, *points, *references]]
         sources: list[tuple[object, list[Emitter]]] = [(tid, [emitter]) for tid, emitter in talkers]
         sources += outputs
         # Every emitter is traced once for all receivers (seats and lobes), with its own seed;
@@ -701,7 +733,9 @@ class VirtualRoom:
         talker_ids = [tid for tid, _ in talkers]
         zone_ids = [zone.id for zone in room.zones]
         seat_rows, lobe_rows = slice(0, n_seats), slice(n_seats, n_seats + n_lobes)
-        point_rows = slice(n_seats + n_lobes, None)
+        n_points = len(points)
+        point_rows = slice(n_seats + n_lobes, n_seats + n_lobes + n_points)
+        reference_rows = slice(n_seats + n_lobes + n_points, None)
         return RoomPaths(
             d=paths(talker_part[seat_rows], seats, talker_ids),
             m=paths(talker_part[lobe_rows], lobes, talker_ids),
@@ -711,4 +745,6 @@ class VirtualRoom:
             h_by_output=paths(output_part[lobe_rows], lobes, output_numbers),
             point_from_talker=paths(talker_part[point_rows], points, talker_ids),
             point_from_output=paths(output_part[point_rows], points, output_numbers),
+            reference_from_talker=paths(talker_part[reference_rows], references, talker_ids),
+            reference_from_output=paths(output_part[reference_rows], references, output_numbers),
         )

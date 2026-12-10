@@ -305,6 +305,11 @@ class SimAudioIO:
         rows = self._paths.point_from_output.row_ids
         self._mic = ("point", _row(rows, point_id, "measurement point"))
 
+    def place_measurement_mic_at_talker_reference(self, talker_id: TalkerPositionId) -> None:
+        """Put the M23 1 m in front of a talker position, on its axis (talker reference R)."""
+        rows = self._paths.reference_from_talker.row_ids
+        self._mic = ("reference", _row(rows, talker_id, "talker reference"))
+
     def place_talker_simulator(self, talker_id: TalkerPositionId) -> None:
         """Put the talker simulator at a talker position."""
         self._talker = _row(self._paths.m.column_ids, talker_id, "talker position")
@@ -318,6 +323,9 @@ class SimAudioIO:
         kind, row = self._mic
         if kind == "seat":
             outputs, talkers = self._paths.s_by_output.samples, self._paths.d.samples
+        elif kind == "reference":
+            outputs = self._paths.reference_from_output.samples
+            talkers = self._paths.reference_from_talker.samples
         else:
             outputs = self._paths.point_from_output.samples
             talkers = self._paths.point_from_talker.samples
