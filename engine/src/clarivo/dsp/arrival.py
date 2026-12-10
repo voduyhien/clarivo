@@ -68,6 +68,15 @@ _POLARITY_WINDOW_BEFORE_S: Final = 0.000125
 _POLARITY_WINDOW_AFTER_S: Final = 0.001
 
 
+# Direct-sound level: band and window. 500 Hz-4 kHz is where speech intelligibility lives and
+# where a small loudspeaker is well behaved; the window runs from 0.5 ms before the arrival
+# (the zero-phase filter spreads the pulse both ways) to 2 ms after, before the first
+# reflections of a ceiling loudspeaker at a seat (see the polarity window).
+DIRECT_LEVEL_BAND_HZ: Final = (500.0, 4000.0)
+_DIRECT_LEVEL_BEFORE_S: Final = 0.0005
+_DIRECT_LEVEL_AFTER_S: Final = 0.002
+
+
 @dataclass(frozen=True, slots=True)
 class Polarity:
     """Sign of the direct sound.
@@ -209,3 +218,45 @@ def direct_polarity(
     strong, weak = max(positive, negative), min(positive, negative)
     dominance_db = math.inf if weak == 0.0 else 20.0 * math.log10(strong / weak)
     return Polarity(sign=sign, dominance_db=dominance_db)
+
+
+def direct_sound_level_db(
+    ir: NDArray[np.float64],
+    *,
+    fs_hz: float,
+    arrival_s: float,
+    time_zero_sample: int = 0,
+) -> float:
+    """Level of the direct sound: RMS around its arrival, 500 Hz-4 kHz, in dB re 1.
+
+    Line check compares outputs with it (decision L2 of task 2.6): unlike the level of the
+    whole IR, it falls off as 1/r and is not raised by the room's reverberant field.
+
+    Args:
+        ir: Impulse response, 1-D.
+        fs_hz: Sample rate.
+        arrival_s: First arrival relative to time 0, from ``first_arrival_s``.
+        time_zero_sample: Index of time 0 in ``ir``.
+
+    Returns:
+        ``20·log10`` of the RMS from 0.5 ms before to 2 ms after the arrival, after a
+        zero-phase band-pass; ``-inf`` for silence.
+
+    Raises:
+        InvalidSignalError: If the IR is not 1-D or not finite.
+        InvalidParameterError: If the arrival lies outside the IR.
+    """
+    require_finite_1d(ir, "ir")
+    require_valid_sample_rate(fs_hz)
+    centre = time_zero_sample + arrival_s * fs_hz
+    if not (math.isfinite(centre) and 0.0 <= centre < ir.shape[0]):
+        msg = f"arrival_s {arrival_s!r} lies outside the IR"
+        raise InvalidParameterError(msg)
+    sos = sps.butter(
+        _POLARITY_FILTER_ORDER, DIRECT_LEVEL_BAND_HZ, btype="bandpass", fs=fs_hz, output="sos"
+    )
+    filtered = sps.sosfiltfilt(sos, ir)
+    start = max(0, math.floor(centre - _DIRECT_LEVEL_BEFORE_S * fs_hz))
+    stop = min(ir.shape[0], math.ceil(centre + _DIRECT_LEVEL_AFTER_S * fs_hz) + 1)
+    rms = float(np.sqrt(np.mean(filtered[start:stop] ** 2)))
+    return 20.0 * math.log10(rms) if rms > 0.0 else -math.inf
