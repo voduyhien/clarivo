@@ -38,7 +38,7 @@ from clarivo.dsp.errors import (
     ResponseTooShortError,
 )
 from clarivo.dsp.filterbank import apply_band_filter, design_band_filter
-from clarivo.dsp.mtf import MODULATION_FREQS_HZ, mtf_from_ir
+from clarivo.dsp.mtf import mtf_from_ir
 from clarivo.dsp.signals import read_only, require_finite_1d, require_valid_sample_rate
 
 # IEC 60268-16: seven octave bands, 125 Hz to 8 kHz (IEC 61260-1 base-10 centres).
@@ -64,6 +64,8 @@ _MASKING_PIECES: Final = (
 MASKING_ABOVE_100_DB: Final = -10.0
 # IEC 60268-16: the effective SNR is clipped to ±15 dB before the transmission index.
 SNR_CLIP_DB: Final = 15.0
+# Modulation indices are a (band, modulation frequency) array.
+INDEX_ARRAY_NDIM: Final = 2
 # Floating-point rounding allowed when checking that STI lies in [0, 1].
 STI_ROUNDING: Final = 1e-12
 
@@ -129,8 +131,12 @@ def sti_from_mtf(
 ) -> StiResult:
     """STI from the noise-free modulation transfer and the speech and noise band levels.
 
+    Applies noise, auditory masking and the reception threshold (steps 1-4 of the module
+    docstring), then ``sti_from_modulation_indices``.
+
     Args:
-        mtf: Noise-free modulation transfer ``m_{k,f}``, shape ``(7, 14)``, values in ``[0, 1]``.
+        mtf: Noise-free modulation transfer ``m_{k,f}``, shape ``(7, n)`` with ``n`` modulation
+            frequencies (14 for the full method, 2 per band for STIPA), values in ``[0, 1]``.
         speech_band_dbspl: Speech level per band at the listener, dB SPL, shape ``(7,)``.
         noise_band_dbspl: Background noise per band, dB SPL, shape ``(7,)``; ``None`` for none.
 
@@ -142,10 +148,7 @@ def sti_from_mtf(
             outside ``[0, 1]``.
         InconsistentTableError: If the weighting tables give an STI outside ``[0, 1]``.
     """
-    expected = (N_STI_BANDS, len(MODULATION_FREQS_HZ))
-    if mtf.shape != expected or not np.all(np.isfinite(mtf)) or np.any((mtf < 0) | (mtf > 1)):
-        msg = f"mtf must have shape {expected} with values in [0, 1]"
-        raise InvalidSignalError(msg)
+    _require_indices(mtf, "mtf")
     speech = _band_intensities(speech_band_dbspl, "speech_band_dbspl")
     noise = (
         np.zeros(N_STI_BANDS)
@@ -155,13 +158,33 @@ def sti_from_mtf(
     total = speech + noise
     masking = np.zeros(N_STI_BANDS)
     for k in range(1, N_STI_BANDS):
-        level_below_db = 10.0 * math.log10(total[k - 1])
-        masking[k] = total[k - 1] * 10.0 ** (auditory_masking_db(level_below_db) / 10.0)
+        level_below_dbspl = 10.0 * math.log10(total[k - 1])
+        masking[k] = total[k - 1] * 10.0 ** (auditory_masking_db(level_below_dbspl) / 10.0)
     threshold = 10.0 ** (np.array(RECEPTION_THRESHOLD_DBSPL) / 10.0)
     factor = speech / (total + masking + threshold)
-    corrected = mtf * factor[:, np.newaxis]
+    return sti_from_modulation_indices(mtf * factor[:, np.newaxis])
+
+
+def sti_from_modulation_indices(modulation_indices: NDArray[np.float64]) -> StiResult:
+    """STI from modulation indices that already include noise, masking and threshold.
+
+    Steps 5-6 of the module docstring: effective SNR clipped to ±15 dB, transmission index,
+    MTI per band and the alpha/beta weighting. Used directly by STIPA when the band levels are
+    unknown (no level-dependent corrections).
+
+    Args:
+        modulation_indices: Indices ``m'``, shape ``(7, n)``, ``n >= 1``, values in ``[0, 1]``.
+
+    Returns:
+        STI, MTI per band and the indices.
+
+    Raises:
+        InvalidSignalError: If the shape is wrong or a value lies outside ``[0, 1]``.
+        InconsistentTableError: If the weighting tables give an STI outside ``[0, 1]``.
+    """
+    _require_indices(modulation_indices, "modulation_indices")
     with np.errstate(divide="ignore"):
-        snr_db = 10.0 * np.log10(corrected / (1.0 - corrected))
+        snr_db = 10.0 * np.log10(modulation_indices / (1.0 - modulation_indices))
     ti = (np.clip(snr_db, -SNR_CLIP_DB, SNR_CLIP_DB) + SNR_CLIP_DB) / (2.0 * SNR_CLIP_DB)
     mti = np.mean(ti, axis=1)
     sti = float(np.dot(MALE_ALPHA, mti) - np.dot(MALE_BETA, np.sqrt(mti[:-1] * mti[1:])))
@@ -173,7 +196,7 @@ def sti_from_mtf(
     return StiResult(
         sti=min(1.0, max(0.0, sti)),
         mti=read_only(mti),
-        modulation_indices=read_only(corrected),
+        modulation_indices=read_only(np.array(modulation_indices, dtype=np.float64)),
     )
 
 
@@ -226,6 +249,18 @@ def sti_indirect(
     return sti_from_mtf(
         np.array(rows), speech_band_dbspl=speech_band_dbspl, noise_band_dbspl=noise_band_dbspl
     )
+
+
+def _require_indices(values: NDArray[np.float64], what: str) -> None:
+    if (
+        values.ndim != INDEX_ARRAY_NDIM
+        or values.shape[0] != N_STI_BANDS
+        or values.shape[1] == 0
+        or not np.all(np.isfinite(values))
+        or np.any((values < 0.0) | (values > 1.0))
+    ):
+        msg = f"{what} must have shape ({N_STI_BANDS}, n >= 1) with values in [0, 1]"
+        raise InvalidSignalError(msg)
 
 
 def _band_intensities(levels_db: NDArray[np.float64], what: str) -> NDArray[np.float64]:

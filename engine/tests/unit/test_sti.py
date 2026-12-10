@@ -22,6 +22,7 @@ from clarivo.dsp.sti import (
     StiResult,
     auditory_masking_db,
     male_speech_band_levels_dbspl,
+    sti_from_modulation_indices,
     sti_from_mtf,
     sti_indirect,
 )
@@ -150,6 +151,28 @@ class TestStiFromMtf:
         assert result.modulation_indices.shape == (N_BANDS, N_FREQS)
         with pytest.raises(ValueError, match="read-only"):
             result.mti[0] = 0.0
+
+
+class TestModulationIndices:
+    def test_any_number_of_modulation_frequencies_is_accepted(self) -> None:
+        # STIPA uses 2 per band instead of 14 (IEC 60268-16 Annex B, TO VERIFY).
+        m = np.full((N_BANDS, 2), 0.5)
+        result = sti_from_mtf(m, speech_band_dbspl=male_speech_band_levels_dbspl(NORMAL_DBA))
+        assert result.modulation_indices.shape == (N_BANDS, 2)
+
+    def test_indices_alone_give_the_same_sti_as_the_full_calculation(self) -> None:
+        full = sti_from_mtf(
+            _flat_mtf(0.7), speech_band_dbspl=male_speech_band_levels_dbspl(NORMAL_DBA)
+        )
+        assert sti_from_modulation_indices(full.modulation_indices).sti == full.sti
+
+    def test_perfect_indices_give_one(self) -> None:
+        assert sti_from_modulation_indices(np.ones((N_BANDS, 2))).sti == pytest.approx(1.0)
+
+    @pytest.mark.parametrize("shape", [(N_BANDS, 0), (6, 2), (N_BANDS,)])
+    def test_index_shape_is_checked(self, shape: tuple[int, ...]) -> None:
+        with pytest.raises(InvalidSignalError, match="modulation_indices"):
+            sti_from_modulation_indices(np.full(shape, 0.5))
 
 
 class TestStiIndirect:
