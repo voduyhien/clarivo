@@ -20,7 +20,7 @@ trong khi lõi thuần không được phụ thuộc asyncio (CLAUDE.md §2, con
 - **E-STOP**:
   - `SafetyGuard.trip()` an toàn luồng, dùng `threading.Event` (được phép trong `application`).
   - Adapter âm thanh kiểm cờ ở **mỗi block** và phát im lặng.
-  - Đồng thời, một **kết nối TTP riêng cho an toàn** (không qua hàng đợi lệnh thường) gửi mute `CL_Master` (ADR-0017 thêm `CL_MeasMute`).
+  - Đồng thời, một **kết nối TTP riêng cho an toàn** (không qua hàng đợi lệnh thường) gửi mute `CL_Master` (ADR-0017 thêm đường đo; ADR-0019: `CL_MeasMaster`).
   - Ngân sách: kích thích im ≤ 50 ms; lệnh mute Tesira gửi đi ≤ 100 ms kể từ lúc bấm.
 - **Bộ dò hồi tiếp** chạy trên các block thu được, gọi `trip()` khi phát hiện.
 - Lõi thuần (domain, dsp, model, ports, application) không import `asyncio` hay `socketserver` (quyết định C22, ép bằng import-linter).

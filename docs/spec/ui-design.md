@@ -145,7 +145,7 @@ Markup bắt buộc là `<span class="status status--pass"><span class="status__
 
 | Thành phần | Mô tả | Lớp CSS |
 |---|---|---|
-| E-STOP | Nút đỏ đặc 132 × 36 px ở góc trên phải; trên iPad là nút 72 px cao nhất màn hình. Phím **Esc** ở mọi nơi. Bấm: tắt kích thích ≤ 50 ms và gửi lệnh mute `CL_Master` **và** `CL_MeasMute` ≤ 100 ms qua kết nối TTP an toàn riêng (ADR-0016, ADR-0017). Toast chỉ báo điều đã xảy ra: "Kích thích đã tắt lúc …; Tesira xác nhận mute `CL_Master` và `CL_MeasMute`", hoặc "chưa xác nhận" nếu Tesira chưa trả lời. Có nút "Mở lại…" (reset rõ ràng, SafetyGuard 1.0) | `.estop`, `.estop--large` |
+| E-STOP | Nút đỏ đặc 132 × 36 px ở góc trên phải; trên iPad là nút 72 px cao nhất màn hình. Phím **Esc** ở mọi nơi. Bấm: tắt kích thích ≤ 50 ms và gửi lệnh mute `CL_Master` **và** `CL_MeasMaster` ≤ 100 ms qua kết nối TTP an toàn riêng (ADR-0016, ADR-0017, ADR-0019). Toast chỉ báo điều đã xảy ra: "Kích thích đã tắt lúc …; Tesira xác nhận mute `CL_Master` và `CL_MeasMaster`", hoặc "chưa xác nhận" nếu Tesira chưa trả lời. Có nút "Mở lại…" (reset rõ ràng, SafetyGuard 1.0) | `.estop`, `.estop--large` |
 | Trạng thái âm thanh | Chấm + chữ cạnh E-STOP: "Im lặng" (chấm xanh lá) hoặc "Đang phát · Zone 2 · −18 dBFS" (**chấm đỏ, chữ thường**, để chữ đỏ vẫn chỉ có nghĩa "không đạt") | `.audio-state` |
 | Hộp thoại "Sắp phát âm thanh" | Tín hiệu, đường ra, mức đỉnh (kèm trần SafetyGuard), thời gian; nút "Phát" có biểu tượng loa | `.dialog` |
 | Nút | Chính (nhấn), thường, nhẹ; nút phát âm có biểu tượng 🔊; nút bị khoá mờ đi và tooltip nói lý do | `.btn`, `--primary`, `--ghost`, `--sound` |

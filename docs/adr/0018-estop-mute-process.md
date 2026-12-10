@@ -26,7 +26,7 @@ Như vậy ngân sách an toàn phụ thuộc vào việc máy rảnh hay bận.
 ## Quyết định
 
 1. **Tiến trình an toàn riêng.** Một tiến trình hệ điều hành riêng (gọi là *safety process*) giữ kết nối TTP an toàn (ADR-0016)
-   và là nơi **duy nhất** gửi hai lệnh mute E-STOP, theo thứ tự của ADR-0017: `CL_Master` rồi `CL_MeasMute`.
+   và là nơi **duy nhất** gửi hai lệnh mute E-STOP, theo thứ tự của ADR-0017: `CL_Master` rồi `CL_MeasMaster` (ADR-0019 thay `CL_MeasMute` bằng `CL_MeasMaster`).
    Tiến trình này không làm gì khác, nên không phải tranh GIL với phần đo, phân tích hay API.
 2. **Báo E-STOP sang tiến trình an toàn ngay trong `trip()`.** `SafetyGuard.trip()` ghi một byte vào một đường ống (pipe)
    tới tiến trình an toàn, ngay trong luồng đang gọi `trip()`. Không cần đánh thức luồng nào khác.
