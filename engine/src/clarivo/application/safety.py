@@ -263,7 +263,8 @@ class SafetyGuard:
         self._lock = threading.RLock()
         self._trip_reason: str | None = None
         self._applied_dbfs = dict.fromkeys(OutputPath, SILENCE_FLOOR_DBFS)
-        self._trip_count = 0
+        # Incremented by every reset: one trip episode per reset cycle (see current_trip_episode).
+        self._episode = 0
 
     @property
     def ceilings(self) -> OutputCeilings:
@@ -286,17 +287,21 @@ class SafetyGuard:
     def trip(self, reason: str) -> None:
         """Trip the E-STOP. Thread-safe and idempotent; the first reason is kept.
 
+        Ordering guarantee: a trip always wins over a reset that runs at the same time. The flag
+        is set first, without the lock, so silencing never waits; it is set again under the
+        lock, so a reset that cleared it in between cannot cancel this trip.
+
         Args:
             reason: Why the stop was triggered (operator, feedback detector, lost connection).
         """
-        # The flag comes first and without the lock, so silencing never waits for anything.
         self._tripped.set()
         self._armed.clear()
         with self._lock:
-            first = self._trip_reason is None and self._tripped.is_set()
+            self._tripped.set()
+            self._armed.clear()
+            first = self._trip_reason is None
             if first:
                 self._trip_reason = reason
-                self._trip_count += 1
             kept = self._trip_reason
             self._applied_dbfs = dict.fromkeys(OutputPath, SILENCE_FLOOR_DBFS)
         if first:
@@ -304,15 +309,16 @@ class SafetyGuard:
         else:
             _LOGGER.warning("E-STOP trip while already tripped (%s): %s", kept, reason)
 
-    @property
-    def trip_count(self) -> int:
-        """Number of trips since creation, counting repeated trips before a reset once.
+    def current_trip_episode(self) -> int | None:
+        """The episode of the current trip, or None if not tripped.
 
-        Lets a watcher tell a new trip from the one it already handled. May lag
-        ``is_tripped()`` for a moment, because the flag is set first.
+        An episode runs from one reset to the next, so trips repeated before a reset share
+        one. Read under the lock together with the flag, so a watcher that compares it with
+        the episode it handled never mistakes an old trip for a new one, nor waits for a
+        counter to catch up with the flag.
         """
         with self._lock:
-            return self._trip_count
+            return self._episode if self._tripped.is_set() else None
 
     def wait_until_tripped(self, timeout_s: float) -> bool:
         """Block until the E-STOP trips or ``timeout_s`` passes; return ``is_tripped()``.
@@ -332,6 +338,7 @@ class SafetyGuard:
             was_tripped = self._tripped.is_set()
             reason = self._trip_reason
             self._trip_reason = None
+            self._episode += 1
             self._tripped.clear()
             self._armed.set()
         if was_tripped:
@@ -423,6 +430,9 @@ class SafetyGuard:
         if level_dbfs > SILENCE_FLOOR_DBFS:
             self.authorise_level(path, level_dbfs)
         with self._lock:
+            # A trip between the check above and here has returned every path to silence.
+            if level_dbfs > SILENCE_FLOOR_DBFS and self._tripped.is_set():
+                self._require_not_tripped()
             self._applied_dbfs[path] = level_dbfs
 
     def plan_change_to(self, path: OutputPath, target_dbfs: float) -> tuple[float, ...]:

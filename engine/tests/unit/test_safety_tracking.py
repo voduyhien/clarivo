@@ -105,11 +105,73 @@ class TestWaitUntilReset:
         timer.join()
 
 
-def test_trip_count_counts_each_trip_once() -> None:
-    guard = SafetyGuard()
-    guard.trip("a")
-    guard.trip("b")
-    assert guard.trip_count == 1
-    guard.reset()
-    guard.trip("c")
-    assert guard.trip_count == 2
+class TestTripEpisode:
+    def test_none_while_not_tripped(self) -> None:
+        assert SafetyGuard().current_trip_episode() is None
+
+    def test_one_episode_per_reset_cycle(self) -> None:
+        guard = SafetyGuard()
+        guard.trip("a")
+        first = guard.current_trip_episode()
+        guard.trip("b")
+        assert guard.current_trip_episode() == first
+        guard.reset()
+        assert guard.current_trip_episode() is None
+        guard.trip("c")
+        second = guard.current_trip_episode()
+        assert first is not None and second is not None and second != first
+
+
+class TestTripRacingReset:
+    """Review of task 2.3, B1: a trip that races a reset must win, with consistent flags."""
+
+    def test_a_trip_that_starts_during_a_reset_survives_it(self) -> None:
+        guard = SafetyGuard()
+        guard.trip("first")
+        # Hold the lock as a reset in progress would; the trip sets its flag and waits.
+        guard._lock.acquire()
+        tripper = threading.Thread(target=guard.trip, args=("during reset",))
+        tripper.start()
+        while not tripper.is_alive():
+            pass
+        time.sleep(0.05)  # let the trip reach the lock (it cannot pass it)
+        guard.reset()  # re-entrant: runs while this thread holds the lock
+        guard._lock.release()
+        tripper.join(5.0)
+        assert guard.is_tripped()
+        assert not guard.wait_until_reset(0.0)
+        assert guard.trip_reason == "during reset"
+        assert guard.current_trip_episode() is not None
+
+    def test_flags_stay_consistent_under_many_races(self) -> None:
+        guard = SafetyGuard()
+        stop = threading.Event()
+
+        def resetter() -> None:
+            while not stop.is_set():
+                guard.reset()
+
+        thread = threading.Thread(target=resetter)
+        thread.start()
+        try:
+            for _ in range(2_000):
+                guard.trip("race")
+        finally:
+            stop.set()
+            thread.join()
+        # Quiet now: the two flags must agree whichever call came last.
+        assert guard.is_tripped() != guard.wait_until_reset(0.0)
+
+
+def test_a_trip_between_the_check_and_the_write_keeps_the_path_silent() -> None:
+    # Review D7: authorise_level passed, then a trip came before the level was written.
+    class TripAfterCheck(SafetyGuard):
+        def authorise_level(self, path: OutputPath, level_dbfs: float) -> float:
+            result = super().authorise_level(path, level_dbfs)
+            self.trip("between check and write")
+            return result
+
+    guard = TripAfterCheck()
+    with pytest.raises(EmergencyStopActiveError):
+        guard.record_applied(OutputPath.ZONE_STIMULUS, -30.0)
+    assert guard.applied_dbfs(OutputPath.ZONE_STIMULUS) == SILENCE_FLOOR_DBFS
