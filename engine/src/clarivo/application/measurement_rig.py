@@ -10,7 +10,9 @@
 
 On the way out it mutes ``CL_MeasMute``, ends measurement mode and restores the snapshot. An
 error or a cancel goes through ``SafeMeasurementSession`` instead: trip (not for a cancel) and
-the safe preset; measurement mode is ended on a best-effort basis and a failure there is logged.
+the safe preset. Measurement mode is ended on every array on every path, even if one fails
+(the first failure is raised on a normal exit, logged otherwise). A trip during the block with
+no exception is treated as an error: the safe preset, not the snapshot, is recalled.
 
 ``CL_MeasMute`` is handled as one channel (channel 1): the template does not yet say how many
 channels it has (question L12 of task 2.6); the Tesira adapter of task 2.5 gangs them.
@@ -89,9 +91,7 @@ def measuring(
     Raises:
         EmergencyStopActiveError: If the guard is tripped; nothing is changed.
     """
-    if rig.guard.is_tripped():
-        msg = f"E-STOP is tripped ({rig.guard.trip_reason}); reset it before measuring"
-        raise EmergencyStopActiveError(msg)
+    require_not_tripped(rig.guard)
     with SafeMeasurementSession(rig.guard, rig.dsp):
         rig.dsp.set_mute(MASTER, FIRST_CHANNEL, muted=True)
         snapshot = rig.dsp.take_snapshot()
@@ -107,18 +107,35 @@ def measuring(
                     cancel=cancel,
                 )
             yield
-        except BaseException:
-            _end_measurement_mode_quietly(rig.mic_arrays)
-            raise
-        rig.dsp.set_mute(MEASUREMENT_MUTE, FIRST_CHANNEL, muted=True)
-        for array in rig.mic_arrays:
-            array.set_measurement_mode(enabled=False)
+            # A trip without an exception (E-STOP pressed during the last step) is an error too:
+            # the session recalls the safe preset instead of restoring the snapshot.
+            require_not_tripped(rig.guard)
+            rig.dsp.set_mute(MEASUREMENT_MUTE, FIRST_CHANNEL, muted=True)
+        finally:
+            ended = _end_measurement_mode(rig.mic_arrays)
+        if ended is not None:
+            raise ended
         rig.dsp.restore_snapshot(snapshot)
 
 
-def _end_measurement_mode_quietly(arrays: tuple[MicArrayController, ...]) -> None:
+def require_not_tripped(guard: SafetyGuard) -> None:
+    """Refuse to start or finish a measurement while the E-STOP is tripped.
+
+    Raises:
+        EmergencyStopActiveError: If the guard is tripped.
+    """
+    if guard.is_tripped():
+        msg = f"E-STOP is tripped ({guard.trip_reason}); reset it before measuring"
+        raise EmergencyStopActiveError(msg)
+
+
+def _end_measurement_mode(arrays: tuple[MicArrayController, ...]) -> Exception | None:
+    """Try every array, even after one fails; return the first failure, others are logged."""
+    first: Exception | None = None
     for array in arrays:
         try:
             array.set_measurement_mode(enabled=False)
-        except Exception:  # reason: the original error is re-raised; this one is only logged
+        except Exception as error:  # reason: every array must be tried; the first is raised
             _LOGGER.exception("could not end measurement mode on an MXA920")
+            first = first or error
+    return first

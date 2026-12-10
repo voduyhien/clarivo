@@ -41,8 +41,11 @@ pytestmark = pytest.mark.slow
 FS_HZ = 48_000.0
 # Bench latency after the PC for the E-STOP budget: Dante receive + Tesira, a Phase 1 figure.
 EXTRA_LATENCY_S = 0.005
-# The M23 at the second-row seat nearest the middle hears every loudspeaker.
-MIC_SEAT_INDEX = 5
+# The M23 at seat R1C2 (4.5, 2.0): it hears every loudspeaker and sits 2.5 m off the arrays'
+# line y = 4.5 m, so mirror-image loudspeakers arrive at different times (review B1).
+MIC_SEAT_INDEX = 1
+# Seat R2C2 (4.5, 4.5) lies on that line.
+ON_MIRROR_LINE_SEAT_INDEX = 5
 
 
 def _config() -> VirtualRoomConfig:
@@ -62,6 +65,7 @@ def _run(
     wiring: SimWiring = _CORRECT,
     *,
     prepare: Callable[[SimulatedBench], None] | None = None,
+    mic_seat: int = MIC_SEAT_INDEX,
 ) -> tuple[tuple[OutputCheck, ...], SimulatedBench, InMemoryMeasurementStore, SimOperator]:
     bench = build_simulated_bench(
         room, _config(), common_latency_ms=5.0, noise=NoiseFloor(-70.0, seed=2), wiring=wiring
@@ -83,7 +87,7 @@ def _run(
         extra_latency_s=EXTRA_LATENCY_S,
         now=lambda: datetime.datetime(2026, 12, 10, tzinfo=datetime.UTC),
     )
-    mic = MicAtSeat(room.seats[MIC_SEAT_INDEX].id)
+    mic = MicAtSeat(room.seats[mic_seat].id)
     checks = RunLineCheck(rig).run(room, mic, cancel=CancelToken(), progress=no_progress)
     return checks, bench, store, operator
 
@@ -174,3 +178,20 @@ def test_every_sweep_is_stored_and_the_bench_is_left_safe() -> None:
     assert operator.placements == [MicAtSeat(room.seats[MIC_SEAT_INDEX].id)]
     assert bench.dsp.gain_db(LevelPoint(LevelRole.MEASUREMENT_MUTE)) is None  # muted again
     assert all(not array.measurement_mode for array in bench.mic_arrays.values())
+
+
+def test_a_mirror_swap_is_found_with_the_m23_off_the_mirror_line() -> None:
+    checks, *_ = _run(classroom(), SimWiring(connections={1: 5, 5: 1}))
+    assert _problems(checks) == {1: ("wrong_loudspeaker",), 5: ("wrong_loudspeaker",)}
+
+
+def test_on_the_mirror_line_mirror_loudspeakers_are_not_called_correct() -> None:
+    # Review B1: before the fix this read as "all as drawn".
+    room = classroom()
+    checks, *_ = _run(room, SimWiring(connections={1: 5, 5: 1}), mic_seat=ON_MIRROR_LINE_SEAT_INDEX)
+    by_output = {c.tesira_output: c for c in checks}
+    for j in (1, 5):
+        wiring = by_output[j].wiring
+        assert wiring is not None
+        assert wiring.verdict is WiringVerdict.UNVERIFIED
+        assert set(wiring.fitting) == {room.speakers[0].id, room.speakers[4].id}

@@ -21,13 +21,14 @@ from clarivo.application.measurement_rig import (
     MEASUREMENT_INPUT,
     MeasurementRig,
     measuring,
+    require_not_tripped,
 )
 from clarivo.domain.room import Room
 from clarivo.dsp.bands import Band, third_octave_bands
 from clarivo.dsp.noise import noise_band_levels_dbfs
 from clarivo.dsp.windowing import LinearIr
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
-from clarivo.ports.errors import InvalidPortValueError
+from clarivo.ports.errors import DeviceConnectionError, InvalidPortValueError
 from clarivo.ports.measurement_store import (
     LobeReceiver,
     MeasurementId,
@@ -41,6 +42,8 @@ from clarivo.ports.placement import MicAtPoint, MicAtSeat
 DEFAULT_NOISE_DURATION_S: Final = 15.0
 # Speech bands that matter for STI and the sweep level (IEC 60268-16:2020 uses 125 Hz-8 kHz).
 NOISE_BANDS: Final = third_octave_bands(100.0, 10_000.0)
+# Progress is reported this often (fraction of the recording), not on every audio block.
+_PROGRESS_STEP: Final = 0.01
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,15 +92,26 @@ class MeasureNoiseFloor:
     ) -> NoiseFloorResult:
         """Place the M23, record every input for the set time, store and analyse it.
 
+        Args:
+            room: The room; its mapped lobes are recorded with the M23.
+            mic: Where the M23 is put.
+            cancel: Stops the recording within one block; nothing is stored.
+            progress: Progress of the recording, in steps of about 1 %.
+
+        Returns:
+            The band levels and the id of the stored recording.
+
         Raises:
             OperationCancelledError: If cancelled (the safe preset is recalled).
-            EmergencyStopActiveError, DeviceConnectionError: See ``measuring``.
+            DeviceConnectionError: If the sound card delivered less than the set time.
+            EmergencyStopActiveError: See ``measuring``.
         """
         rig = self._rig
         lobe_ids = [lobe.id for _, lobe in room.lobes if lobe.id in rig.layout.lobe_inputs]
         channels = (rig.layout.mic_input, *(rig.layout.lobe_inputs[lid] for lid in lobe_ids))
         fs_hz = rig.audio.fs_hz
         wanted = math.ceil(self._duration_s * fs_hz)
+        require_not_tripped(rig.guard)
         rig.operator.request_placement(mic, cancel=cancel)
         with measuring(rig, cancel=cancel, open_stimulus=False):
             meas_in_gain_db = rig.dsp.get_level(MEASUREMENT_INPUT, FIRST_CHANNEL)
@@ -132,10 +146,11 @@ class MeasureNoiseFloor:
     ) -> NDArray[np.float64]:
         blocks: list[NDArray[np.float64]] = []
         got = 0
+        reported = 0.0
         enough = CancelToken()
 
         def on_block(block: NDArray[np.float64]) -> None:
-            nonlocal got
+            nonlocal got, reported
             if cancel.is_cancelled:
                 enough.cancel(cancel.reason or "cancelled")
                 return
@@ -143,10 +158,16 @@ class MeasureNoiseFloor:
                 return
             blocks.append(np.array(block, dtype=np.float64))
             got += block.shape[0]
-            progress(Progress(min(got / wanted, 1.0), "recording background noise"))
+            fraction = min(got / wanted, 1.0)
+            if fraction >= 1.0 or fraction - reported >= _PROGRESS_STEP:
+                reported = fraction
+                progress(Progress(fraction, "recording background noise"))
             if got >= wanted:
                 enough.cancel("noise recorded")
 
         self._rig.audio.monitor(channels, on_block, cancel=enough)
         cancel.raise_if_cancelled()
+        if got < wanted:
+            msg = f"the sound card stopped after {got} of {wanted} noise samples"
+            raise DeviceConnectionError(msg)
         return np.concatenate(blocks)[:wanted]

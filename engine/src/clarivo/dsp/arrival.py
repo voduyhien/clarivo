@@ -73,6 +73,8 @@ _POLARITY_WINDOW_AFTER_S: Final = 0.001
 # (the zero-phase filter spreads the pulse both ways) to 2 ms after, before the first
 # reflections of a ceiling loudspeaker at a seat (see the polarity window).
 DIRECT_LEVEL_BAND_HZ: Final = (500.0, 4000.0)
+# Butterworth order of the level band-pass, applied forwards and backwards (zero phase).
+_DIRECT_LEVEL_FILTER_ORDER: Final = 4
 _DIRECT_LEVEL_BEFORE_S: Final = 0.0005
 _DIRECT_LEVEL_AFTER_S: Final = 0.002
 
@@ -253,7 +255,7 @@ def direct_sound_level_db(
         msg = f"arrival_s {arrival_s!r} lies outside the IR"
         raise InvalidParameterError(msg)
     sos = sps.butter(
-        _POLARITY_FILTER_ORDER, DIRECT_LEVEL_BAND_HZ, btype="bandpass", fs=fs_hz, output="sos"
+        _DIRECT_LEVEL_FILTER_ORDER, DIRECT_LEVEL_BAND_HZ, btype="bandpass", fs=fs_hz, output="sos"
     )
     filtered = sps.sosfiltfilt(sos, ir)
     start = max(0, math.floor(centre - _DIRECT_LEVEL_BEFORE_S * fs_hz))

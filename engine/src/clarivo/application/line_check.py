@@ -23,9 +23,8 @@ reported as not verified rather than wrong (task 2.6 review of PR 1).
 from __future__ import annotations
 
 import logging
-import math
 import uuid
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -34,13 +33,15 @@ from clarivo.application.measurement_rig import (
     MEASUREMENT_INPUT,
     MeasurementRig,
     measuring,
+    require_not_tripped,
 )
 from clarivo.application.sweep_measurement import SweepSettings, measure_sweep
-from clarivo.domain.devices import Lobe, MicArray, MicArrayId, SpeakerId
+from clarivo.domain.devices import Lobe, MicArray, SpeakerId
 from clarivo.domain.geometry import Point3D
 from clarivo.domain.room import Room
 from clarivo.dsp.arrival import direct_polarity, direct_sound_level_db, first_arrival_s
 from clarivo.dsp.errors import InsufficientDynamicRangeError
+from clarivo.dsp.windowing import LinearIr
 from clarivo.model.wiring import (
     LevelFinding,
     PolarityVerdict,
@@ -49,6 +50,8 @@ from clarivo.model.wiring import (
     check_levels,
     check_polarity,
     check_wiring,
+    nearest_lobes,
+    reached_distances_m,
 )
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
 from clarivo.ports.dsp_controller import MeasurementRoute, RouteTarget
@@ -78,7 +81,8 @@ MIN_POLARITY_DOMINANCE_DB: Final = 3.0
 # first arrival even at 145 deg, a real beamformer smears it, by how much is not yet measured.
 MAX_LOBE_ANGLE_DEG: Final = 60.0
 
-_M23: Final = "m23"
+# Receiver key of the M23 next to the arrays' ids.
+M23_RECEIVER: Final = "m23"
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +125,11 @@ class OutputCheck:
             found.append("wiring_unverified")
         if self.polarity is PolarityVerdict.INVERTED:
             found.append("inverted")
-        if self.level is not None and self.level.out_of_tolerance:
+        if self.polarity in {PolarityVerdict.UNVERIFIED, None}:
+            found.append("polarity_unverified")
+        if self.level is None:
+            found.append("level_unverified")
+        elif self.level.out_of_tolerance:
             found.append("level")
         return tuple(found)
 
@@ -182,11 +190,12 @@ class RunLineCheck:
         lobes = [
             (array, lobe) for array, lobe in room.lobes if lobe.id in self._rig.layout.lobe_inputs
         ]
-        receivers: dict[Hashable, Point3D] = {_M23: mic_position}
+        receivers: dict[Hashable, Point3D] = {M23_RECEIVER: mic_position}
         receivers.update({array.id: array.position for array, _ in lobes})
         speakers = {s.id: s.position for s in room.speakers}
         expected = {ch.tesira_output: ch.speaker_ids[0] for ch in single}
 
+        require_not_tripped(self._rig.guard)
         self._rig.operator.request_placement(mic, cancel=cancel)
         heard: dict[int, _Heard] = {}
         with measuring(self._rig, cancel=cancel):
@@ -213,15 +222,15 @@ class RunLineCheck:
         )
         polarity = check_polarity({j: h.signs for j, h in live.items()})
         levels = {j: h.mic_level_db for j, h in live.items() if h.mic_level_db is not None}
-        reached = {
-            j: (
-                w.reached if w.verdict is WiringVerdict.REACHES_OTHER and w.reached else expected[j]
-            )
-            for j, w in wiring.items()
-        }
         level_findings = check_levels(
             levels_db=levels,
-            distances_m={j: speakers[reached[j]].distance_to(mic_position).value_m for j in levels},
+            distances_m=reached_distances_m(
+                expected=expected,
+                wiring=wiring,
+                speakers=speakers,
+                mic=mic_position,
+                outputs=levels,
+            ),
         )
         checks = []
         for channel in channels:
@@ -281,37 +290,13 @@ class RunLineCheck:
         )
         rig.store.add(record)
         # Column 0 is the M23; per array, the lobe aimed closest to the loudspeaker stands for it.
-        columns: dict[Hashable, int] = {_M23: 0}
-        for array_id, column in _nearest_lobes(room, lobes, own_speaker).items():
-            columns[array_id] = column + 1
-        arrivals: dict[Hashable, float] = {}
-        signs: dict[Hashable, int] = {}
-        mic_level: float | None = None
-        ir = result.ir
-        for key, column in columns.items():
-            if result.pnr_db[column] < NO_SIGNAL_PNR_DB:
-                continue
-            samples = ir.samples[:, column]
-            try:
-                arrival = first_arrival_s(
-                    samples,
-                    fs_hz=ir.fs_hz,
-                    noise_window_s=settings.noise_window_s,
-                    time_zero_sample=ir.time_zero_sample,
-                )
-            except InsufficientDynamicRangeError:
-                _LOGGER.info("output %d: no clear first arrival at %s", output, key)
-                continue
-            arrivals[key] = arrival
-            polarity = direct_polarity(
-                samples, fs_hz=ir.fs_hz, arrival_s=arrival, time_zero_sample=ir.time_zero_sample
-            )
-            if polarity.dominance_db >= MIN_POLARITY_DOMINANCE_DB:
-                signs[key] = polarity.sign
-            if key == _M23:
-                mic_level = direct_sound_level_db(
-                    samples, fs_hz=ir.fs_hz, arrival_s=arrival, time_zero_sample=ir.time_zero_sample
-                )
+        aims = [(array.id, array.position, lobe.aim_point_3d(room.floor)) for array, lobe in lobes]
+        columns: dict[Hashable, int] = {M23_RECEIVER: 0}
+        nearest = nearest_lobes(aims, own_speaker, max_angle_deg=MAX_LOBE_ANGLE_DEG)
+        columns.update({array_id: index + 1 for array_id, index in nearest.items()})
+        arrivals, signs, mic_level = read_direct_sounds(
+            result.ir, result.pnr_db, columns, noise_window_s=settings.noise_window_s
+        )
         return _Heard(record, arrivals, signs, mic_level)
 
 
@@ -319,36 +304,53 @@ def _has_signal(heard: _Heard) -> bool:
     return heard.record.pnr_db[0] >= NO_SIGNAL_PNR_DB
 
 
-def _nearest_lobes(
-    room: Room, lobes: list[tuple[MicArray, Lobe]], target: Point3D
-) -> dict[MicArrayId, int]:
-    """Per array, the index in ``lobes`` of the lobe aimed closest to ``target``, if close enough.
+def read_direct_sounds(
+    ir: LinearIr,
+    pnr_db: tuple[float, ...],
+    columns: Mapping[Hashable, int],
+    *,
+    noise_window_s: float,
+) -> tuple[dict[Hashable, float], dict[Hashable, int], float | None]:
+    """First arrival, direct-sound sign and (for the M23) level of the chosen IR columns.
 
-    A lobe aimed away from a loudspeaker smears or rejects its direct sound, and the first
-    arrival may then land on a reflection (task 2.6, review of PR 1). Ceiling loudspeakers sit
-    at an array's horizon while its lobes look down at seats, so no lobe has them in its beam;
-    the lobe aimed closest is used if it is within ``MAX_LOBE_ANGLE_DEG`` (decision L1).
+    A column under ``NO_SIGNAL_PNR_DB`` or without a clear first arrival is left out; a sign
+    is kept only if it dominates by ``MIN_POLARITY_DOMINANCE_DB``.
+
+    Args:
+        ir: The IRs of one sweep.
+        pnr_db: Peak-to-noise ratio of each column.
+        columns: Receiver -> column; the key ``"m23"`` is the M23.
+        noise_window_s: End of the IR taken as noise.
+
+    Returns:
+        Arrivals and signs per receiver, and the M23's direct-sound level (None if unread).
     """
-    best: dict[MicArrayId, tuple[float, int]] = {}
-    for index, (array, lobe) in enumerate(lobes):
-        angle = _angle_deg(array.position, lobe.aim_point_3d(room.floor), target)
-        if angle <= MAX_LOBE_ANGLE_DEG and angle < best.get(array.id, (math.inf, -1))[0]:
-            best[array.id] = (angle, index)
-    return {array_id: index for array_id, (_, index) in best.items()}
-
-
-def _angle_deg(at: Point3D, aim: Point3D, target: Point3D) -> float:
-    """Angle at ``at`` between the directions to ``aim`` and to ``target``."""
-
-    def vector(a: Point3D, b: Point3D) -> tuple[float, float, float]:
-        return (b.x.value_m - a.x.value_m, b.y.value_m - a.y.value_m, b.z.value_m - a.z.value_m)
-
-    u, v = vector(at, aim), vector(at, target)
-    norm = math.hypot(*u) * math.hypot(*v)
-    if norm == 0.0:
-        return math.inf
-    cosine = sum(a * b for a, b in zip(u, v, strict=True)) / norm
-    return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+    arrivals: dict[Hashable, float] = {}
+    signs: dict[Hashable, int] = {}
+    mic_level: float | None = None
+    zero = ir.time_zero_sample
+    for key, column in columns.items():
+        if pnr_db[column] < NO_SIGNAL_PNR_DB:
+            continue
+        samples = ir.samples[:, column]
+        try:
+            arrival = first_arrival_s(
+                samples, fs_hz=ir.fs_hz, noise_window_s=noise_window_s, time_zero_sample=zero
+            )
+        except InsufficientDynamicRangeError:
+            _LOGGER.info("no clear first arrival at %s", key)
+            continue
+        arrivals[key] = arrival
+        polarity = direct_polarity(
+            samples, fs_hz=ir.fs_hz, arrival_s=arrival, time_zero_sample=zero
+        )
+        if polarity.dominance_db >= MIN_POLARITY_DOMINANCE_DB:
+            signs[key] = polarity.sign
+        if key == M23_RECEIVER:
+            mic_level = direct_sound_level_db(
+                samples, fs_hz=ir.fs_hz, arrival_s=arrival, time_zero_sample=zero
+            )
+    return arrivals, signs, mic_level
 
 
 def _mic_position(room: Room, mic: MicAtSeat | MicAtPoint) -> Point3D:
@@ -363,6 +365,3 @@ def _mic_position(room: Room, mic: MicAtSeat | MicAtPoint) -> Point3D:
             return point.mic_point(floor)
     msg = f"{mic!r} is not in room {room.name!r}"
     raise InvalidPortValueError(msg)
-
-
-__all__ = ["NO_SIGNAL_PNR_DB", "OutputCheck", "RunLineCheck"]
