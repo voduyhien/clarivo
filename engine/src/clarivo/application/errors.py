@@ -23,3 +23,15 @@ class EmergencyStopActiveError(SafetyError):
 
 class InvalidDetectorInputError(ApplicationError, ValueError):
     """Feedback detector settings are out of range, or an audio block has the wrong shape."""
+
+
+class InvalidStimulusError(SafetyError, ValueError):
+    """A stimulus is silent, not 1-D, non-finite, or does not fit the device."""
+
+
+class LatencyBudgetError(SafetyError, ValueError):
+    """The audio block plus output latency would exceed the E-STOP budget (ADR-0016)."""
+
+
+class FeedbackMonitorOverrunError(SafetyError):
+    """The feedback detector fell behind the audio, so the loop was not watched."""

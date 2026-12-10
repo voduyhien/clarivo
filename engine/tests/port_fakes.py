@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
+import numpy as np
+from numpy.typing import NDArray
+
 from clarivo.domain.room import Project, ProjectId
-from clarivo.ports.cancellation import CancelToken
+from clarivo.ports.audio import AudioIO, BlockCallback, PlayRecordRequest, Recording, StimulusSource
+from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
 from clarivo.ports.clock import Clock
 from clarivo.ports.dsp_controller import (
     BandFilter,
@@ -34,7 +39,6 @@ class FakeClock:
     def __init__(self, start_s: float = 0.0) -> None:
         self.now_s = start_s
         self.sleeps_s: list[float] = []
-        self.on_sleep: list[object] = []
 
     def monotonic_s(self) -> float:
         return self.now_s
@@ -173,7 +177,106 @@ class InMemoryProjectRepository:
         return tuple(self.projects.values())
 
 
+@dataclass(frozen=True, slots=True)
+class OutputBlock:
+    """One block handed to the fake device: when, and its peak."""
+
+    handed_at_s: float
+    peak: float
+
+
+class FakeAudioIO:
+    """Loopback sound card: every recorded input is the played output.
+
+    With ``realtime`` the blocks are paced at the true block rate on the calling thread, like a
+    device callback, so an E-STOP from another thread is seen at the next block. Each block's
+    hand-out time is logged in ``output_log`` for the timing tests.
+    """
+
+    def __init__(
+        self,
+        *,
+        fs_hz: float = 48_000.0,
+        block_frames: int = 256,
+        output_latency_s: float = 0.005,
+        realtime: bool = False,
+        fail_after_blocks: int | None = None,
+        monitor_blocks: Iterable[NDArray[np.float64]] = (),
+    ) -> None:
+        self._fs_hz = fs_hz
+        self._block_frames = block_frames
+        self._output_latency_s = output_latency_s
+        self.realtime = realtime
+        self.fail_after_blocks = fail_after_blocks
+        self._monitor_blocks: Iterator[NDArray[np.float64]] = iter(monitor_blocks)
+        self.output_log: list[OutputBlock] = []
+        self.requests: list[PlayRecordRequest] = []
+
+    @property
+    def fs_hz(self) -> float:
+        return self._fs_hz
+
+    @property
+    def block_frames(self) -> int:
+        return self._block_frames
+
+    @property
+    def output_latency_s(self) -> float:
+        return self._output_latency_s
+
+    def _pace(self, start_s: float, index: int) -> None:
+        if self.realtime:
+            delay_s = start_s + index * self._block_frames / self._fs_hz - time.monotonic()
+            if delay_s > 0.0:
+                time.sleep(delay_s)
+
+    def play_and_record(
+        self,
+        request: PlayRecordRequest,
+        source: StimulusSource,
+        *,
+        cancel: CancelToken,
+        progress: ProgressCallback,
+    ) -> Recording:
+        self.requests.append(request)
+        tail_blocks = int(np.ceil(request.tail_s * self._fs_hz / self._block_frames))
+        blocks: list[NDArray[np.float64]] = []
+        start_s = time.monotonic()
+        index = 0
+        remaining_tail = tail_blocks
+        while True:
+            cancel.raise_if_cancelled()
+            if self.fail_after_blocks is not None and index >= self.fail_after_blocks:
+                msg = "fake sound card stopped delivering blocks"
+                raise DeviceConnectionError(msg)
+            self._pace(start_s, index)
+            finished_before = source.finished
+            block = source.next_block(self._block_frames)
+            self.output_log.append(OutputBlock(time.monotonic(), float(np.max(np.abs(block)))))
+            blocks.append(block)
+            index += 1
+            if finished_before:
+                if remaining_tail == 0:
+                    break
+                remaining_tail -= 1
+        progress(Progress(1.0, "done"))
+        played = np.concatenate(blocks)
+        samples = np.repeat(played[:, None], len(request.input_channels), axis=1)
+        return Recording(samples=samples, fs_hz=self._fs_hz, input_channels=request.input_channels)
+
+    def monitor(
+        self, channels: tuple[int, ...], on_block: BlockCallback, *, cancel: CancelToken
+    ) -> None:
+        start_s = time.monotonic()
+        for index, block in enumerate(self._monitor_blocks):
+            if cancel.is_cancelled:
+                return
+            self._pace(start_s, index)
+            on_block(block)
+
+
 # mypy checks that each fake conforms to its port.
+_AUDIO: AudioIO = FakeAudioIO()
 _CLOCK: Clock = FakeClock()
 _REAL_CLOCK: Clock = RealClock()
 _DSP: DspController = FakeDsp()
