@@ -14,8 +14,8 @@ path twice, as in hybrid models):
   ``E · L / V`` to the energy-time histogram (``L`` the chord, ``V`` the sphere's volume inside
   the room), which
   for a free field gives the energy density ``1 / d²`` of the image-source normalisation;
-- the histogram is turned into an impulse response by shaping band-filtered Gaussian noise to
-  the energy of each time bin.
+- the histogram is turned into an impulse response by scaling one white Gaussian sequence
+  per band to each bin's energy, filtering it into that band and adding the bands.
 
 Random numbers come from ``numpy.random.default_rng`` seeded per source and receiver, so a
 simulation is reproducible.
@@ -251,13 +251,16 @@ def noise_tail(
     bin_samples = round(HISTOGRAM_BIN_S * fs_hz)
     n_bins = min(histogram.shape[1], math.ceil(n_samples / bin_samples))
     out = np.zeros(n_samples)
+    # One white sequence for every band: the bank's bands sum to one in amplitude, not in
+    # energy, so independent noise per band would lose 17 % of the energy (review B1').
+    white = rng.standard_normal(n_samples)
     for band in range(histogram.shape[0]):
         # White noise of unit energy per sample, scaled per bin to the bin's energy, then
         # filtered into the band: the band keeps its share of the broadband energy, exactly as
         # an image-source impulse does (review B1; Vorländer 2020, §11.3).
         envelope = np.repeat(np.sqrt(histogram[band, :n_bins] / bin_samples), bin_samples)
         envelope = np.pad(envelope, (0, max(0, n_samples - envelope.size)))[:n_samples]
-        noise = rng.standard_normal(n_samples) * envelope
+        noise = white * envelope
         out += np.asarray(band_filter.analysis(noise, band=band), dtype=np.float64).reshape(
             n_samples
         )

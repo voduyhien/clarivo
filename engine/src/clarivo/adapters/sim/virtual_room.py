@@ -614,7 +614,8 @@ class VirtualRoom:
         emitter_index = 0
         for col, (_, emitters) in enumerate(sources):
             for emitter in emitters:
-                responses[:, col] += np.stack(sim.responses(emitter, receivers, emitter_index))
+                if receivers:
+                    responses[:, col] += np.stack(sim.responses(emitter, receivers, emitter_index))
                 emitter_index += 1
         n_talkers, n_seats = len(talkers), len(seats)
         talker_part = responses[:, :n_talkers]

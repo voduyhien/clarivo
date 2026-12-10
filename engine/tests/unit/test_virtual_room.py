@@ -103,13 +103,20 @@ def _eyring_t60_s(box: BoxRoom, alpha: float, air_m_per_m: float) -> float:
     return 24 * math.log(10) * volume / (SPEED_OF_SOUND_M_S * absorption)
 
 
-# Classroom-like boxes and absorption. A flat room with alpha 0.35 measures 7-12 % above Eyring
-# over seeds and positions (task 2.4 decision doc, V9): the field is not diffuse enough there
-# for Eyring's assumption, so that case is recorded for Hiển, not tested with a wider tolerance.
-@pytest.mark.parametrize(
-    "box", [BoxRoom(5.0, 4.0, 3.0), BoxRoom(8.0, 6.0, 3.0), BoxRoom(12.0, 9.0, 4.0)]
-)
-@pytest.mark.parametrize("alpha", [0.15, 0.25])
+# Classroom-like boxes and absorption where Eyring's diffuse-field assumption holds. Large or
+# flat rooms with alpha >= 0.25 measure above Eyring: 12 x 9 x 4 m at alpha 0.25 +6.5 to +15 %
+# over four seeds, alpha 0.35 up to +17 % (task 2.4 decision doc, V9). Those cases are recorded
+# for Hiển, not tested with a wider tolerance.
+EYRING_CASES = [
+    (BoxRoom(5.0, 4.0, 3.0), 0.15),
+    (BoxRoom(5.0, 4.0, 3.0), 0.25),
+    (BoxRoom(8.0, 6.0, 3.0), 0.15),
+    (BoxRoom(8.0, 6.0, 3.0), 0.25),
+    (BoxRoom(12.0, 9.0, 4.0), 0.15),
+]
+
+
+@pytest.mark.parametrize(("box", "alpha"), EYRING_CASES)
 @pytest.mark.parametrize(("center_hz", "air_m_per_m"), [(500.0, 0.0006), (1000.0, 0.001)])
 def test_reverberation_time_matches_eyring(
     box: BoxRoom, alpha: float, center_hz: float, air_m_per_m: float
@@ -209,6 +216,12 @@ class TestEdgeCases:
         assert paths.d.samples.shape[:2] == (0, 0)
         assert paths.m.samples.shape[:2] == (len(room.lobes), 0)
         assert paths.h.samples.shape[:2] == (len(room.lobes), len(room.zones))
+
+    def test_a_room_without_seats_or_arrays_gives_empty_matrices(self) -> None:
+        room = dataclasses.replace(valid_room(), seats=(), mic_arrays=())
+        paths = VirtualRoom(room, _config()).paths()
+        assert paths.s.samples.shape[:2] == (0, len(room.zones))
+        assert paths.h.samples.shape[:2] == (0, len(room.zones))
 
     def test_a_lobe_aimed_at_its_own_array_is_refused(self) -> None:
         room = valid_room()

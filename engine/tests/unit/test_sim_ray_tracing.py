@@ -89,18 +89,18 @@ def test_specular_rays_below_the_order_are_left_to_the_images() -> None:
 
 
 class _UnitBank:
-    """An octave bank stand-in: band b passes a fraction of the energy, summing to one."""
+    """An octave bank stand-in whose bands sum to one in amplitude, as the real bank's do."""
 
-    fractions = (0.25, 0.25, 0.5)
+    weights = (0.25, 0.25, 0.5)
 
     def analysis(self, x: np.ndarray, band: int) -> np.ndarray:
         # Splitting by scaling keeps the test about the energy bookkeeping, not filter design.
-        return np.asarray(x * np.sqrt(self.fractions[band]), dtype=np.float64)
+        return np.asarray(x * self.weights[band], dtype=np.float64)
 
 
 def test_a_flat_histogram_gives_the_energy_it_holds() -> None:
-    # Review B1: every band holds the full energy of its bin; the bands of the bank split it,
-    # so the sum over bands must equal the histogram's energy, not n_bands times it.
+    # Review B1: every band holds the full energy of its bin; the bands of the bank split one
+    # shared noise, so their sum must hold the histogram's energy, not n_bands times it.
     n_bins = 200
     histogram = np.ones((3, n_bins))
     tail = noise_tail(histogram, _UnitBank(), fs_hz=48_000.0, n_samples=n_bins * 48, seed=1)
@@ -117,3 +117,17 @@ def test_receiver_volume_inside_the_room() -> None:
         full - cap, rel=0.01
     )
     assert inside_volume_m3(SOURCE, SIZE) == pytest.approx(full, rel=0.01)
+
+
+def test_a_flat_histogram_through_the_real_octave_bank_keeps_its_energy() -> None:
+    # Review B1': the pyroomacoustics bands sum to one in amplitude; a stand-in bank that sums
+    # to one in energy cannot show a loss from independent noise per band.
+    import pyroomacoustics as pra  # noqa: PLC0415 - optional 'sim' extra
+
+    bank = pra.acoustics.OctaveBandsFactory(base_frequency=125.0, fs=48_000.0, n_fft=512)
+    n_bins = 400
+    histogram = np.ones((bank.n_bands, n_bins))
+    tail = noise_tail(histogram, bank, fs_hz=48_000.0, n_samples=n_bins * 48, seed=2)
+    # 19 200 samples of white noise: the energy estimate spreads by about 1 %; 5 % allows
+    # for the bank's reconstruction error (0.4 %) and the bin edges.
+    assert float(np.sum(tail**2)) == pytest.approx(n_bins, rel=0.05)
