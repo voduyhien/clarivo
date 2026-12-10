@@ -4,7 +4,6 @@ import dataclasses
 import uuid
 
 import pytest
-from room_fixtures import lobe, m, p, speak_seat, speaker, valid_room
 
 from clarivo.domain.channels import ChannelMap, LobeInput, OutputChannel, SpeakerZone, ZoneId
 from clarivo.domain.devices import LobeId, MicArray, MicArrayId
@@ -33,6 +32,7 @@ from clarivo.domain.people import (
 from clarivo.domain.plan import Polygon2D, Pose2D
 from clarivo.domain.room import DesignCounts, Room
 from clarivo.domain.validation import IssueCode, Severity, validate_room
+from room_fixtures import lobe, m, p, speak_seat, speaker, valid_room
 
 
 def _codes(room: Room) -> frozenset[IssueCode]:
