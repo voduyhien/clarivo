@@ -1,0 +1,25 @@
+"""Exceptions raised through the ports (CLAUDE.md §4: domain-specific, never swallowed)."""
+
+
+class PortError(Exception):
+    """Base class for every error raised by a port or its value objects."""
+
+
+class InvalidPortValueError(PortError, ValueError):
+    """A value object crossing a port has an invalid field."""
+
+
+class OperationCancelledError(PortError):
+    """A long operation stopped because its ``CancelToken`` was cancelled."""
+
+
+class DeviceConnectionError(PortError):
+    """A device connection was lost or could not be opened (Tesira, MXA920, DVS)."""
+
+
+class DeviceCommandError(PortError):
+    """A device refused a command or answered with an error."""
+
+
+class ProjectNotFoundError(PortError, KeyError):
+    """The repository holds no project with the requested id."""
