@@ -1,6 +1,5 @@
-"""Physical constants shared by the simulators."""
+"""Physical constants shared by the simulators (one value for the whole engine)."""
 
-from typing import Final
+from clarivo.model.constants import SPEED_OF_SOUND_M_S
 
-# Speed of sound in air at 20 °C (ISO 9613-1:1993 reference conditions): 343.2 m/s, rounded.
-SPEED_OF_SOUND_M_S: Final = 343.0
+__all__ = ["SPEED_OF_SOUND_M_S"]

@@ -44,7 +44,13 @@ from clarivo.domain.devices import LobeId
 from clarivo.domain.people import MeasurementPointId, SeatId, TalkerPositionId
 from clarivo.domain.room import Room
 from clarivo.model.dsp_matrix import DspMatrixSettings
-from clarivo.ports.audio import BlockCallback, PlayRecordRequest, Recording, StimulusSource
+from clarivo.ports.audio import (
+    BlockCallback,
+    DvsLayout,
+    PlayRecordRequest,
+    Recording,
+    StimulusSource,
+)
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
 from clarivo.ports.dsp_controller import LevelPoint, LevelRole, MeasurementRoute, RouteTarget
 from clarivo.ports.errors import InvalidPortValueError
@@ -57,7 +63,6 @@ FULL_SCALE: Final = 1.0
 _AMPLITUDE_DB_FACTOR: Final = 20.0
 _POWER_DB_FACTOR: Final = 10.0
 _MS_PER_S: Final = 1_000.0
-_FIRST_LOBE_INPUT: Final = 2
 # Noise is drawn in buffers this long and sliced block by block, so a streamed noise keeps its
 # low frequencies (a 256-sample draw has nothing below fs/256). 2^17 samples = 2.7 s at 48 kHz.
 _NOISE_BUFFER_SAMPLES: Final = 2**17
@@ -147,36 +152,6 @@ class SimWiring:
     def sign(self, output: int) -> float:
         """+1, or -1 for a reversed cable."""
         return -1.0 if output in self.inverted else 1.0
-
-
-@dataclass(frozen=True, slots=True)
-class DvsLayout:
-    """DVS channels (0-based) of the bench (decision S1, a simulator default).
-
-    Attributes:
-        lobe_inputs: DVS input of each lobe.
-        stimulus_output: DVS output carrying the stimulus into Tesira.
-        loopback_input: DVS input of ``CL_LoopbackRef``.
-        mic_input: DVS input of the M23 (``CL_MeasIn``).
-    """
-
-    lobe_inputs: Mapping[LobeId, int]
-    stimulus_output: int = 0
-    loopback_input: int = 0
-    mic_input: int = 1
-
-    def __post_init__(self) -> None:
-        inputs = [self.loopback_input, self.mic_input, *self.lobe_inputs.values()]
-        if min(inputs) < 0 or len(set(inputs)) != len(inputs):
-            msg = f"every DVS input must be >= 0 and carry one signal, got {inputs}"
-            raise InvalidSimulationParameterError(msg)
-        object.__setattr__(self, "lobe_inputs", MappingProxyType(dict(self.lobe_inputs)))
-
-    @classmethod
-    def default_for(cls, room: Room) -> DvsLayout:
-        """Loopback on 0, M23 on 1, then the mapped lobes in channel-map order."""
-        lobes = (entry.lobe_id for entry in room.channel_map.lobe_inputs)
-        return cls({lobe: i for i, lobe in enumerate(lobes, start=_FIRST_LOBE_INPUT)})
 
 
 @dataclass

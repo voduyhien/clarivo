@@ -10,7 +10,6 @@ from numpy.typing import NDArray
 
 from clarivo.adapters.sim.errors import InvalidSimulationParameterError
 from clarivo.adapters.sim.sim_audio import (
-    DvsLayout,
     NoiseFloor,
     SimAudioIO,
     SimWiring,
@@ -33,7 +32,7 @@ from clarivo.domain.people import (
 )
 from clarivo.domain.room import Room
 from clarivo.model.dsp_matrix import lobe_to_zone
-from clarivo.ports.audio import PlayRecordRequest
+from clarivo.ports.audio import DvsLayout, PlayRecordRequest
 from clarivo.ports.cancellation import CancelToken, no_progress
 from clarivo.ports.dsp_controller import (
     CrosspointSetting,
