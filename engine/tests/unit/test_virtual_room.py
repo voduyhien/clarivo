@@ -6,7 +6,6 @@ import uuid
 
 import numpy as np
 import pytest
-from room_fixtures import m, p, valid_room
 
 from clarivo.adapters.sim.constants import SPEED_OF_SOUND_M_S
 from clarivo.adapters.sim.directivity import CARDIOID, OMNI, GaussianBeam
@@ -23,12 +22,18 @@ from clarivo.adapters.sim.virtual_room import (
     render_impulse_response,
 )
 from clarivo.domain.geometry import Angle, Direction3D, Point3D
-from clarivo.domain.people import TalkerPosition, TalkerPositionId
+from clarivo.domain.people import (
+    MeasurementPoint,
+    MeasurementPointId,
+    TalkerPosition,
+    TalkerPositionId,
+)
 from clarivo.domain.plan import Polygon2D
 from clarivo.domain.room import Room
 from clarivo.dsp.bands import octave_bands
 from clarivo.dsp.decay import decay_time_s, schroeder_decay_db
 from clarivo.dsp.filterbank import apply_band_filter, design_band_filter
+from room_fixtures import m, p, valid_room
 
 FS_HZ = 48_000.0
 # A delay of exactly 700 samples: the direct sound lands on a sample, so its peak is its amplitude.
@@ -218,6 +223,48 @@ class TestVirtualRoom:
         )
         alone = VirtualRoom(only_one, _config()).paths().s.samples
         assert np.allclose(whole[:, 0, :], alone[:, 0, :])
+
+    def test_output_channels_sum_to_their_zone(self) -> None:
+        # S and H by Tesira output channel (line check, CL_SpkLevel_<j>) add up to the zone.
+        room, _ = _room_with_talker()
+        paths = VirtualRoom(room, _config()).paths()
+        outputs = tuple(ch.tesira_output for z in room.zones for ch in z.output_channels)
+        assert paths.s_by_output.column_ids == outputs
+        assert paths.h_by_output.column_ids == outputs
+        assert paths.h_by_output.row_ids == paths.h.row_ids
+        for k, zone in enumerate(room.zones):
+            cols = [outputs.index(ch.tesira_output) for ch in zone.output_channels]
+            for whole, by_output in ((paths.s, paths.s_by_output), (paths.h, paths.h_by_output)):
+                summed = by_output.samples[:, cols, :].sum(axis=1)
+                assert np.allclose(summed, whole.samples[:, k, :], atol=1e-12)
+
+    def test_measurement_points_hear_talkers_and_outputs(self) -> None:
+        room, talker = _room_with_talker()
+        point = MeasurementPoint(
+            MeasurementPointId(uuid.UUID(int=77)), "P1", room.seats[0].position
+        )
+        room = dataclasses.replace(room, measurement_points=(point,))
+        paths = VirtualRoom(room, _config()).paths()
+        assert paths.point_from_talker.row_ids == (point.id,)
+        assert paths.point_from_talker.column_ids == (talker.id,)
+        assert paths.point_from_output.row_ids == (point.id,)
+        assert paths.point_from_output.column_ids == paths.s_by_output.column_ids
+        # Same place and height as the seat's ear: the same direct sound.
+        seat = np.abs(paths.d.samples[0, 0])
+        at_point = np.abs(paths.point_from_talker.samples[0, 0])
+        assert int(np.argmax(at_point)) == int(np.argmax(seat))
+
+    def test_adding_measurement_points_leaves_d_m_s_h_unchanged(self) -> None:
+        room, _ = _room_with_talker()
+        point = MeasurementPoint(
+            MeasurementPointId(uuid.UUID(int=78)), "P1", room.seats[0].position
+        )
+        before = VirtualRoom(room, _config()).paths()
+        after = VirtualRoom(
+            dataclasses.replace(room, measurement_points=(point,)), _config()
+        ).paths()
+        for name in ("d", "m", "s", "h"):
+            assert np.array_equal(getattr(before, name).samples, getattr(after, name).samples)
 
     def test_is_deterministic(self) -> None:
         room, _ = _room_with_talker()

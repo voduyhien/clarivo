@@ -58,7 +58,7 @@ from clarivo.adapters.sim.ray_tracing import (
 from clarivo.domain.channels import ZoneId
 from clarivo.domain.devices import LobeId
 from clarivo.domain.geometry import Direction3D, Point3D
-from clarivo.domain.people import SeatId, TalkerPositionId
+from clarivo.domain.people import MeasurementPointId, SeatId, TalkerPositionId
 from clarivo.domain.room import Room
 from clarivo.model.transfer_matrix import TransferMatrix
 
@@ -530,12 +530,20 @@ class ImpulseResponses[RowId: Hashable, ColumnId: Hashable]:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class RoomPaths:
-    """The four measured paths of ADR-0010, simulated."""
+    """The four measured paths of ADR-0010, simulated, and the parts a bench simulator needs."""
 
     d: ImpulseResponses[SeatId, TalkerPositionId]
     m: ImpulseResponses[LobeId, TalkerPositionId]
     s: ImpulseResponses[SeatId, ZoneId]
     h: ImpulseResponses[LobeId, ZoneId]
+    s_by_output: ImpulseResponses[SeatId, int]
+    """S by Tesira output channel (columns: output numbers); a zone is the sum of its own."""
+    h_by_output: ImpulseResponses[LobeId, int]
+    """H by Tesira output channel."""
+    point_from_talker: ImpulseResponses[MeasurementPointId, TalkerPositionId]
+    """Talkers to the M23 at each measurement point (omni)."""
+    point_from_output: ImpulseResponses[MeasurementPointId, int]
+    """Tesira output channels to the M23 at each measurement point."""
 
 
 def _xyz(point: Point3D) -> NDArray[np.float64]:
@@ -579,16 +587,16 @@ class VirtualRoom:
             for t in room.talker_positions
         ]
         by_id = {s.id: s for s in room.speakers}
-        zones = [
+        outputs = [
             (
-                zone.id,
+                channel.tesira_output,
                 [
                     Emitter(_xyz(by_id[sid].position), by_id[sid].aim, config.speaker_pattern)
-                    for channel in zone.output_channels
                     for sid in channel.speaker_ids
                 ],
             )
             for zone in room.zones
+            for channel in zone.output_channels
         ]
         seats = [
             (
@@ -620,15 +628,28 @@ class VirtualRoom:
                 )
             )
 
+        points = [
+            (
+                mp.id,
+                Receiver(
+                    _xyz(mp.mic_point(floor)), Direction3D.from_components(0.0, 0.0, 1.0), OMNI
+                ),
+            )
+            for mp in room.measurement_points
+        ]
+
         _LOGGER.info(
-            "simulating %d talkers, %d zones, %d seats, %d lobes",
+            "simulating %d talkers, %d output channels, %d seats, %d lobes, %d points",
             len(talkers),
-            len(zones),
+            len(outputs),
             len(seats),
             len(lobes),
+            len(points),
         )
-        receivers = [sim.local(receiver) for _, receiver in [*seats, *lobes]]
-        sources = [(tid, [emitter]) for tid, emitter in talkers] + zones
+        # Measurement points come last so that seats and lobes keep their noise seeds.
+        receivers = [sim.local(receiver) for _, receiver in [*seats, *lobes, *points]]
+        sources: list[tuple[object, list[Emitter]]] = [(tid, [emitter]) for tid, emitter in talkers]
+        sources += outputs
         # Every emitter is traced once for all receivers (seats and lobes), with its own seed;
         # a receiver's noise is seeded by its place in that one list, so no two are alike.
         responses = np.zeros((len(receivers), len(sources), config.ir_samples))
@@ -638,9 +659,9 @@ class VirtualRoom:
                 if receivers:
                     responses[:, col] += np.stack(sim.responses(emitter, receivers, emitter_index))
                 emitter_index += 1
-        n_talkers, n_seats = len(talkers), len(seats)
+        n_talkers, n_seats, n_lobes = len(talkers), len(seats), len(lobes)
         talker_part = responses[:, :n_talkers]
-        zone_part = responses[:, n_talkers:]
+        output_part = responses[:, n_talkers:]
         if config.speaker_band_hz is not None:
             sos = scipy.signal.butter(
                 SPEAKER_BAND_ORDER,
@@ -649,7 +670,23 @@ class VirtualRoom:
                 fs=config.fs_hz,
                 output="sos",
             )
-            zone_part = np.asarray(scipy.signal.sosfilt(sos, zone_part, axis=-1), dtype=np.float64)
+            output_part = np.asarray(
+                scipy.signal.sosfilt(sos, output_part, axis=-1), dtype=np.float64
+            )
+        output_numbers = [number for number, _ in outputs]
+        zone_part = (
+            np.stack(
+                [
+                    output_part[
+                        :, [output_numbers.index(ch.tesira_output) for ch in z.output_channels]
+                    ].sum(axis=1)
+                    for z in room.zones
+                ],
+                axis=1,
+            )
+            if room.zones
+            else np.zeros((len(receivers), 0, config.ir_samples))
+        )
 
         def paths[R: Hashable, C: Hashable](
             block: NDArray[np.float64], rows: list[tuple[R, Receiver]], columns: list[C]
@@ -662,10 +699,16 @@ class VirtualRoom:
             )
 
         talker_ids = [tid for tid, _ in talkers]
-        zone_ids = [zid for zid, _ in zones]
+        zone_ids = [zone.id for zone in room.zones]
+        seat_rows, lobe_rows = slice(0, n_seats), slice(n_seats, n_seats + n_lobes)
+        point_rows = slice(n_seats + n_lobes, None)
         return RoomPaths(
-            d=paths(talker_part[:n_seats], seats, talker_ids),
-            m=paths(talker_part[n_seats:], lobes, talker_ids),
-            s=paths(zone_part[:n_seats], seats, zone_ids),
-            h=paths(zone_part[n_seats:], lobes, zone_ids),
+            d=paths(talker_part[seat_rows], seats, talker_ids),
+            m=paths(talker_part[lobe_rows], lobes, talker_ids),
+            s=paths(zone_part[seat_rows], seats, zone_ids),
+            h=paths(zone_part[lobe_rows], lobes, zone_ids),
+            s_by_output=paths(output_part[seat_rows], seats, output_numbers),
+            h_by_output=paths(output_part[lobe_rows], lobes, output_numbers),
+            point_from_talker=paths(talker_part[point_rows], points, talker_ids),
+            point_from_output=paths(output_part[point_rows], points, output_numbers),
         )
