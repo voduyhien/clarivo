@@ -72,8 +72,9 @@ def _measure(
     bench: SimulatedBench, route: MeasurementRoute, path: OutputPath, inputs: tuple[int, ...]
 ) -> tuple[NDArray[np.float64], NDArray[np.complex128]]:
     layout = DvsLayout.default_for(_room())
-    bench.dsp.set_mute(LevelPoint(LevelRole.MEASUREMENT_MUTE), 1, muted=False)
     bench.dsp.route_measurement(route)
+    channel = bench.dsp.measurement_mute_layout.channel_for(route)
+    bench.dsp.set_mute(LevelPoint(LevelRole.MEASUREMENT_MUTE), channel, muted=False)
     request = PlayRecordRequest(0, (layout.loopback_input, *inputs), FS_HZ, tail_s=IR_S)
     recording = play_guarded(
         bench.audio,

@@ -70,7 +70,6 @@ _NOISE_BUFFER_SAMPLES: Final = 2**17
 PINK_LOW_HZ: Final = 20.0
 
 _MASTER = LevelPoint(LevelRole.MASTER)
-_MEAS_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 _TALKER_OUT = LevelPoint(LevelRole.TALKER_OUTPUT)
 _LOOPBACK = LevelPoint(LevelRole.LOOPBACK_REFERENCE)
 _MEAS_IN = LevelPoint(LevelRole.MEASUREMENT_INPUT)
@@ -335,7 +334,7 @@ class SimAudioIO:
     def _drive_block(self, stimulus: NDArray[np.float64], drive: _Drive) -> None:
         dsp, n_out = self._dsp, len(self._outputs)
         route: MeasurementRoute = dsp.route
-        sent = stimulus * _linear(dsp.gain_db(_MEAS_MUTE))
+        sent = stimulus * _linear(dsp.measurement_gain_db())
         outputs = np.zeros((n_out, stimulus.size))
         talker = np.zeros(stimulus.size)
         if route.target is RouteTarget.ZONE and route.index is not None:

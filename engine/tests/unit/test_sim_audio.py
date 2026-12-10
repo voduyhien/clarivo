@@ -125,8 +125,9 @@ def _record(
 
 
 def _open_measurement(dsp: SimDsp, route: MeasurementRoute) -> None:
-    dsp.set_mute(MEAS_MUTE, 1, muted=False)
     dsp.route_measurement(route)
+    channel = dsp.measurement_mute_layout.channel_for(route)
+    dsp.set_mute(MEAS_MUTE, channel, muted=False)
 
 
 # An impulse through the simulator is the room's IR itself; only rounding differs (fftconvolve).

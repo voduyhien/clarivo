@@ -5,17 +5,17 @@
 1. ``CL_Master`` muted first, so nothing of the voice lift runs while measuring and no snapshot
    restore can bring it back unmuted (unmuting it is a separate, ramped step, decision P5);
 2. snapshot of the DSP (decision P9 of task 2.3);
-3. every MXA920 in measurement mode (B19: IntelliMix off on the voice-lift lobes);
-4. ``CL_MeasMute`` unmuted with a ramp (ADR-0017: muted except while measuring).
+3. every MXA920 in measurement mode (B19: IntelliMix off on the voice-lift lobes).
 
-On the way out it mutes ``CL_MeasMute``, ends measurement mode and restores the snapshot. An
+``CL_MeasMute`` stays muted here: each sweep opens only its own channel, with a ramp, and mutes
+it again after (``sweep_measurement``, ADR-0017, decision L12 of task 2.6).
+
+On the way out it ends measurement mode and restores the snapshot (taken with every
+``CL_MeasMute`` channel muted). An
 error or a cancel goes through ``SafeMeasurementSession`` instead: trip (not for a cancel) and
 the safe preset. Measurement mode is ended on every array on every path, even if one fails
 (the first failure is raised on a normal exit, logged otherwise). A trip during the block with
 no exception is treated as an error: the safe preset, not the snapshot, is recalled.
-
-``CL_MeasMute`` is handled as one channel (channel 1): the template does not yet say how many
-channels it has (question L12 of task 2.6); the Tesira adapter of task 2.5 gangs them.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ from clarivo.application.measurement_session import SafeMeasurementSession
 from clarivo.application.ramp import RampExecutor
 from clarivo.application.safety import SafetyGuard
 from clarivo.ports.audio import AudioIO, DvsLayout
-from clarivo.ports.cancellation import CancelToken
 from clarivo.ports.dsp_controller import DspController, LevelPoint, LevelRole
 from clarivo.ports.measurement_store import MeasurementStore
 from clarivo.ports.mic_array import MicArrayController
@@ -42,10 +41,10 @@ _LOGGER = logging.getLogger(__name__)
 MASTER = LevelPoint(LevelRole.MASTER)
 MEASUREMENT_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 MEASUREMENT_INPUT = LevelPoint(LevelRole.MEASUREMENT_INPUT)
-# The level blocks above are addressed on their first channel (question L12).
+# CL_Master and CL_MeasIn are single-channel blocks.
 FIRST_CHANNEL = 1
 # CL_MeasMute is a gate, not a gain: open means 0 dB.
-_MEASUREMENT_MUTE_OPEN_DB = 0.0
+MEASUREMENT_MUTE_OPEN_DB = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,15 +77,11 @@ class MeasurementRig:
 
 
 @contextmanager
-def measuring(
-    rig: MeasurementRig, *, cancel: CancelToken, open_stimulus: bool = True
-) -> Iterator[None]:
+def measuring(rig: MeasurementRig) -> Iterator[None]:
     """Hold the bench in measurement state for the ``with`` block (see the module docstring).
 
     Args:
         rig: The bench.
-        cancel: Stops the ramp of ``CL_MeasMute``.
-        open_stimulus: False to keep ``CL_MeasMute`` muted (a noise recording plays nothing).
 
     Raises:
         EmergencyStopActiveError: If the guard is tripped; nothing is changed.
@@ -98,19 +93,10 @@ def measuring(
         try:
             for array in rig.mic_arrays:
                 array.set_measurement_mode(enabled=True)
-            if open_stimulus:
-                rig.ramp.unmute_ramped(
-                    rig.dsp,
-                    MEASUREMENT_MUTE,
-                    FIRST_CHANNEL,
-                    target_db=_MEASUREMENT_MUTE_OPEN_DB,
-                    cancel=cancel,
-                )
             yield
             # A trip without an exception (E-STOP pressed during the last step) is an error too:
             # the session recalls the safe preset instead of restoring the snapshot.
             require_not_tripped(rig.guard)
-            rig.dsp.set_mute(MEASUREMENT_MUTE, FIRST_CHANNEL, muted=True)
         finally:
             ended = _end_measurement_mode(rig.mic_arrays)
         if ended is not None:

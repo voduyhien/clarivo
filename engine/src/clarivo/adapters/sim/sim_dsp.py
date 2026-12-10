@@ -33,6 +33,7 @@ from clarivo.ports.dsp_controller import (
     EqPoint,
     LevelPoint,
     LevelRole,
+    MeasurementMuteLayout,
     MeasurementRoute,
     PeqBand,
     RouteTarget,
@@ -41,7 +42,8 @@ from clarivo.ports.dsp_controller import (
 from clarivo.ports.errors import DeviceCommandError, DeviceConnectionError
 
 _SINGLE_CHANNEL = 1
-_SAFE_MUTED = (LevelPoint(LevelRole.MASTER), LevelPoint(LevelRole.MEASUREMENT_MUTE))
+_MASTER = LevelPoint(LevelRole.MASTER)
+_MEAS_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 
 
 @dataclass
@@ -84,12 +86,22 @@ class SimDsp:
         )
         self._lobe_by_input = {e.tesira_input: e.lobe_id for e in room.channel_map.lobe_inputs}
         self._n_inputs = max(self._lobe_by_input, default=0)
+        self._meas_mute = MeasurementMuteLayout.for_room(room)
         self._lock = threading.Lock()
-        self._state = _State(muted={(point, _SINGLE_CHANNEL) for point in _SAFE_MUTED})
+        self._state = _State(muted=self._safe_mutes())
         self._snapshots: dict[str, _State] = {}
         self._snapshot_ids = itertools.count(1)
 
     # --- validation, as the device would answer -ERR -------------------------------------
+
+    def _safe_mutes(self) -> set[tuple[LevelPoint, int]]:
+        """``CL_Master`` and every channel of ``CL_MeasMute`` (ADR-0017, L12)."""
+        return {(_MASTER, _SINGLE_CHANNEL)} | self._all_channels(_MEAS_MUTE)
+
+    def _all_channels(self, point: LevelPoint) -> set[tuple[LevelPoint, int]]:
+        if point.role is LevelRole.MEASUREMENT_MUTE:
+            return {(point, ch) for ch in range(1, self._meas_mute.n_channels + 1)}
+        return {(point, _SINGLE_CHANNEL)}
 
     def _check_level(self, point: LevelPoint, channel: int) -> None:
         if point.role is LevelRole.INPUT_GAIN:
@@ -99,6 +111,8 @@ class SimDsp:
             ok = ok and channel == _SINGLE_CHANNEL
         elif point.role is LevelRole.SPEAKER_LEVEL:
             ok = point.index in self._outputs and channel == _SINGLE_CHANNEL
+        elif point.role is LevelRole.MEASUREMENT_MUTE:
+            ok = 1 <= channel <= self._meas_mute.n_channels
         else:
             ok = channel == _SINGLE_CHANNEL
         if not ok:
@@ -212,7 +226,7 @@ class SimDsp:
     def restore_safe_state(self) -> None:
         """Recall the safe preset: ``CL_Master`` and ``CL_MeasMute`` muted."""
         with self._lock:
-            self._state.muted.update((point, _SINGLE_CHANNEL) for point in _SAFE_MUTED)
+            self._state.muted.update(self._safe_mutes())
 
     def take_snapshot(self) -> DspSnapshot:
         """Save the whole state."""
@@ -243,9 +257,22 @@ class SimDsp:
     # --- simulator only -------------------------------------------------------------------
 
     def mute_from_safety_connection(self, point: LevelPoint) -> None:
-        """Mute a single-channel block for ``SimEmergencyMute`` (same lock as every call)."""
+        """Mute every channel of a block for ``SimEmergencyMute`` (same lock as every call)."""
         with self._lock:
-            self._state.muted.add((point, _SINGLE_CHANNEL))
+            self._state.muted.update(self._all_channels(point))
+
+    @property
+    def measurement_mute_layout(self) -> MeasurementMuteLayout:
+        """The channels of ``CL_MeasMute`` in this project (L12)."""
+        return self._meas_mute
+
+    def measurement_gain_db(self) -> float | None:
+        """Level of the ``CL_MeasMute`` channel of the current route; None if muted or unrouted."""
+        with self._lock:
+            route = self._state.route
+        if route.target is RouteTarget.NONE:
+            return None
+        return self.gain_db(_MEAS_MUTE, self._meas_mute.channel_for(route))
 
     @property
     def voice_lift_open(self) -> bool:

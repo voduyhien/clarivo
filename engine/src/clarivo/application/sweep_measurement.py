@@ -11,7 +11,11 @@ from dataclasses import dataclass
 from typing import Final
 
 from clarivo.application.guarded_audio import play_guarded
-from clarivo.application.measurement_rig import MeasurementRig
+from clarivo.application.measurement_rig import (
+    MEASUREMENT_MUTE,
+    MEASUREMENT_MUTE_OPEN_DB,
+    MeasurementRig,
+)
 from clarivo.application.safety import OutputPath
 from clarivo.dsp.quality import ir_peak_to_noise_db
 from clarivo.dsp.sweep import ExponentialSweep, generate_sweep
@@ -19,7 +23,7 @@ from clarivo.dsp.transfer import Regularisation, impulse_response, transfer_func
 from clarivo.dsp.windowing import LinearIr, extract_linear_ir
 from clarivo.ports.audio import PlayRecordRequest
 from clarivo.ports.cancellation import CancelToken, ProgressCallback
-from clarivo.ports.dsp_controller import MeasurementRoute
+from clarivo.ports.dsp_controller import MeasurementMuteLayout, MeasurementRoute
 
 # Proposal L5 of task 2.6: a 3 s sweep over 20 Hz-20 kHz.
 SWEEP_LOW_HZ: Final = 20.0
@@ -87,16 +91,22 @@ def measure_sweep(
     route: MeasurementRoute,
     inputs: tuple[int, ...],
     *,
+    mute_layout: MeasurementMuteLayout,
     cancel: CancelToken,
     progress: ProgressCallback,
 ) -> SweepResult:
-    """Route the stimulus, play one sweep and return each input's linear IR.
+    """Route the stimulus, open its ``CL_MeasMute`` channel, play one sweep, close it again.
+
+    Only the routed channel of ``CL_MeasMute`` is opened, with a ramp (decision P5), and only
+    for this sweep (ADR-0017, L12). On an error the caller's ``measuring`` recalls the safe
+    preset, which mutes every channel.
 
     Args:
         rig: The bench, already in measurement state (``measuring``).
         settings: The sweep.
         route: Where ``CL_MeasRouter`` sends the stimulus.
         inputs: DVS inputs to record (the loopback is added).
+        mute_layout: The channels of ``CL_MeasMute`` in this project.
         cancel: Stops the run.
         progress: Progress of the playback.
 
@@ -104,9 +114,14 @@ def measure_sweep(
         One IR column and one PNR per input, in the order of ``inputs``.
 
     Raises:
-        See ``play_guarded``.
+        InvalidPortValueError: If ``route`` has no ``CL_MeasMute`` channel.
+        See also ``play_guarded``.
     """
+    channel = mute_layout.channel_for(route)
     rig.dsp.route_measurement(route)
+    rig.ramp.unmute_ramped(
+        rig.dsp, MEASUREMENT_MUTE, channel, target_db=MEASUREMENT_MUTE_OPEN_DB, cancel=cancel
+    )
     fs_hz = settings.sweep.fs_hz
     request = PlayRecordRequest(
         rig.layout.stimulus_output, (rig.layout.loopback_input, *inputs), fs_hz, settings.tail_s
@@ -122,6 +137,7 @@ def measure_sweep(
         progress=progress,
         extra_latency_s=rig.extra_latency_s,
     )
+    rig.dsp.set_mute(MEASUREMENT_MUTE, channel, muted=True)
     samples = recording.samples
     tf = transfer_function(samples[:, 1:], samples[:, 0], fs_hz, settings.regularisation)
     linear = extract_linear_ir(

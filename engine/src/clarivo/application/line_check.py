@@ -54,7 +54,7 @@ from clarivo.model.wiring import (
     reached_distances_m,
 )
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
-from clarivo.ports.dsp_controller import MeasurementRoute, RouteTarget
+from clarivo.ports.dsp_controller import MeasurementMuteLayout, MeasurementRoute, RouteTarget
 from clarivo.ports.errors import InvalidPortValueError
 from clarivo.ports.measurement_store import (
     LobeReceiver,
@@ -198,7 +198,7 @@ class RunLineCheck:
         require_not_tripped(self._rig.guard)
         self._rig.operator.request_placement(mic, cancel=cancel)
         heard: dict[int, _Heard] = {}
-        with measuring(self._rig, cancel=cancel):
+        with measuring(self._rig):
             meas_in_gain_db = self._rig.dsp.get_level(MEASUREMENT_INPUT, FIRST_CHANNEL)
             for index, channel in enumerate(single):
                 progress(Progress(index / max(len(single), 1), f"output {channel.tesira_output}"))
@@ -272,6 +272,7 @@ class RunLineCheck:
             settings,
             MeasurementRoute(RouteTarget.OUTPUT, output),
             inputs,
+            mute_layout=MeasurementMuteLayout.for_room(room),
             cancel=cancel,
             progress=lambda _: None,
         )
