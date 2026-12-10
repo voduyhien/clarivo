@@ -1,5 +1,6 @@
 """FeedbackWatch: the detector runs on a worker thread fed from the audio monitor (task 2.3)."""
 
+import threading
 import time
 from collections.abc import Iterator
 
@@ -119,3 +120,103 @@ def test_blocks_after_a_detector_error_are_drained() -> None:
     audio = FakeAudioIO(fs_hz=FS_HZ, monitor_blocks=blocks)
     with pytest.raises(InvalidDetectorInputError):
         _watch(guard).run(audio, (0, 1), cancel=CancelToken())
+
+
+@pytest.mark.parametrize("capacity", [0, -1])
+def test_a_capacity_that_would_unbound_the_queue_is_refused(capacity: int) -> None:
+    # Review B5: queue.Queue(maxsize <= 0) is unbounded and would hide an overrun.
+    with pytest.raises(InvalidDetectorInputError, match="capacity"):
+        _watch(SafetyGuard(), capacity=capacity)
+
+
+@pytest.mark.parametrize(
+    ("fs_hz", "block_frames"), [(48_000.0, 0), (48_000.0, -256), (0.0, 256), (-1.0, 256)]
+)
+def test_queue_capacity_inputs_are_checked(fs_hz: float, block_frames: int) -> None:
+    with pytest.raises(InvalidDetectorInputError):
+        queue_capacity_blocks(fs_hz=fs_hz, block_frames=block_frames)
+
+
+def test_an_overrun_trips_only_once() -> None:
+    trips: list[str] = []
+
+    class CountingGuard(SafetyGuard):
+        def trip(self, reason: str) -> None:
+            trips.append(reason)
+            super().trip(reason)
+
+    guard = CountingGuard()
+
+    class SlowDetector(FeedbackDetector):
+        def feed(self, block: np.ndarray):  # type: ignore[no-untyped-def]
+            time.sleep(0.01)
+            return super().feed(block)
+
+    watch = FeedbackWatch(guard, SlowDetector(guard, fs_hz=FS_HZ, n_channels=1), capacity_blocks=2)
+    audio = FakeAudioIO(fs_hz=FS_HZ, monitor_blocks=simulate_loop([(2.0, -10.0)]))
+    with pytest.raises(FeedbackMonitorOverrunError):
+        watch.run(audio, (0,), cancel=CancelToken())
+    assert trips == ["feedback monitor fell behind the audio"]
+
+
+class _StuckDetector(FeedbackDetector):
+    """Blocks inside feed until released, like a worker that hangs."""
+
+    release = threading.Event()
+    entered = threading.Event()
+
+    def feed(self, block: np.ndarray):  # type: ignore[no-untyped-def]
+        _StuckDetector.entered.set()
+        _StuckDetector.release.wait()
+
+
+class _DeafAudio(FakeAudioIO):
+    """Keeps delivering blocks after the watch asked it to stop, as a slow adapter may."""
+
+    def monitor(self, channels, on_block, *, cancel):  # type: ignore[no-untyped-def]
+        on_block(self._blocks[0])
+        # Deterministic: the worker is inside feed (stuck) before the next blocks arrive.
+        _StuckDetector.entered.wait(5.0)
+        for block in self._blocks[1:]:
+            on_block(block)
+
+    def __init__(self, blocks: list[np.ndarray]) -> None:
+        super().__init__(fs_hz=FS_HZ)
+        self._blocks = blocks
+
+
+def test_a_stuck_worker_ends_monitoring_with_a_trip() -> None:
+    guard = SafetyGuard()
+    _StuckDetector.release.clear()
+    _StuckDetector.entered.clear()
+    watch = FeedbackWatch(
+        guard,
+        _StuckDetector(guard, fs_hz=FS_HZ, n_channels=1),
+        capacity_blocks=1,
+        stop_timeout_s=0.05,
+    )
+    blocks = [np.zeros((512, 1)) for _ in range(5)]
+    try:
+        with pytest.raises(FeedbackMonitorOverrunError, match="stopped taking blocks"):
+            watch.run(_DeafAudio(blocks), (0,), cancel=CancelToken())
+        assert guard.is_tripped()
+    finally:
+        _StuckDetector.release.set()
+
+
+def test_a_worker_that_does_not_end_is_reported() -> None:
+    guard = SafetyGuard()
+    _StuckDetector.release.clear()
+    _StuckDetector.entered.clear()
+    watch = FeedbackWatch(
+        guard,
+        _StuckDetector(guard, fs_hz=FS_HZ, n_channels=1),
+        capacity_blocks=10,
+        stop_timeout_s=0.05,
+    )
+    try:
+        with pytest.raises(FeedbackMonitorOverrunError, match="did not stop"):
+            watch.run(_DeafAudio([np.zeros((512, 1))]), (0,), cancel=CancelToken())
+        assert guard.is_tripped()
+    finally:
+        _StuckDetector.release.set()
