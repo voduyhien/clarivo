@@ -7,12 +7,17 @@ connection, never the normal command queue):
 1. ``mute_voice_lift()``: ``CL_Master``, the voice-lift branch and the G test path;
 2. ``mute_measurement()``: ``CL_MeasMute``, every measurement path.
 
-ADR-0017 fixes this order and the budget: both sent at most 100 ms after the press. A failed
-mute is retried (decision P2 of task 2.3); if one never succeeds the other is still sent, and the
-report says the DSP did not confirm, so the UI can tell the engineer to switch the amplifiers
-off. The audio side is silent anyway from the next block (``guarded_audio``).
+ADR-0017 fixes this order and the budget: both sent at most 100 ms after the press. Both are
+sent once, in that order, before any retry; then only the failed ones are retried (decision P2
+of task 2.3), so a failing first mute never delays the second. The report says whether the DSP
+confirmed both, so the UI can tell the engineer to switch the amplifiers off.
 
-A reset of the guard unmutes nothing: unmuting is a separate, explicit, ramped step (P5).
+Each trip episode (from one reset to the next, ``SafetyGuard.current_trip_episode``) is handled
+once. A trip and a reset that both happen while the watcher is busy sending leave the DSP muted
+anyway: a reset unmutes nothing; unmuting is a separate, explicit, ramped step (P5).
+
+Times are wall-clock (``time.monotonic``) on purpose: the budget is about real time, and the
+``Clock`` port exists for logic that tests drive with a fake clock.
 """
 
 from __future__ import annotations
@@ -36,6 +41,13 @@ MUTE_ATTEMPTS: Final = 3
 MUTE_RETRY_INTERVAL_S: Final = 0.100
 # While idle the thread wakes on the trip itself; this timeout only bounds how fast close() ends.
 _IDLE_TIMEOUT_S: Final = 0.1
+# How long close() waits for the thread; longer than one round of mutes at the port timeout.
+DEFAULT_JOIN_TIMEOUT_S: Final = 1.0
+# Pause after an unexpected error in the loop, so a persistent fault cannot spin a CPU core.
+_ERROR_BACKOFF_S: Final = 0.01
+
+_VOICE_LIFT: Final = "voice_lift"
+_MEASUREMENT: Final = "measurement"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +78,7 @@ ReportListener = Callable[[EstopReport], None]
 
 
 class EmergencyStop:
-    """Watches the guard and mutes the DSP on every trip."""
+    """Watches the guard and mutes the DSP once per trip episode."""
 
     def __init__(
         self,
@@ -74,6 +86,7 @@ class EmergencyStop:
         muter: EmergencyMute,
         *,
         retry_interval_s: float = MUTE_RETRY_INTERVAL_S,
+        join_timeout_s: float = DEFAULT_JOIN_TIMEOUT_S,
         on_report: ReportListener | None = None,
     ) -> None:
         """Create the watcher; ``start()`` runs it.
@@ -81,34 +94,48 @@ class EmergencyStop:
         Args:
             guard: The session's safety guard.
             muter: The safety connection to the DSP.
-            retry_interval_s: Pause between attempts of a failed mute.
+            retry_interval_s: Pause between rounds of retries of failed mutes.
+            join_timeout_s: How long ``close()`` waits for the thread.
             on_report: Called on the watcher thread after each E-STOP; must return quickly.
         """
         self._guard = guard
         self._muter = muter
         self._retry_interval_s = retry_interval_s
+        self._join_timeout_s = join_timeout_s
         self._on_report = on_report
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._handled = 0
+        self._handled_episode: int | None = None
         self._lock = threading.Lock()
         self._report: EstopReport | None = None
         self._report_ready = threading.Event()
 
+    @property
+    def is_alive(self) -> bool:
+        """True while the watcher thread runs; measure only while it does."""
+        return self._thread is not None and self._thread.is_alive()
+
     def start(self) -> None:
         """Start the watcher thread; a second call does nothing."""
-        if self._thread is not None and self._thread.is_alive():
+        if self.is_alive:
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="clarivo-estop", daemon=True)
         self._thread.start()
 
     def close(self) -> None:
-        """Stop the watcher thread and wait for it; a second call does nothing."""
+        """Stop the watcher thread, waiting at most ``join_timeout_s``; repeatable."""
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join()
-            self._thread = None
+        if self._thread is None:
+            return
+        self._thread.join(self._join_timeout_s)
+        if self._thread.is_alive():
+            _LOGGER.error(
+                "E-STOP watcher did not stop within %.2f s: a mute call is stuck in the adapter",
+                self._join_timeout_s,
+            )
+            return
+        self._thread = None
 
     def wait_for_report(self, timeout_s: float) -> EstopReport | None:
         """Wait for the report of the next (or a just finished) E-STOP and consume it.
@@ -124,27 +151,54 @@ class EmergencyStop:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            if not self._guard.wait_until_tripped(_IDLE_TIMEOUT_S):
-                continue
-            count = self._guard.trip_count
-            if count == self._handled:
-                # The trip already handled: sleep until a reset. If the count of a new trip is
-                # not visible yet, the guard is not armed either and this returns at once.
-                self._guard.wait_until_reset(_IDLE_TIMEOUT_S)
-                continue
-            self._handled = count
-            self._publish(self._mute_all())
+            try:
+                self._step()
+            except Exception:
+                # Never let E-STOP die silently for the rest of the session: log and go on.
+                _LOGGER.critical("E-STOP watcher error; still watching", exc_info=True)
+                self._stop.wait(_ERROR_BACKOFF_S)
+
+    def _step(self) -> None:
+        episode = self._guard.current_trip_episode()
+        if episode is None:
+            self._guard.wait_until_tripped(_IDLE_TIMEOUT_S)
+            return
+        if episode == self._handled_episode:
+            # Handled already; trip() clears the armed flag, so this sleeps until a reset.
+            self._guard.wait_until_reset(_IDLE_TIMEOUT_S)
+            return
+        self._handled_episode = episode
+        self._publish(self._mute_all())
 
     def _mute_all(self) -> EstopReport:
         noticed_at_s = time.monotonic()
         errors: list[str] = []
-        voice_lift_at = self._send("CL_Master", self._muter.mute_voice_lift, errors)
-        measurement_at = self._send("CL_MeasMute", self._muter.mute_measurement, errors)
+        mutes: dict[str, Callable[[], None]] = {
+            _VOICE_LIFT: self._muter.mute_voice_lift,
+            _MEASUREMENT: self._muter.mute_measurement,
+        }
+        sent_at: dict[str, float] = {}
+        for attempt in range(1, MUTE_ATTEMPTS + 1):
+            if attempt > 1:
+                self._stop.wait(self._retry_interval_s)
+            for name, mute in mutes.items():
+                if name in sent_at:
+                    continue
+                try:
+                    mute()
+                except Exception as error:
+                    message = f"mute {name}, attempt {attempt}: {error!r}"
+                    _LOGGER.warning("E-STOP %s", message, exc_info=attempt == MUTE_ATTEMPTS)
+                    errors.append(message)
+                else:
+                    sent_at[name] = time.monotonic()
+            if len(sent_at) == len(mutes):
+                break
         report = EstopReport(
             reason=self._guard.trip_reason or "unknown",
             noticed_at_s=noticed_at_s,
-            voice_lift_muted_at_s=voice_lift_at,
-            measurement_muted_at_s=measurement_at,
+            voice_lift_muted_at_s=sent_at.get(_VOICE_LIFT),
+            measurement_muted_at_s=sent_at.get(_MEASUREMENT),
             errors=tuple(errors),
         )
         if not report.confirmed:
@@ -154,20 +208,6 @@ class EmergencyStop:
             )
         return report
 
-    def _send(self, what: str, mute: Callable[[], None], errors: list[str]) -> float | None:
-        for attempt in range(1, MUTE_ATTEMPTS + 1):
-            try:
-                mute()
-            except Exception as error:  # noqa: BLE001 - every failure is logged, reported, retried
-                message = f"mute {what}, attempt {attempt}: {error}"
-                _LOGGER.warning("E-STOP %s", message)
-                errors.append(message)
-                if attempt < MUTE_ATTEMPTS:
-                    self._stop.wait(self._retry_interval_s)
-            else:
-                return time.monotonic()
-        return None
-
     def _publish(self, report: EstopReport) -> None:
         with self._lock:
             self._report = report
@@ -175,5 +215,5 @@ class EmergencyStop:
         if self._on_report is not None:
             try:
                 self._on_report(report)
-            except Exception:
+            except Exception:  # reason: a broken UI listener must not stop the E-STOP watcher
                 _LOGGER.exception("E-STOP report listener failed")

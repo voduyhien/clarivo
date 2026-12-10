@@ -13,6 +13,7 @@ from clarivo.application.estop import (
     EmergencyStop,
     EstopReport,
 )
+from clarivo.ports.emergency import EMERGENCY_MUTE_TIMEOUT_S
 from port_fakes import FakeDsp, FakeMuter
 
 # Generous wait for the background thread in functional tests; timing is checked separately.
@@ -49,13 +50,19 @@ def test_a_trip_mutes_voice_lift_then_measurement(guard: SafetyGuard) -> None:
         assert report.errors == ()
 
 
-def test_a_failed_mute_is_retried(guard: SafetyGuard) -> None:
+def test_both_mutes_go_out_once_in_order_before_any_retry(guard: SafetyGuard) -> None:
+    # Review of task 2.3, B3: the first attempts follow ADR-0017's order; retries come after.
     muter = FakeMuter(failures=2)
     for estop in _started(guard, muter):
         guard.trip("operator")
         report = _wait_report(estop)
         assert report.confirmed
-        assert [name for name, _ in muter.sent] == ["voice_lift", "measurement"]
+        assert [name for name, _ in muter.attempts] == [
+            "voice_lift",
+            "measurement",
+            "voice_lift",
+            "measurement",
+        ]
         assert len(report.errors) == 2
 
 
@@ -63,7 +70,7 @@ def test_a_mute_that_never_succeeds_is_reported_and_the_other_is_still_sent(
     guard: SafetyGuard,
 ) -> None:
     # Voice-lift mute fails on every attempt; the measurement mute must still be sent.
-    muter = FakeMuter(failures=MUTE_ATTEMPTS)
+    muter = FakeMuter(always_fail=frozenset({"voice_lift"}))
     for estop in _started(guard, muter):
         guard.trip("operator")
         report = _wait_report(estop)
@@ -129,17 +136,24 @@ def test_a_trip_before_start_is_handled_at_start(guard: SafetyGuard) -> None:
         assert _wait_report(estop).confirmed
 
 
+def _hold_the_gil(done: threading.Event) -> None:
+    while not done.is_set():
+        sum(range(10_000))
+
+
 def test_both_mutes_are_sent_within_100_ms_of_a_trip() -> None:
     """ADR-0016/0017: both Tesira mutes sent at most 100 ms after the press.
 
-    The fake safety connection answers in 2 ms per command (a LAN round trip), with another
-    thread busy for 0.5 s meanwhile. Measured over 200 trips (task 2.3): the second mute sent
-    5.0-5.2 ms after the press, i.e. the two round trips; with an instant fake, 0.01-0.03 ms.
+    The fake safety connection answers in 2 ms per command (a LAN round trip), while another
+    thread runs pure Python and so holds the GIL (as CPU-bound work would), handing it over only
+    at the interpreter's 5 ms switch interval. Measured over 200 trips (task 2.3): both mutes
+    sent 30.1-30.3 ms after the press with that thread, 5.0-5.4 ms without it.
     The budget itself is the assertion, never widened.
     """
     guard = SafetyGuard()
     muter = FakeMuter(delay_s=0.002)
-    busy = threading.Thread(target=time.sleep, args=(0.5,), daemon=True)
+    done = threading.Event()
+    busy = threading.Thread(target=_hold_the_gil, args=(done,), daemon=True)
     busy.start()
     worst_s = 0.0
     for estop in _started(guard, muter):
@@ -151,6 +165,8 @@ def test_both_mutes_are_sent_within_100_ms_of_a_trip() -> None:
             assert [name for name, _ in muter.sent] == ["voice_lift", "measurement"]
             worst_s = max(worst_s, muter.sent[-1][1] - pressed_at)
             guard.reset()
+    done.set()
+    busy.join()
     assert worst_s <= ESTOP_MUTE_BUDGET_S, f"worst mute time {worst_s * 1e3:.1f} ms"
 
 
@@ -171,3 +187,74 @@ def test_a_failing_listener_does_not_stop_the_watcher(guard: SafetyGuard) -> Non
 def test_no_report_without_a_trip(guard: SafetyGuard) -> None:
     for estop in _started(guard, FakeMuter()):
         assert estop.wait_for_report(0.01) is None
+
+
+def test_the_measurement_mute_is_sent_within_100_ms_when_the_first_always_fails() -> None:
+    # Review of task 2.3, B3: retrying CL_Master first used to delay CL_MeasMute by >= 200 ms.
+    guard = SafetyGuard()
+    muter = FakeMuter(delay_s=0.002, always_fail=frozenset({"voice_lift"}))
+    estop = EmergencyStop(guard, muter)
+    estop.start()
+    try:
+        pressed_at = time.monotonic()
+        guard.trip("operator")
+        report = _wait_report(estop)
+    finally:
+        estop.close()
+    assert not report.confirmed
+    assert report.measurement_muted_at_s is not None
+    assert report.measurement_muted_at_s - pressed_at <= ESTOP_MUTE_BUDGET_S
+
+
+def test_a_trip_during_a_busy_watcher_is_handled_after_it(guard: SafetyGuard) -> None:
+    # Review B2: a reset and a new trip while the watcher is still sending must be handled.
+    muter = FakeMuter(delay_s=0.05)
+    for estop in _started(guard, muter):
+        guard.trip("first")
+        time.sleep(0.01)
+        guard.reset()
+        guard.trip("second")
+        reports = [_wait_report(estop)]
+        while reports[-1].reason != "second":
+            reports.append(_wait_report(estop))
+        assert reports[-1].confirmed
+
+
+def test_close_returns_even_if_a_mute_hangs(guard: SafetyGuard) -> None:
+    # Review B4: an adapter that breaks the bounded-time contract must not hang shutdown.
+    muter = FakeMuter()
+    muter.hang.clear()
+    estop = EmergencyStop(guard, muter, join_timeout_s=0.05)
+    estop.start()
+    guard.trip("operator")
+    time.sleep(0.02)
+    started = time.monotonic()
+    estop.close()
+    assert time.monotonic() - started < 1.0
+    assert estop.is_alive  # still stuck in the adapter, and reported as such
+    muter.hang.set()
+
+
+def test_the_watcher_survives_an_unexpected_error(guard: SafetyGuard) -> None:
+    # Review B4: an error outside the mute calls must not kill E-STOP for the session.
+    class Broken(SafetyGuard):
+        calls = 0
+
+        def current_trip_episode(self) -> int | None:
+            Broken.calls += 1
+            if Broken.calls == 1:
+                msg = "unexpected"
+                raise RuntimeError(msg)
+            return super().current_trip_episode()
+
+    broken = Broken()
+    muter = FakeMuter()
+    for estop in _started(broken, muter):
+        broken.trip("operator")
+        assert _wait_report(estop).confirmed
+        assert estop.is_alive
+
+
+def test_the_port_timeout_is_within_the_budget() -> None:
+    # Two mutes, each bounded, must fit the 100 ms budget.
+    assert 2 * EMERGENCY_MUTE_TIMEOUT_S < ESTOP_MUTE_BUDGET_S
