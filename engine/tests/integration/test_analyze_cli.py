@@ -8,6 +8,7 @@ import pytest
 from scipy.io import wavfile
 
 from clarivo.cli.analyze import main, wav_to_float
+from clarivo.dsp.sti import male_speech_band_levels_dbspl, sti_indirect
 from dsp_signals import exponential_noise_ir
 
 FS_HZ = 48_000
@@ -173,3 +174,81 @@ def test_missing_file_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[
 )
 def test_wav_samples_are_scaled_to_full_scale_one(data: np.ndarray, expected: list[float]) -> None:
     assert wav_to_float(data) == pytest.approx(expected, abs=1e-12)
+
+
+def test_sti_is_the_indirect_sti_of_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ir = _ir()
+    wav = _write(tmp_path / "room.wav", ir.astype(np.float32))
+
+    assert main([str(wav), "--sti", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    expected = sti_indirect(
+        wav_to_float(ir.astype(np.float32)),
+        fs_hz=float(FS_HZ),
+        speech_band_dbspl=male_speech_band_levels_dbspl(60.0),
+    )
+    assert report["sti"]["value"] == pytest.approx(expected.sti, abs=1e-12)
+    assert report["sti"]["mti"] == pytest.approx(list(expected.mti), abs=1e-12)
+    assert report["sti"]["speech_dba"] == 60.0
+    assert report["sti"]["noise_dbspl"] is None
+
+
+def test_sti_appears_in_the_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    wav = _write(tmp_path / "room.wav", _ir().astype(np.float32))
+
+    assert main([str(wav), "--sti"]) == 0
+    assert "STI 0." in capsys.readouterr().out
+
+
+def test_sti_uses_the_given_speech_level_and_noise(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ir = _ir()
+    wav = _write(tmp_path / "room.wav", ir.astype(np.float32))
+    noise = "50,45,40,35,30,25,20"
+
+    assert main([str(wav), "--sti", "--speech-dba", "66", "--noise-dbspl", noise, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    expected = sti_indirect(
+        wav_to_float(ir.astype(np.float32)),
+        fs_hz=float(FS_HZ),
+        speech_band_dbspl=male_speech_band_levels_dbspl(66.0),
+        noise_band_dbspl=np.array([50.0, 45.0, 40.0, 35.0, 30.0, 25.0, 20.0]),
+    )
+    assert report["sti"]["value"] == pytest.approx(expected.sti, abs=1e-12)
+    assert report["sti"]["noise_dbspl"] == [50.0, 45.0, 40.0, 35.0, 30.0, 25.0, 20.0]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--noise-dbspl", "1,2,3"], ["--noise-dbspl", "a,b,c,d,e,f,g"], ["--speech-dba", "60"]],
+    ids=["six-values", "not-numbers", "speech-without-sti"],
+)
+def test_sti_options_are_checked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: list[str]
+) -> None:
+    wav = _write(tmp_path / "room.wav", _ir().astype(np.float32))
+    args = [str(wav), *extra] if extra[0] == "--speech-dba" else [str(wav), "--sti", *extra]
+    with pytest.raises(SystemExit) as stop:
+        main(args)
+    assert stop.value.code == 2
+    assert capsys.readouterr().err
+
+
+def test_sti_that_cannot_be_computed_gives_a_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # At 22.05 kHz the 8 kHz octave lies above the filter bank limit, so STI has no value.
+    wav = _write(tmp_path / "cd.wav", _ir(22_050).astype(np.float32), fs_hz=22_050)
+
+    assert main([str(wav), "--sti", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["sti"]["value"] is None
+    assert "7943 Hz" in report["sti"]["reason"]
+
+    assert main([str(wav), "--sti"]) == 0
+    out = capsys.readouterr().out
+    assert "STI —" in out
+    assert "STI: the 7943 Hz band" in out
