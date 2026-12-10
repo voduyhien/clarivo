@@ -1,6 +1,6 @@
 # ADR-0016: Mô hình đồng thời và E-STOP
 
-- Trạng thái: Đã chấp nhận; điểm mute E-STOP được bổ sung bởi ADR-0017
+- Trạng thái: Đã chấp nhận; điểm mute E-STOP được bổ sung bởi ADR-0017; nơi gửi lệnh mute đề xuất thay bằng ADR-0018 (chờ duyệt)
 - Ngày: 2026-12-03
 - Người quyết định: Hiển
 - Nguồn: quyết định C23 trong `docs/decisions/2026-12-03-review-0.1.md`
