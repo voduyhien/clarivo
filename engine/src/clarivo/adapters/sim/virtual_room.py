@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Final
 
 import numpy as np
+import scipy.signal
 from numpy.typing import NDArray
 
 from clarivo.adapters.sim.directivity import CARDIOID, OMNI, DirectivityPattern, GaussianBeam
@@ -80,6 +81,11 @@ DEFAULT_ISM_MAX_ORDER: Final = 3
 DEFAULT_SCATTERING: Final = 0.3
 # Rays per source: 20 000 keeps the late histogram's bin-to-bin spread small at 1 ms bins.
 DEFAULT_RAYS: Final = 20_000
+# Loudspeaker band (V10): real loudspeakers and lobes limit the loop's band; without it the
+# virtual loop could ring far above any prediction band. 100 Hz - 8 kHz, 4th-order Butterworth,
+# as in the Phase 1 loop simulation.
+DEFAULT_SPEAKER_BAND_HZ: Final = (100.0, 8_000.0)
+SPEAKER_BAND_ORDER: Final = 4
 _RECTANGLE_CORNERS: Final = 4
 _DISTINCT_COORDINATES: Final = 2
 
@@ -142,6 +148,8 @@ class VirtualRoomConfig:
         n_rays: Rays traced per source for the late part.
         ism_max_order: Highest order of the exact image sources; higher orders are traced.
         seed: Seed of the random rays and noise; the same seed gives the same room.
+        speaker_band_hz: Band of every loudspeaker (V10), a causal Butterworth band-pass on S
+            and H; ``None`` for a full-band loudspeaker.
     """
 
     fs_hz: float
@@ -155,8 +163,15 @@ class VirtualRoomConfig:
     n_rays: int = DEFAULT_RAYS
     ism_max_order: int = DEFAULT_ISM_MAX_ORDER
     seed: int = 0
+    speaker_band_hz: tuple[float, float] | None = DEFAULT_SPEAKER_BAND_HZ
 
     def __post_init__(self) -> None:
+        if self.speaker_band_hz is not None:
+            low, high = self.speaker_band_hz
+            if not (0.0 < low < high < self.fs_hz / 2):
+                band = self.speaker_band_hz
+                msg = f"speaker_band_hz must satisfy 0 < low < high < fs/2, got {band}"
+                raise InvalidSimulationParameterError(msg)
         if not (math.isfinite(self.scattering) and 0.0 <= self.scattering <= 1.0):
             msg = f"scattering must be in [0, 1], got {self.scattering!r}"
             raise InvalidSimulationParameterError(msg)
@@ -566,7 +581,10 @@ class VirtualRoom:
             )
 
         def matrix[R: Hashable, C: Hashable](
-            receivers: list[tuple[R, Receiver]], sources: list[tuple[C, list[Emitter]]]
+            receivers: list[tuple[R, Receiver]],
+            sources: list[tuple[C, list[Emitter]]],
+            *,
+            loudspeakers: bool,
         ) -> ImpulseResponses[R, C]:
             samples = np.zeros((len(receivers), len(sources), config.ir_samples))
             local = [sim.local(receiver) for _, receiver in receivers]
@@ -575,6 +593,15 @@ class VirtualRoom:
                     index = source_index[id(emitter)]
                     for row, response in enumerate(sim.responses(emitter, local, index)):
                         samples[row, col] += response
+            if loudspeakers and config.speaker_band_hz is not None:
+                sos = scipy.signal.butter(
+                    SPEAKER_BAND_ORDER,
+                    config.speaker_band_hz,
+                    btype="bandpass",
+                    fs=config.fs_hz,
+                    output="sos",
+                )
+                samples = np.asarray(scipy.signal.sosfilt(sos, samples, axis=-1), dtype=np.float64)
             return ImpulseResponses(
                 samples=samples,
                 fs_hz=config.fs_hz,
@@ -594,8 +621,8 @@ class VirtualRoom:
             len(lobes),
         )
         return RoomPaths(
-            d=matrix(seats, talker_sources),
-            m=matrix(lobes, talker_sources),
-            s=matrix(seats, zones),
-            h=matrix(lobes, zones),
+            d=matrix(seats, talker_sources, loudspeakers=False),
+            m=matrix(lobes, talker_sources, loudspeakers=False),
+            s=matrix(seats, zones, loudspeakers=True),
+            h=matrix(lobes, zones, loudspeakers=True),
         )
