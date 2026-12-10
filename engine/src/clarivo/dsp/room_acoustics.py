@@ -10,8 +10,9 @@
 A parameter whose conditions are not met is returned as an ``Estimate`` with a reason instead of
 a number, so the report never shows a value the measurement cannot support.
 
-Sources: ISO 3382-1:2009 clause 5.3 and Annex A; ISO 3382-2:2008 Annex B; Lundeby et al. 1995
-(clause numbers to verify against the standard texts).
+Sources: ISO 3382-1:2009 clause 5.3 and Annex A; ISO 3382-2:2008 Annex B; Lundeby et al. 1995;
+F. Jacobsen, "A note on acoustic decay measurements", J. Sound Vib. 115(1), 1987, pp. 163-170,
+for the B·T limit (clause numbers and this reference to verify against the texts).
 """
 
 from __future__ import annotations
@@ -47,6 +48,11 @@ NOISE_MARGIN_DB: Final = 10.0
 MIN_INR_EDT_DB: Final = -EDT_RANGE_DB[1] + NOISE_MARGIN_DB  # 20 dB
 MIN_INR_T20_DB: Final = -T20_RANGE_DB[1] + NOISE_MARGIN_DB  # 35 dB
 MIN_INR_T30_DB: Final = -T30_RANGE_DB[1] + NOISE_MARGIN_DB  # 45 dB
+# Decision A8 (docs/decisions/2026-12-08-task-2.1-open-questions.md): EDT and T20 of a band need
+# bandwidth x decay time >= 16 (Jacobsen 1987, value to verify), T being the measured T30 (else
+# T20, else EDT). Below it a single measurement is biased: EDT reads +23 % on average at
+# B·T = 7 (task 2.1 synthetic tests). T30 itself is not gated.
+MIN_BANDWIDTH_TIME_PRODUCT: Final = 16.0
 # ISO 3382-1:2009 Annex A: early time limits for speech (C50, D50) and music (C80).
 SPEECH_EARLY_MS: Final = 50.0
 MUSIC_EARLY_MS: Final = 80.0
@@ -148,22 +154,29 @@ class RoomAcousticsResult:
     bands: tuple[BandParameters, ...]
 
 
-def decay_parameters(band_ir: NDArray[np.float64], *, fs_hz: float) -> DecayParameters:
+def decay_parameters(
+    band_ir: NDArray[np.float64], *, fs_hz: float, bandwidth_hz: float | None = None
+) -> DecayParameters:
     """EDT, T20, T30, curvature and INR of one band signal that starts at the onset.
 
     Args:
         band_ir: Band-filtered impulse response (time-reversed filtering), from the onset.
         fs_hz: Sample rate.
+        bandwidth_hz: Bandwidth of the band, for the B·T check on EDT and T20 (decision A8);
+            ``None`` skips the check (a broadband signal).
 
     Returns:
         The parameters; any that cannot be determined carry a reason.
 
     Raises:
         InvalidSignalError: If the signal is empty, not 1-D or not finite.
-        InvalidParameterError: If the sample rate is invalid.
+        InvalidParameterError: If the sample rate or the bandwidth is invalid.
     """
     require_finite_1d(band_ir, "band_ir")
     require_valid_sample_rate(fs_hz)
+    if bandwidth_hz is not None and not (math.isfinite(bandwidth_hz) and bandwidth_hz > 0.0):
+        msg = f"bandwidth_hz must be finite and > 0, got {bandwidth_hz!r}"
+        raise InvalidParameterError(msg)
     try:
         lundeby_result = lundeby(band_ir, fs_hz=fs_hz)
     except DspError as error:
@@ -178,10 +191,13 @@ def decay_parameters(band_ir: NDArray[np.float64], *, fs_hz: float) -> DecayPara
     edt = _decay_time(edc_db, fs_hz, EDT_RANGE_DB, MIN_INR_EDT_DB, lundeby_result)
     t20 = _decay_time(edc_db, fs_hz, T20_RANGE_DB, MIN_INR_T20_DB, lundeby_result)
     t30 = _decay_time(edc_db, fs_hz, T30_RANGE_DB, MIN_INR_T30_DB, lundeby_result)
+    if bandwidth_hz is not None:
+        edt, t20 = _bandwidth_time_checked(edt, t20, t30, bandwidth_hz)
     if t20.value is not None and t30.value is not None:
         curvature = Estimate.of(curvature_percent(t20_s=t20.value, t30_s=t30.value))
     else:
-        curvature = Estimate.invalid("needs both T20 and T30")
+        missing = t20.reason if t20.value is None else t30.reason
+        curvature = Estimate.invalid(f"needs both T20 and T30 ({missing})")
     return DecayParameters(
         edt_s=edt,
         t20_s=t20,
@@ -216,7 +232,9 @@ def analyse_ir(
     entries = []
     for filt in filters:
         decay = decay_parameters(
-            apply_band_filter(ir, filt, time_reversed=True)[onset:], fs_hz=fs_hz
+            apply_band_filter(ir, filt, time_reversed=True)[onset:],
+            fs_hz=fs_hz,
+            bandwidth_hz=filt.band.upper_hz - filt.band.lower_hz,
         )
         forward = apply_band_filter(ir, filt)[onset:]
         c50, c80, d50 = _energy_ratios(forward, fs_hz, decay.truncation_samples)
@@ -254,6 +272,35 @@ def _decay_time(
         )
     except DspError as error:
         return Estimate.invalid(str(error))
+
+
+def _bandwidth_time_checked(
+    edt: Estimate, t20: Estimate, t30: Estimate, bandwidth_hz: float
+) -> tuple[Estimate, Estimate]:
+    """Decision A8: invalidate EDT and T20 when the band's B·T is below the limit.
+
+    T is T30 when valid, else T20, else EDT. Gating each parameter on its own value keeps exactly
+    its over-estimates. At 100 Hz, 1/3 octave, true T = 0.5 s, 8 of 34 EDTs passed their own gate
+    against 1 of 34 with the T30 gate; at T = 0.7 s the EDTs passing averaged 1.35 T against
+    1.09 T (40 realisations each, of which those where Lundeby found a decay are counted;
+    ``tests/data/reference/task_2_1/bt_gate_stats.py``).
+
+    Limitation: when T30 is refused (low INR) the fallback T20 or EDT gates itself, so in those
+    bands an over-estimated value can still pass.
+    """
+    labelled = (("T30", t30), ("T20", t20), ("EDT", edt))
+    reference = next(((name, e.value) for name, e in labelled if e.value is not None), None)
+    if reference is None:
+        return edt, t20
+    name, value = reference
+    product = bandwidth_hz * value
+    if product >= MIN_BANDWIDTH_TIME_PRODUCT:
+        return edt, t20
+    invalid = Estimate.invalid(
+        f"B·{name} = {product:.1f} < {MIN_BANDWIDTH_TIME_PRODUCT:g}: band too narrow for a decay "
+        "this short (a single measurement is biased)"
+    )
+    return (invalid if edt.value is not None else edt), (invalid if t20.value is not None else t20)
 
 
 def _energy_ratios(

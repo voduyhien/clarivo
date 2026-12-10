@@ -11,6 +11,7 @@ from clarivo.dsp.decay import LundebyResult, find_onset
 from clarivo.dsp.errors import InvalidParameterError
 from clarivo.dsp.filterbank import apply_band_filter, design_band_filter
 from clarivo.dsp.room_acoustics import (
+    MIN_BANDWIDTH_TIME_PRODUCT,
     MIN_INR_T30_DB,
     Estimate,
     analyse_ir,
@@ -191,27 +192,128 @@ class TestAnalyseIr:
         assert entry.c50_db.reason is not None and "50 ms" in entry.c50_db.reason
 
     def test_decay_times_come_from_time_reversed_filtering(self) -> None:
-        # Review of task 2.1, B4: fails if analyse_ir filtered forward for the decay times. At
-        # 100 Hz, 1/3 octave, T = 0.3 s the mean EDT over 30 realisations reads 1.23 T (standard
-        # error 0.09) through the pipeline and 1.85 T (0.11) with forward filtering; 1.5 T lies
-        # three standard errors from each. (The +23 % is the bias of single-realisation EDT in a
-        # band this narrow, B·T = 7, not a filter effect.)
+        # Review of task 2.1, B4: analyse_ir must give exactly the time-reversed decay times
+        # (Rasmussen et al. 1991), never the forward ones. This proves the wiring only; why the
+        # direction matters is test_forward_filtering_would_bias_edt_in_low_third_octaves.
+        # 100 Hz, 1/3 octave, T = 1.2 s keeps B·T = 28 above the A8 limit so EDT is reported.
         (band,) = third_octave_bands(100.0, 100.0)
-        edt = []
-        for seed in range(30):
-            ir = np.concatenate(
-                [
-                    np.zeros(200),
-                    exponential_noise_ir(
-                        t60_s=0.3, fs_hz=FS_HZ, length_s=1.0, noise_floor_db=-80.0, seed=seed
-                    ),
-                ]
-            )
-            value = analyse_ir(ir, fs_hz=FS_HZ, bands=(band,)).bands[0].edt_s.value
-            if value is not None:
-                edt.append(value)
-        assert len(edt) >= 25
-        assert np.mean(edt) < 1.5 * 0.3
+        ir = np.concatenate(
+            [
+                np.zeros(200),
+                exponential_noise_ir(
+                    t60_s=1.2, fs_hz=FS_HZ, length_s=3.0, noise_floor_db=-80.0, seed=4
+                ),
+            ]
+        )
+        filt = design_band_filter(band, fs_hz=FS_HZ)
+        onset = find_onset(ir)
+        reversed_edt = decay_parameters(
+            apply_band_filter(ir, filt, time_reversed=True)[onset:], fs_hz=FS_HZ
+        ).edt_s.value
+        forward_edt = decay_parameters(apply_band_filter(ir, filt)[onset:], fs_hz=FS_HZ).edt_s.value
+        reported = analyse_ir(ir, fs_hz=FS_HZ, bands=(band,)).bands[0].edt_s.value
+        assert reversed_edt is not None
+        assert forward_edt is not None
+        assert reported == reversed_edt
+        assert reported != forward_edt
+
+    def test_narrow_band_short_decay_invalidates_edt_and_t20(self) -> None:
+        # Decision A8 (2026-12-10): EDT and T20 need B·T >= 16 (Jacobsen 1987, to verify). At
+        # 100 Hz, 1/3 octave (B = 23.1 Hz), T = 0.3 s gives B·T = 7, where single-realisation EDT
+        # reads +23 % on average. T30 is not gated by A8.
+        # Lundeby finds no decay in a few realisations of a band this narrow (3/30 in the B4
+        # review); those carry a Lundeby reason, so only realisations with a decay are checked.
+        (band,) = third_octave_bands(100.0, 100.0)
+        entries = [
+            analyse_ir(
+                np.concatenate(
+                    [
+                        np.zeros(200),
+                        exponential_noise_ir(
+                            t60_s=0.3, fs_hz=FS_HZ, length_s=1.0, noise_floor_db=-80.0, seed=seed
+                        ),
+                    ]
+                ),
+                fs_hz=FS_HZ,
+                bands=(band,),
+            ).bands[0]
+            for seed in range(10)
+        ]
+        with_decay = [e for e in entries if e.t30_s.value is not None]
+        assert len(with_decay) >= 7
+        # The gate uses T30, so an over-long EDT of one realisation cannot slip through.
+        for entry in with_decay:
+            for estimate in (entry.edt_s, entry.t20_s):
+                assert estimate.value is None
+                assert estimate.reason is not None
+                assert f"< {MIN_BANDWIDTH_TIME_PRODUCT:g}" in estimate.reason
+            assert entry.curvature_percent.value is None
+
+    def test_bandwidth_time_gate_is_applied_only_when_a_bandwidth_is_given(self) -> None:
+        ir = exponential_noise_ir(t60_s=0.3, fs_hz=FS_HZ, length_s=1.0, seed=2)
+        assert decay_parameters(ir, fs_hz=FS_HZ).edt_s.value is not None
+        gated = decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=20.0)
+        assert gated.edt_s.value is None
+        assert gated.t20_s.value is None
+        assert gated.t30_s.value is not None
+        assert decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=1_000.0).edt_s.value is not None
+
+    def test_gate_falls_back_to_t20_when_t30_is_invalid(self) -> None:
+        # 40 dB above the noise: T30 is refused (INR < 45 dB); T20 = 0.813 s sets B·T = 12.2.
+        ir = exponential_noise_ir(
+            t60_s=0.8, fs_hz=FS_HZ, length_s=2.0, noise_floor_db=-40.0, seed=5
+        )
+        params = decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=15.0)
+        assert params.t30_s.reason is not None
+        assert "INR" in params.t30_s.reason
+        for estimate in (params.edt_s, params.t20_s):
+            assert estimate.reason is not None
+            assert "B·T20 = 12.2" in estimate.reason
+        assert decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=40.0).t20_s.value is not None
+
+    def test_gate_falls_back_to_edt_when_t20_and_t30_are_invalid(self) -> None:
+        # 30 dB above the noise: T20 and T30 are refused for INR; EDT = 0.818 s sets B·T = 12.3,
+        # and the INR reasons of T20 and T30 stay.
+        ir = exponential_noise_ir(
+            t60_s=0.8, fs_hz=FS_HZ, length_s=2.0, noise_floor_db=-30.0, seed=5
+        )
+        params = decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=15.0)
+        assert params.edt_s.reason is not None
+        assert "B·EDT = 12.3" in params.edt_s.reason
+        for estimate in (params.t20_s, params.t30_s):
+            assert estimate.reason is not None
+            assert "INR" in estimate.reason
+
+    @pytest.mark.parametrize(("factor", "passes"), [(1.001, True), (0.999, False)])
+    def test_gate_boundary_is_b_t_equal_16(self, factor: float, passes: bool) -> None:
+        # 0.1 % either side of B·T30 = 16 exactly, using the measured T30 of this response.
+        ir = exponential_noise_ir(t60_s=0.3, fs_hz=FS_HZ, length_s=1.0, seed=2)
+        t30 = _value(decay_parameters(ir, fs_hz=FS_HZ).t30_s)
+        bandwidth_hz = MIN_BANDWIDTH_TIME_PRODUCT / t30 * factor
+        params = decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=bandwidth_hz)
+        assert (params.edt_s.value is not None) is passes
+        assert (params.t20_s.value is not None) is passes
+        assert params.t30_s.value is not None
+        if not passes:
+            assert params.curvature_percent.reason is not None
+            assert "B·T30" in params.curvature_percent.reason
+
+    def test_gate_leaves_reasons_alone_when_no_decay_time_is_valid(self) -> None:
+        # 15 dB above the noise: every decay time is refused for INR, so there is no T for B·T
+        # and the INR reasons must stay.
+        ir = exponential_noise_ir(
+            t60_s=0.8, fs_hz=FS_HZ, length_s=2.0, noise_floor_db=-15.0, seed=5
+        )
+        params = decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=15.0)
+        for estimate in (params.edt_s, params.t20_s, params.t30_s):
+            assert estimate.reason is not None
+            assert "B·T" not in estimate.reason
+
+    @pytest.mark.parametrize("bandwidth_hz", [0.0, -1.0, math.nan, math.inf])
+    def test_bandwidth_must_be_finite_and_positive(self, bandwidth_hz: float) -> None:
+        ir = exponential_noise_ir(t60_s=0.3, fs_hz=FS_HZ, length_s=1.0, seed=2)
+        with pytest.raises(InvalidParameterError, match="bandwidth_hz"):
+            decay_parameters(ir, fs_hz=FS_HZ, bandwidth_hz=bandwidth_hz)
 
     @pytest.mark.parametrize(("t60_s", "floor_db"), [(0.5, -60.0), (0.8, -50.0)])
     def test_low_bands_with_a_noise_floor_report_a_finite_inr_and_sane_times(
