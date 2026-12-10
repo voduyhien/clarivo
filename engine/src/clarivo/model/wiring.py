@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Final
@@ -41,8 +41,11 @@ MIN_OUTPUTS_PER_RECEIVER: Final = 3
 # on a sphere around it.
 MIN_RECEIVERS_PER_OUTPUT: Final = 2
 # A loudspeaker explains an output if the residual RMS is at most this. Loudspeaker and mic
-# positions come from the drawing; 1 ms is 0.34 m of path error. Neighbouring voice-lift
-# loudspeakers are 2-4 m apart, so a wrong one leaves several ms (proposal L2, to verify).
+# positions come from the drawing; 1 ms is 0.34 m of path error (proposal L2, to verify).
+# Whether two loudspeakers can be told apart depends on where the receivers are, not on how
+# far apart the loudspeakers are: receivers on a symmetry plane of the layout hear mirror-image
+# loudspeakers at the same times. So a finding needs exactly one loudspeaker within tolerance;
+# if several fit, the output is reported as not verified, naming them (task 2.6 review B1).
 ARRIVAL_TOLERANCE_S: Final = 0.001
 # Decision L2 (proposal): a level more than this from the median is reported.
 LEVEL_TOLERANCE_DB: Final = 6.0
@@ -53,9 +56,9 @@ MIN_OUTPUTS_FOR_MAJORITY: Final = 3
 class WiringVerdict(Enum):
     """What the arrivals say about one output."""
 
-    AS_DRAWN = "as_drawn"  # its own loudspeaker explains the arrivals
-    REACHES_OTHER = "reaches_other"  # another loudspeaker does, its own does not
-    UNVERIFIED = "unverified"  # too few receivers, or no loudspeaker fits
+    AS_DRAWN = "as_drawn"  # its own loudspeaker, and no other, explains the arrivals
+    REACHES_OTHER = "reaches_other"  # exactly one other loudspeaker does
+    UNVERIFIED = "unverified"  # too few receivers, no loudspeaker fits, or several do
 
 
 class PolarityVerdict(Enum):
@@ -72,15 +75,18 @@ class WiringFinding:
 
     Attributes:
         verdict: The finding.
-        reached: The loudspeaker that explains the arrivals best, if any fits.
+        reached: The one loudspeaker that explains the arrivals, if exactly one does.
         residual_s: RMS residual of the expected loudspeaker, or None if not judged.
         n_receivers: Receivers the finding rests on.
+        fitting: Every loudspeaker within tolerance; several mean the receivers cannot tell
+            them apart (move the M23 off the layout's symmetry plane).
     """
 
     verdict: WiringVerdict
     reached: SpeakerId | None
     residual_s: float | None
     n_receivers: int
+    fitting: tuple[SpeakerId, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +100,70 @@ class LevelFinding:
 
     deviation_db: float
     out_of_tolerance: bool
+
+
+def angle_deg(at: Point3D, aim: Point3D, target: Point3D) -> float:
+    """Angle at ``at`` between the directions to ``aim`` and to ``target``; inf if degenerate."""
+
+    def vector(a: Point3D, b: Point3D) -> tuple[float, float, float]:
+        return (b.x.value_m - a.x.value_m, b.y.value_m - a.y.value_m, b.z.value_m - a.z.value_m)
+
+    u, v = vector(at, aim), vector(at, target)
+    norm = math.hypot(*u) * math.hypot(*v)
+    if norm == 0.0:
+        return math.inf
+    cosine = sum(a * b for a, b in zip(u, v, strict=True)) / norm
+    return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+
+
+def nearest_lobes[A: Hashable](
+    lobes: Sequence[tuple[A, Point3D, Point3D]], target: Point3D, *, max_angle_deg: float
+) -> dict[A, int]:
+    """Per array, the index of the lobe aimed closest to ``target``, if within ``max_angle_deg``.
+
+    A lobe aimed away from a loudspeaker smears or rejects its direct sound, and the first
+    arrival may then land on a reflection (task 2.6, review of PR 1). Ceiling loudspeakers sit
+    at an array's horizon while its lobes look down at seats, so no lobe has them in its beam;
+    the lobe aimed closest stands for its array (decision L13, to verify on the bench). On a
+    tie the first lobe wins.
+
+    Args:
+        lobes: ``(array, array position, lobe aim point)`` for each lobe.
+        target: The loudspeaker.
+        max_angle_deg: Largest angle between a lobe's aim and the loudspeaker.
+
+    Returns:
+        Array -> index into ``lobes``; arrays without a lobe close enough are left out.
+    """
+    best: dict[A, tuple[float, int]] = {}
+    for index, (array, at, aim) in enumerate(lobes):
+        angle = angle_deg(at, aim, target)
+        if angle <= max_angle_deg and angle < best.get(array, (math.inf, -1))[0]:
+            best[array] = (angle, index)
+    return {array: index for array, (_, index) in best.items()}
+
+
+def reached_distances_m(
+    *,
+    expected: Mapping[int, SpeakerId],
+    wiring: Mapping[int, WiringFinding],
+    speakers: Mapping[SpeakerId, Point3D],
+    mic: Point3D,
+    outputs: Iterable[int],
+) -> dict[int, float]:
+    """Distance from the M23 to the loudspeaker each output really reaches, for ``check_levels``.
+
+    The level comes from the loudspeaker the cable reaches, so a swapped output is corrected
+    by that loudspeaker's distance; without a clear finding, the drawing's loudspeaker is used.
+    """
+    distances = {}
+    for j in outputs:
+        finding = wiring.get(j)
+        speaker = expected[j]
+        if finding is not None and finding.verdict is WiringVerdict.REACHES_OTHER:
+            speaker = finding.reached or speaker
+        distances[j] = speakers[speaker].distance_to(mic).value_m
+    return distances
 
 
 def _delay_s(a: Point3D, b: Point3D) -> float:
@@ -147,14 +217,14 @@ def check_wiring[K: Hashable](
             return math.sqrt(sum(e * e for e in errors) / len(errors))
 
         own_residual = residual(own)
-        best = min(speakers, key=residual)
-        if own_residual <= ARRIVAL_TOLERANCE_S:
+        fitting = tuple(s for s in speakers if residual(s) <= ARRIVAL_TOLERANCE_S)
+        if fitting == (own,):
             verdict, reached = WiringVerdict.AS_DRAWN, own
-        elif residual(best) <= ARRIVAL_TOLERANCE_S:
-            verdict, reached = WiringVerdict.REACHES_OTHER, best
+        elif len(fitting) == 1:
+            verdict, reached = WiringVerdict.REACHES_OTHER, fitting[0]
         else:
             verdict, reached = WiringVerdict.UNVERIFIED, None
-        findings[j] = WiringFinding(verdict, reached, own_residual, len(heard))
+        findings[j] = WiringFinding(verdict, reached, own_residual, len(heard), fitting)
     return findings
 
 

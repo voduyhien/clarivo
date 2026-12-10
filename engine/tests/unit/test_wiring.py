@@ -11,12 +11,19 @@ from clarivo.model.constants import SPEED_OF_SOUND_M_S
 from clarivo.model.errors import ModelError
 from clarivo.model.wiring import (
     LEVEL_TOLERANCE_DB,
+    LevelFinding,
     PolarityVerdict,
     WiringFinding,
     WiringVerdict,
+    angle_deg,
     check_levels,
     check_polarity,
     check_wiring,
+    nearest_lobes,
+    reached_distances_m,
+)
+from clarivo.model.wiring import (
+    WiringFinding as Finding,
 )
 from room_fixtures import m
 
@@ -29,7 +36,8 @@ SPEAKERS = {
 }
 EXPECTED = {j + 1: s for j, s in enumerate(SPEAKERS)}
 RECEIVERS = {
-    "m23": Point3D(m(6.0), m(4.0), m(1.2)),
+    # The M23 well off the arrays' line y = 4.5 m, or mirror loudspeakers look alike (B1).
+    "m23": Point3D(m(6.0), m(2.0), m(1.2)),
     "array_a": Point3D(m(3.0), m(4.5), m(3.1)),
     "array_b": Point3D(m(9.0), m(4.5), m(3.1)),
 }
@@ -117,7 +125,8 @@ class TestWiring:
             expected=EXPECTED, speakers=SPEAKERS, receivers=RECEIVERS, arrivals_s=arrivals
         )
         assert findings[1].n_receivers == 2
-        assert findings[1].verdict is WiringVerdict.AS_DRAWN
+        # Two receivers may leave another loudspeaker fitting too; its own always fits.
+        assert EXPECTED[1] in findings[1].fitting
 
     def test_an_output_without_arrivals_is_unverified(self) -> None:
         arrivals = _arrivals()
@@ -154,6 +163,46 @@ class TestWiring:
                 arrivals_s={1: {"m23": math.nan}},
             )
 
+    def test_receivers_on_a_symmetry_plane_cannot_tell_mirror_loudspeakers_apart(self) -> None:
+        # Every receiver on y = 4.5 m, the layout's mirror line (review B1): S1 and S5 are heard
+        # at the same times, so a swap 1 <-> 5 must not read as "as drawn".
+        on_line = {
+            "m23": Point3D(m(4.5), m(4.5), m(1.2)),
+            "array_a": Point3D(m(3.0), m(4.5), m(3.1)),
+            "array_b": Point3D(m(9.0), m(4.5), m(3.1)),
+        }
+        arrivals = {
+            j: {
+                r: SPEAKERS[EXPECTED[{1: 5, 5: 1}.get(j, j)]].distance_to(pos).value_m
+                / SPEED_OF_SOUND_M_S
+                for r, pos in on_line.items()
+            }
+            for j in EXPECTED
+        }
+        findings = check_wiring(
+            expected=EXPECTED, speakers=SPEAKERS, receivers=on_line, arrivals_s=arrivals
+        )
+        assert {f.verdict for f in findings.values()} == {WiringVerdict.UNVERIFIED}
+        assert set(findings[1].fitting) == {EXPECTED[1], EXPECTED[5]}
+
+    def test_a_receiver_with_exactly_three_outputs_counts(self) -> None:
+        arrivals = _arrivals()
+        for j in range(4, 9):
+            del arrivals[j]["array_b"]
+        findings = check_wiring(
+            expected=EXPECTED, speakers=SPEAKERS, receivers=RECEIVERS, arrivals_s=arrivals
+        )
+        assert findings[1].n_receivers == 3
+
+    def test_an_error_beyond_the_tolerance_is_not_as_drawn(self) -> None:
+        # 1.5 ms (0.5 m) at every receiver: more than the drawing allows (pins the 1 ms).
+        arrivals = _arrivals()
+        arrivals[1] = {r: a + 0.0015 for r, a in arrivals[1].items()}
+        finding = check_wiring(
+            expected=EXPECTED, speakers=SPEAKERS, receivers=RECEIVERS, arrivals_s=arrivals
+        )[1]
+        assert finding.verdict is not WiringVerdict.AS_DRAWN
+
 
 class TestPolarity:
     @staticmethod
@@ -180,6 +229,18 @@ class TestPolarity:
         signs = self._signs(set())
         signs[2] = {"m23": 1, "array_a": 1}  # agrees at one receiver, disagrees at another
         assert check_polarity(signs)[2] is PolarityVerdict.UNVERIFIED
+
+    def test_a_receiver_without_majority_is_ignored_next_to_a_decisive_one(self) -> None:
+        # "m23" splits 2 : 2 and decides nothing; "array_a" has a clear majority.
+        signs = {
+            1: {"m23": 1, "array_a": 1},
+            2: {"m23": 1, "array_a": 1},
+            3: {"m23": -1, "array_a": 1},
+            4: {"m23": -1, "array_a": -1},
+        }
+        verdicts = check_polarity(signs)
+        assert verdicts[3] is PolarityVerdict.SAME
+        assert verdicts[4] is PolarityVerdict.INVERTED
 
     def test_signs_must_be_unit(self) -> None:
         with pytest.raises(ModelError):
@@ -209,3 +270,48 @@ class TestLevels:
             check_levels(levels_db={1: 0.0}, distances_m={2: 1.0})
         with pytest.raises(ModelError):
             check_levels(levels_db={1: 0.0}, distances_m={1: 0.0})
+
+
+class TestLobeChoice:
+    ARRAY = Point3D(m(0.0), m(0.0), m(3.0))
+
+    def test_angle(self) -> None:
+        down = Point3D(m(0.0), m(0.0), m(0.0))
+        side = Point3D(m(3.0), m(0.0), m(3.0))
+        assert angle_deg(self.ARRAY, down, side) == pytest.approx(90.0)
+        assert angle_deg(self.ARRAY, self.ARRAY, side) == math.inf
+
+    def test_the_lobe_aimed_closest_wins_within_the_limit(self) -> None:
+        speaker = Point3D(m(4.0), m(0.0), m(3.0))
+        lobes = [
+            ("a", self.ARRAY, Point3D(m(-2.0), m(0.0), m(1.2))),  # away: 135 deg
+            ("a", self.ARRAY, Point3D(m(3.0), m(0.0), m(1.2))),  # towards: 31 deg
+            ("a", self.ARRAY, Point3D(m(2.0), m(0.0), m(1.2))),  # towards, steeper: 42 deg
+            ("b", self.ARRAY, Point3D(m(0.0), m(2.0), m(1.2))),  # sideways: 90 deg
+        ]
+        assert nearest_lobes(lobes, speaker, max_angle_deg=60.0) == {"a": 1}
+        assert nearest_lobes(lobes, speaker, max_angle_deg=95.0) == {"a": 1, "b": 3}
+        assert nearest_lobes(lobes, speaker, max_angle_deg=20.0) == {}
+
+    def test_a_tie_keeps_the_first_and_a_degenerate_lobe_is_skipped(self) -> None:
+        speaker = Point3D(m(4.0), m(0.0), m(3.0))
+        aim = Point3D(m(3.0), m(0.0), m(1.2))
+        lobes = [("a", self.ARRAY, self.ARRAY), ("a", self.ARRAY, aim), ("a", self.ARRAY, aim)]
+        assert nearest_lobes(lobes, speaker, max_angle_deg=60.0) == {"a": 1}
+
+
+def test_a_swapped_output_is_corrected_by_the_loudspeaker_it_reaches() -> None:
+    mic = RECEIVERS["m23"]
+    s1, s8 = EXPECTED[1], EXPECTED[8]
+    wiring = {
+        1: Finding(WiringVerdict.REACHES_OTHER, s8, 0.005, 3),
+        2: Finding(WiringVerdict.UNVERIFIED, None, None, 1),
+    }
+    distances = reached_distances_m(
+        expected=EXPECTED, wiring=wiring, speakers=SPEAKERS, mic=mic, outputs=(1, 2, 3)
+    )
+    assert distances[1] == pytest.approx(SPEAKERS[s8].distance_to(mic).value_m)
+    assert distances[1] != pytest.approx(SPEAKERS[s1].distance_to(mic).value_m)
+    assert distances[2] == pytest.approx(SPEAKERS[EXPECTED[2]].distance_to(mic).value_m)
+    assert distances[3] == pytest.approx(SPEAKERS[EXPECTED[3]].distance_to(mic).value_m)
+    assert LevelFinding(0.0, out_of_tolerance=False).deviation_db == 0.0
