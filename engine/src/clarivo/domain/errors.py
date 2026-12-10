@@ -27,3 +27,11 @@ class InvalidGeometryError(DomainError, ValueError):
 
 class InvalidLayoutError(DomainError, ValueError):
     """An entity or a set of entities breaks a hard invariant of the room layout."""
+
+
+class InvalidCalibrationError(DomainError, ValueError):
+    """A measurement-mic calibration has a non-finite or impossible value."""
+
+
+class CalibrationMismatchError(DomainError, ValueError):
+    """A calibration is used at a preamp gain other than the one it was made at."""
