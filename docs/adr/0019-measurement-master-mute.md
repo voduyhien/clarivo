@@ -12,9 +12,11 @@
 - Theo cách đó, `CL_MeasMute` có K + n + 1 kênh, nhiều nhất 16 + 40 + 1 = 57. Lệnh mute Level duy nhất trong `docs/spec/device-protocols.md` là mute theo từng kênh. Như vậy E-STOP sẽ phải gửi tới 57 lệnh, đúng điều ADR-0017 đã loại vì có thể vượt 100 ms.
 
 ## Quyết định
-- Template thêm khối **`CL_MeasMaster`** (Level, **một kênh**), đặt ngay sau `CL_MeasRouter` và **trước** `CL_MeasMute`. Mọi kích thích đo đi qua nó, trước khi tách ra các đầu ra.
+- Template thêm khối **`CL_MeasMaster`** (Level, **một kênh**), đặt **giữa nguồn kích thích DVS và `CL_MeasRouter`**. Router đã tách ra nhiều đầu ra, nên chỉ có chỗ trước router mới là điểm mà mọi kích thích đo cùng đi qua:
 
-  Ghi chú, ngoài nội dung ADR: nếu Router của Tesira không cho đặt một khối trước khi tách đầu ra, thì đặt `CL_MeasMaster` giữa nguồn kích thích DVS và `CL_MeasRouter`. Chức năng không đổi. Vị trí cụ thể cần xác minh khi dựng template.
+  `DVS stimulus ─► CL_MeasMaster ─► CL_MeasRouter ─► CL_MeasMute ─► (CL_ZoneSum_<k> | output loa | CL_TalkerOut)`
+
+  Bản sao kích thích cho `CL_LoopbackRef` lấy ngay từ nguồn DVS, **trước** `CL_MeasMaster`, như sơ đồ hiện có. Vì vậy mute `CL_MeasMaster` không đổi kênh tham chiếu; khi đo, khối này ở 0 dB nên không ảnh hưởng tới phép chia cho loopback.
 - `CL_MeasMute` có **K + n + 1 kênh**, theo thứ tự:
   - kênh 1..K: zone 1..K;
   - kênh K+1..K+n: output loa 1..n;
