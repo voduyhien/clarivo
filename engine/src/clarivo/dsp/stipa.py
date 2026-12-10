@@ -9,16 +9,19 @@ by two frequencies at once:
 
     ``I_k(t) ∝ 1 + m·(sin 2πF_k1·t - sin 2πF_k2·t)``, ``m = 0.55``
 
-(the amplitude is the square root; the rare instants where the sum dips below zero are clipped
-to zero). This module only builds the array: playing it goes through ``SafetyGuard`` (task 2.6,
-CLAUDE.md §6).
+(the amplitude is the square root). Every pair has ``F2 = 5·F1``, so the envelope is
+``1 + m·(sin x - sin 5x)``, whose minimum is +0.0014: it never goes negative, and the clip
+at zero in the code is only a guard. This module only builds the array: playing it goes
+through ``SafetyGuard`` (task 2.6, CLAUDE.md §6).
 
-**Analysis.** Each octave band of the recording is selected with a steep FFT mask over the whole
-recording (proposal S10: a 6th-order Butterworth band leaks the louder carrier of the band below
-and reads a direct recording as STI ~0.88 instead of ~0.99), squared, and the depth of its
-intensity modulation at each ``F`` is ``2·|sum I·e^(-j2πFt)| / sum I`` over a whole number of
-periods, divided by ``m = 0.55`` and capped at 1. The STI then follows ``clarivo.dsp.sti``, with
-masking and threshold only when the band levels are known.
+**Analysis.** Each octave band of the recording is selected with a steep FFT mask over the
+whole recording, then squared. Proposal S10: a 6th-order Butterworth band leaks the louder
+carrier of the band below and reads a direct recording as STI ~0.88 instead of ~0.99. The
+mask is circular although a recording does not wrap round; the effect stays within the tested
+tolerances. The depth of the intensity modulation at each ``F`` is
+``2·|sum I·e^(-j2πFt)| / sum I`` over one window per band holding whole periods of both of its
+frequencies, divided by ``m = 0.55`` and capped at 1. The STI then follows
+``clarivo.dsp.sti``, with masking and threshold only when the band levels are known.
 """
 
 from __future__ import annotations
@@ -59,7 +62,8 @@ STIPA_DEFAULT_DURATION_S: Final = 25.0
 STIPA_DEFAULT_PEAK_DBFS: Final = -12.0
 # IEC 60268-16 Annex B (TO VERIFY): shortest recording analysed, after any settling time.
 STIPA_MIN_ANALYSIS_S: Final = 15.0
-# The highest carrier edge must stay below Nyquist with this margin (FFT band mask).
+# Nyquist frequency as a fraction of the sample rate: the highest carrier edge (signal) and the
+# upper edge of the 8 kHz octave (analysis) must lie below it.
 _NYQUIST_FRACTION: Final = 0.5
 
 
@@ -93,10 +97,7 @@ def stipa_signal(
     if not (math.isfinite(peak_dbfs) and peak_dbfs <= 0.0):
         msg = f"peak_dbfs must be finite and <= 0, got {peak_dbfs!r}"
         raise InvalidParameterError(msg)
-    top_hz = STI_BANDS[-1].center_hz * 2.0**CARRIER_HALF_WIDTH_OCTAVES
-    if top_hz >= _NYQUIST_FRACTION * fs_hz:
-        msg = f"sample rate {fs_hz:g} Hz too low: the 8 kHz carrier reaches {top_hz:.0f} Hz"
-        raise InvalidParameterError(msg)
+    _require_below_nyquist(STI_BANDS[-1].center_hz * 2.0**CARRIER_HALF_WIDTH_OCTAVES, fs_hz)
     n = round(duration_s * fs_hz)
     rng = np.random.default_rng(seed)
     freqs = np.fft.rfftfreq(n, 1.0 / fs_hz)
@@ -131,7 +132,9 @@ def stipa_modulation_indices(
     Args:
         recording: Recorded STIPA signal (microphone channel).
         fs_hz: Sample rate.
-        settle_s: Seconds skipped at the start (reverberant build-up), >= 0.
+        settle_s: Seconds skipped at the start, >= 0. For a room recording skip at least the
+            latency plus about one reverberation time, so the reverberant field has built up
+            (1.5·T in the task 2.2 tests); 0 suits only a signal analysed directly.
 
     Returns:
         Indices ``m`` in ``[0, 1]``, shape ``(7, 2)``: band by modulation frequency.
@@ -139,10 +142,12 @@ def stipa_modulation_indices(
     Raises:
         InvalidSignalError: If the recording is invalid, silent in a band, or shorter than
             ``STIPA_MIN_ANALYSIS_S`` after ``settle_s``.
-        InvalidParameterError: If the sample rate or ``settle_s`` is invalid.
+        InvalidParameterError: If the sample rate is invalid or too low for the 8 kHz band, or
+            ``settle_s`` is invalid.
     """
     require_finite_1d(recording, "recording")
     require_valid_sample_rate(fs_hz)
+    _require_below_nyquist(STI_BANDS[-1].upper_hz, fs_hz)
     if not (math.isfinite(settle_s) and settle_s >= 0.0):
         msg = f"settle_s must be finite and >= 0, got {settle_s!r}"
         raise InvalidParameterError(msg)
@@ -159,7 +164,7 @@ def stipa_modulation_indices(
     for band, pair in zip(STI_BANDS, STIPA_MODULATION_FREQS_HZ, strict=True):
         selected = np.where((freqs >= band.lower_hz) & (freqs <= band.upper_hz), spectrum, 0.0)
         intensity = np.fft.irfft(selected, analysed.size) ** 2
-        rows.append([_modulation_depth(intensity, fs_hz, f, band.center_hz) for f in pair])
+        rows.append(_modulation_depths(intensity, fs_hz, pair, band.center_hz))
     return np.minimum(np.array(rows, dtype=np.float64) / STIPA_MODULATION_DEPTH, 1.0)
 
 
@@ -194,15 +199,29 @@ def stipa_sti(
     return sti_from_mtf(indices, speech_band_dbspl=band_levels_dbspl)
 
 
-def _modulation_depth(
-    intensity: NDArray[np.float64], fs_hz: float, freq_hz: float, center_hz: float
-) -> float:
-    period_samples = fs_hz / freq_hz
-    n = int(intensity.size // period_samples * period_samples)
+def _require_below_nyquist(top_hz: float, fs_hz: float) -> None:
+    if top_hz >= _NYQUIST_FRACTION * fs_hz:
+        msg = f"sample rate {fs_hz:g} Hz too low: the 8 kHz band reaches {top_hz:.0f} Hz"
+        raise InvalidParameterError(msg)
+
+
+def _modulation_depths(
+    intensity: NDArray[np.float64], fs_hz: float, pair: tuple[float, float], center_hz: float
+) -> list[float]:
+    """Intensity modulation depth at both frequencies of a band, over one shared window.
+
+    The window holds a whole number of periods of the lower frequency, rounded to the nearest
+    sample; the upper one is an integer multiple of it (``F2 = 5·F1`` in every band), so the
+    window holds whole periods of both and neither leaks into the other or into the mean.
+    """
+    lower_hz = min(pair)
+    n = round(math.floor(intensity.size * lower_hz / fs_hz) * fs_hz / lower_hz)
     part = intensity[:n]
     total = float(np.sum(part))
     if total <= 0.0:
         msg = f"the {center_hz:.0f} Hz band of the recording has no energy"
         raise InvalidSignalError(msg)
     t_s = np.arange(n) / fs_hz
-    return 2.0 * abs(complex(np.dot(np.exp(-2j * np.pi * freq_hz * t_s), part))) / total
+    return [
+        2.0 * abs(complex(np.dot(np.exp(-2j * np.pi * f_hz * t_s), part))) / total for f_hz in pair
+    ]

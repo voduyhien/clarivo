@@ -19,6 +19,7 @@ from clarivo.dsp.sti import (
 from clarivo.dsp.stipa import (
     STIPA_DEFAULT_PEAK_DBFS,
     STIPA_MIN_ANALYSIS_S,
+    STIPA_MODULATION_DEPTH,
     STIPA_MODULATION_FREQS_HZ,
     stipa_modulation_indices,
     stipa_signal,
@@ -54,7 +55,7 @@ class TestSignal:
 
     def test_octave_levels_follow_the_male_speech_spectrum(self, signal: np.ndarray) -> None:
         # Each carrier is scaled to its relative level before modulation; the modulation keeps
-        # the mean power (mean envelope 1, rarely clipped), so the bands match within 0.3 dB.
+        # the mean power (mean envelope 1, never below 0), so the bands match within 0.3 dB.
         freqs = np.fft.rfftfreq(signal.size, 1.0 / FS_HZ)
         power = np.abs(np.fft.rfft(signal)) ** 2
         levels = np.array(
@@ -80,6 +81,32 @@ class TestSignal:
     def test_peak_must_not_exceed_full_scale(self, peak_dbfs: float) -> None:
         with pytest.raises(InvalidParameterError, match="peak_dbfs"):
             stipa_signal(fs_hz=FS_HZ, duration_s=1.0, seed=0, peak_dbfs=peak_dbfs)
+
+
+def _known_depth_recording(duration_s: float, depth: float) -> np.ndarray:
+    """Sine carriers at the band centres with an exactly known intensity modulation."""
+    t_s = np.arange(round(duration_s * FS_HZ)) / FS_HZ
+    out = np.zeros(t_s.size)
+    for band, (f1, f2) in zip(STI_BANDS, STIPA_MODULATION_FREQS_HZ, strict=True):
+        envelope = 1.0 + depth * (np.sin(2.0 * np.pi * f1 * t_s) - np.sin(2.0 * np.pi * f2 * t_s))
+        out += np.sqrt(envelope) * np.sin(2.0 * np.pi * band.center_hz * t_s)
+    return out
+
+
+class TestDepthEstimator:
+    @pytest.mark.parametrize("duration_s", [15.0, 15.3, 17.77, 23.5, 25.0])
+    def test_a_known_modulation_depth_is_read_exactly(self, duration_s: float) -> None:
+        # Review of task 2.2 PR 2, R1: with a separate whole-period window per frequency the
+        # F1 component leaked into the F2 estimate (errors of 5-7e-3 on m here). One shared
+        # window of whole F1 periods (whole F2 periods too, F2 = 5·F1) leaves the carriers'
+        # 2·fc ripple and sample rounding: at most 1.7e-4 measured at these lengths; 5e-4.
+        depth = 0.4
+        m = stipa_modulation_indices(_known_depth_recording(duration_s, depth), fs_hz=FS_HZ)
+        np.testing.assert_allclose(m, depth / STIPA_MODULATION_DEPTH, atol=5e-4)
+
+    def test_analysis_needs_a_sample_rate_above_the_8_khz_band(self) -> None:
+        with pytest.raises(InvalidParameterError, match="sample rate"):
+            stipa_modulation_indices(np.ones(round(20.0 * 22_050)), fs_hz=22_050.0)
 
 
 class TestAnalysis:
