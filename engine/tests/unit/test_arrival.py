@@ -78,6 +78,14 @@ class TestFirstArrival:
         ir = _pulse(200.0, 10 ** (-25 / 20)) + _pulse(800.0)
         assert _arrival(ir) == pytest.approx(800 / FS_HZ, abs=ARRIVAL_TOLERANCE_S)
 
+    def test_the_default_threshold_is_20_db_below_the_peak(self) -> None:
+        # 15 dB below a reflection counts by default; 25 dB below does not.
+        found = _pulse(500.0, 10 ** (-15 / 20)) + _pulse(500.0 + 0.004 * FS_HZ)
+        missed = _pulse(500.0, 10 ** (-25 / 20)) + _pulse(500.0 + 0.004 * FS_HZ)
+        for ir, expected in ((found, 500.0), (missed, 500.0 + 0.004 * FS_HZ)):
+            got = first_arrival_s(ir, fs_hz=FS_HZ, noise_window_s=NOISE_WINDOW_S)
+            assert got == pytest.approx(expected / FS_HZ, abs=ARRIVAL_TOLERANCE_S)
+
     def test_a_lower_threshold_finds_the_weak_component(self) -> None:
         ir = _pulse(200.0, 10 ** (-30 / 20)) + _pulse(800.0)
         assert _arrival(ir, threshold_db=-40.0) == pytest.approx(
@@ -140,6 +148,23 @@ class TestNoise:
                 noise_window_s=self.WINDOW_S,
                 time_zero_sample=self.TIME_ZERO,
             )
+            assert got == pytest.approx(expected_s, abs=ARRIVAL_TOLERANCE_S), seed
+
+    @pytest.mark.parametrize("pnr_db", [20.0, 22.0])
+    def test_near_the_noise_it_refuses_rather_than_guesses(self, pnr_db: float) -> None:
+        # With a 6 dB margin, 2 of 200 trials at 20 dB took a noise peak (decisions doc); with
+        # 8 dB none did: each trial either finds the pulse or reports too little range.
+        expected_s = (self.DIRECT - self.TIME_ZERO) / FS_HZ
+        for seed in range(self.TRIALS * 4):
+            try:
+                got = first_arrival_s(
+                    self._noisy(pnr_db, seed),
+                    fs_hz=FS_HZ,
+                    noise_window_s=self.WINDOW_S,
+                    time_zero_sample=self.TIME_ZERO,
+                )
+            except InsufficientDynamicRangeError:
+                continue
             assert got == pytest.approx(expected_s, abs=ARRIVAL_TOLERANCE_S), seed
 
     def test_too_little_dynamic_range_is_reported(self) -> None:
