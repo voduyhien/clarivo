@@ -41,6 +41,12 @@ class TestSignal:
         assert len(STIPA_MODULATION_FREQS_HZ) == len(STI_BANDS)
         assert all(len(pair) == 2 for pair in STIPA_MODULATION_FREQS_HZ)
 
+    def test_upper_frequency_is_a_whole_multiple_of_the_lower(self) -> None:
+        # The analysis reads both frequencies over one window of whole F1 periods; that window
+        # holds whole F2 periods only if F2 / F1 is an integer (5 in every band).
+        for f1, f2 in STIPA_MODULATION_FREQS_HZ:
+            assert f2 / f1 == pytest.approx(round(f2 / f1), abs=1e-12)
+
     def test_length_and_peak_level(self, signal: np.ndarray) -> None:
         assert signal.size == round(DURATION_S * FS_HZ)
         peak_dbfs = 20.0 * math.log10(float(np.max(np.abs(signal))))
