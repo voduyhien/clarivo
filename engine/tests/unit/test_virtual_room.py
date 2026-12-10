@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 from room_fixtures import m, p, valid_room
 
+from clarivo.adapters.sim.constants import SPEED_OF_SOUND_M_S
 from clarivo.adapters.sim.directivity import CARDIOID, OMNI, GaussianBeam
 from clarivo.adapters.sim.errors import InvalidSimulationParameterError, UnsupportedRoomError
 from clarivo.adapters.sim.virtual_room import (
-    SPEED_OF_SOUND_M_S,
     BoxRoom,
     Emitter,
     OctaveAbsorption,
@@ -170,13 +170,11 @@ def _t30_against_eyring(box: BoxRoom, alpha: float, scattering: float) -> tuple[
 LARGE_FLAT = BoxRoom(12.0, 9.0, 4.0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="not diffuse at scattering 0.3: +6.5 to +15 % above Eyring over 4 seeds (V9)",
-)
-def test_large_flat_absorbing_room_is_not_diffuse_at_default_scattering() -> None:
+def test_large_flat_absorbing_room_decays_slower_than_eyring_at_default_scattering() -> None:
+    # Not diffuse at scattering 0.3: +6.5 to +15 % above Eyring over four seeds (decision doc,
+    # V9). The bounds hold the documented behaviour with room for the seed's spread.
     t30_s, expected_s = _t30_against_eyring(LARGE_FLAT, 0.25, 0.3)
-    assert t30_s == pytest.approx(expected_s, rel=0.10)
+    assert 1.03 < t30_s / expected_s < 1.25
 
 
 def test_more_scattering_brings_the_large_flat_room_back_to_eyring() -> None:

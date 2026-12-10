@@ -38,6 +38,7 @@ import numpy as np
 import scipy.signal
 from numpy.typing import NDArray
 
+from clarivo.adapters.sim.constants import SPEED_OF_SOUND_M_S
 from clarivo.adapters.sim.directivity import (
     CARDIOID,
     MXA920_APERTURE_M,
@@ -63,9 +64,6 @@ from clarivo.model.transfer_matrix import TransferMatrix
 
 _LOGGER = logging.getLogger(__name__)
 
-# Speed of sound in air at 20 °C: 331.3·sqrt(1 + 20/273.15) = 343.2 m/s (ISO 9613-1:1993 §6);
-# 343 m/s is the value used across Clarivo's acoustics.
-SPEED_OF_SOUND_M_S: Final = 343.0
 # Octave band centres of the absorption data, the usual 125 Hz - 4 kHz of material tables.
 ABSORPTION_BAND_CENTERS_HZ: Final = (125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0)
 # Air: energy attenuation per metre at 20 °C, 30-50 % relative humidity, 125 Hz - 8 kHz

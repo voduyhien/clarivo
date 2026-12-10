@@ -52,10 +52,17 @@ class TestCardioidFamily:
 class TestApertureLimitedBeam:
     def test_widens_below_the_diffraction_limit(self) -> None:
         beam = GaussianBeam(width_deg=40.0, floor_db=-15.0, aperture_m=0.6)
-        # 1.2·343 / (f·0.6) rad: 39.3° at 1 kHz (the set 40° wins), 78.6° at 500 Hz.
+        # 2·asin(0.603·343 / (f·0.6)): 40.3° at 1 kHz (just above the set 40°), 87.2° at 500 Hz,
+        # omni below about 345 Hz.
         assert beam.width_at_deg(4000.0) == pytest.approx(40.0)
-        assert beam.width_at_deg(500.0) == pytest.approx(math.degrees(1.2 * 343 / 300), rel=1e-6)
-        assert beam.width_at_deg(50.0) == pytest.approx(179.0)
+        assert beam.width_at_deg(1000.0) == pytest.approx(40.33, abs=0.01)
+        assert beam.width_at_deg(500.0) == pytest.approx(87.17, abs=0.01)
+        assert beam.width_at_deg(250.0) == pytest.approx(179.0)
+
+    def test_the_minus_6_db_constant_solves_sinc_one_half(self) -> None:
+        # sin(π·u)/(π·u) = 1/2 at u = 0.603 (the aperture's -6 dB point).
+        u = 0.603
+        assert math.sin(math.pi * u) / (math.pi * u) == pytest.approx(0.5, abs=0.002)
 
     def test_without_aperture_the_width_is_fixed(self) -> None:
         assert GaussianBeam(width_deg=40.0, floor_db=-15.0).width_at_deg(100.0) == 40.0

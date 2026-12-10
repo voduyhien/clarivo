@@ -14,6 +14,7 @@ from typing import Final, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from clarivo.adapters.sim.constants import SPEED_OF_SOUND_M_S
 from clarivo.adapters.sim.errors import InvalidSimulationParameterError
 
 # A beam must open and must stay narrower than a half-space (as domain.devices allows).
@@ -63,10 +64,12 @@ SOFT_CARDIOID: Final = CardioidFamily(0.75)
 
 # MXA920 aperture: 0.6 m square (Shure spec sheet, 604 mm; to verify on the bench).
 MXA920_APERTURE_M: Final = 0.6
-# -6 dB full beam width of a uniform aperture D: about 1.2·λ/D rad (H. L. Van Trees, "Optimum
-# Array Processing", Wiley 2002, §2.4: half-power width 0.886·λ/D; -6 dB about 1.21·λ/D).
-_APERTURE_WIDTH_FACTOR: Final = 1.2
-_SPEED_OF_SOUND_M_S: Final = 343.0
+# A uniform aperture D has the pattern sinc(D·sin θ/λ) (H. L. Van Trees, "Optimum Array
+# Processing", Wiley 2002, §2.4, which gives the half-power point). Its -6 dB point, sinc = 1/2,
+# is at sin θ = 0.603·λ/D, solved numerically; the full width is 2·asin(0.603·λ/D), and the
+# beam is omni once 0.603·λ/D >= 1. The steering angle is not modelled: a lobe steered θs off
+# the array normal sees an aperture D·cos θs and is 1/cos θs wider (assumption, V3).
+_APERTURE_HALF_WIDTH_FACTOR: Final = 0.603
 # Widest effective beam kept: a beam this wide is practically omni.
 _WIDEST_BEAM_DEG: Final = 179.0
 
@@ -77,8 +80,10 @@ class GaussianBeam:
 
     ``g(θ) = max(floor, 2^(-(θ / (w/2))²))``, so ``g = 1/2`` (-6 dB) at half the width ``w``.
     With an aperture, an array cannot be narrower than its diffraction limit, so the width used
-    at frequency f is ``max(w, 1.2·c / (f·D))``: below about 1 kHz an MXA920 lobe widens towards
-    omni (decision V3).
+    at frequency f is ``max(w, 2·asin(0.603·c / (f·D)))``: below about 1 kHz an MXA920 lobe
+    widens, and below about 350 Hz it is omni (decision V3). The simulators evaluate the gain at
+    octave-band centres, so near a band crossover the effective pattern is a blend of the two
+    centres' patterns, not ``g(f)`` at every frequency.
 
     Attributes:
         width_deg: Full beam width ``w`` at -6 dB as set, ``0 < w < 180``.
@@ -108,9 +113,12 @@ class GaussianBeam:
         """The -6 dB full width used at ``frequency_hz``."""
         if self.aperture_m is None or frequency_hz <= 0.0:
             return self.width_deg if self.aperture_m is None else _WIDEST_BEAM_DEG
-        limit = math.degrees(
-            _APERTURE_WIDTH_FACTOR * _SPEED_OF_SOUND_M_S / (frequency_hz * self.aperture_m)
+        sin_half = (
+            _APERTURE_HALF_WIDTH_FACTOR * SPEED_OF_SOUND_M_S / (frequency_hz * self.aperture_m)
         )
+        if sin_half >= 1.0:
+            return _WIDEST_BEAM_DEG
+        limit = math.degrees(2.0 * math.asin(sin_half))
         return min(max(self.width_deg, limit), _WIDEST_BEAM_DEG)
 
     def gain(self, cos_off_axis: NDArray[np.float64], frequency_hz: float) -> NDArray[np.float64]:
