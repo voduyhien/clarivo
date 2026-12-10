@@ -1,9 +1,11 @@
-"""Minimal SafetyGuard: per-output level ceilings, gain ramps and a thread-safe E-STOP.
+"""SafetyGuard: per-output level ceilings, gain ramps, applied levels and a thread-safe E-STOP.
 
-Phase 1 task 1.0 (ADR-0016, review 0.1 decision A1). Pure, synchronous logic with no ports and no
-I/O: it authorises levels and plans ramps, it never emits sound itself. The minimal feedback
-detector (task 1.5) lives in ``feedback_detector`` and trips this guard; Phase 2.3 adds the
-integration with ports.
+Phase 1 task 1.0 (ADR-0016, review 0.1 decision A1), extended in task 2.3. Pure, synchronous
+logic with no ports and no I/O: it authorises levels, plans ramps and tracks applied levels; it
+never emits sound itself. The modules around it connect it to the ports (task 2.3):
+``guarded_audio`` (every stimulus block checks the E-STOP), ``ramp`` (applies ramps),
+``estop`` (Tesira mutes on the safety connection), ``feedback_watch`` (runs the feedback
+detector of task 1.5 on the recorded blocks) and ``measurement_session`` (safe state on error).
 
 Levels are **peak** dBFS of the digital stimulus sent from the PC (DVS). The guard does not see
 the gain stages after that point (Tesira ``CL_MeasRouter``, ``CL_SpkLevel``, amplifiers), so these
@@ -57,8 +59,8 @@ DEFAULT_TALKER_SIMULATOR_CEILING_DBFS: Final = -20.0
 # Decision 1.0-Q2 (2026-12-03): dBA; sensitivity is dBA Leq of the Clarivo sweep at 0 dBFS peak.
 MAX_TALKER_LEVEL_DBA_AT_1M: Final = 85.0
 
-# Suggested pause between ramp steps for whoever executes a ramp plan. Nothing enforces it yet;
-# the ramp executor arrives with Phase 2.3. 50 ms per 3 dB keeps a 20 dB change under 0.5 s.
+# Pause between ramp steps, applied by ``application.ramp.RampExecutor`` (task 2.3).
+# 50 ms per 3 dB keeps a 20 dB change under 0.5 s.
 # Decision 1.0-Q4 (2026-12-03).
 RAMP_STEP_INTERVAL_MS: Final = 50.0
 
@@ -239,8 +241,10 @@ class SafetyGuard:
     (the sweep's own fade); any change of a set level goes through ``plan_level_change`` and its
     steps are applied with an E-STOP check before each one.
 
-    Known limitation (minimal version): the guard does not track the level actually applied on
-    each path; it trusts the ``current_dbfs`` given by the caller. Phase 2.3 adds tracking.
+    Applied levels (task 2.3): the guard keeps the stimulus level last applied on each path,
+    recorded by whoever applies it (``RampExecutor``, ``play_guarded``). Every path starts silent
+    and returns to silence on a trip, since the audio adapters output silence from the next
+    block. ``plan_change_to`` plans from that tracked level.
     """
 
     def __init__(self, ceilings: OutputCeilings = DEFAULT_OUTPUT_CEILINGS) -> None:
@@ -251,10 +255,15 @@ class SafetyGuard:
         """
         self._ceilings = ceilings
         self._tripped = threading.Event()
+        # Set while not tripped; lets a watcher sleep until a reset instead of polling.
+        self._armed = threading.Event()
+        self._armed.set()
         # Re-entrant: a signal handler (E-STOP key) runs on the thread it interrupts, which may
         # already hold this lock; a plain Lock would deadlock that thread inside trip().
         self._lock = threading.RLock()
         self._trip_reason: str | None = None
+        self._applied_dbfs = dict.fromkeys(OutputPath, SILENCE_FLOOR_DBFS)
+        self._trip_count = 0
 
     @property
     def ceilings(self) -> OutputCeilings:
@@ -282,15 +291,40 @@ class SafetyGuard:
         """
         # The flag comes first and without the lock, so silencing never waits for anything.
         self._tripped.set()
+        self._armed.clear()
         with self._lock:
             first = self._trip_reason is None and self._tripped.is_set()
             if first:
                 self._trip_reason = reason
+                self._trip_count += 1
             kept = self._trip_reason
+            self._applied_dbfs = dict.fromkeys(OutputPath, SILENCE_FLOOR_DBFS)
         if first:
             _LOGGER.warning("E-STOP tripped: %s", reason)
         else:
             _LOGGER.warning("E-STOP trip while already tripped (%s): %s", kept, reason)
+
+    @property
+    def trip_count(self) -> int:
+        """Number of trips since creation, counting repeated trips before a reset once.
+
+        Lets a watcher tell a new trip from the one it already handled. May lag
+        ``is_tripped()`` for a moment, because the flag is set first.
+        """
+        with self._lock:
+            return self._trip_count
+
+    def wait_until_tripped(self, timeout_s: float) -> bool:
+        """Block until the E-STOP trips or ``timeout_s`` passes; return ``is_tripped()``.
+
+        For the thread that sends the Tesira mutes (``EmergencyStop``): it wakes on the trip
+        itself, not on a poll.
+        """
+        return self._tripped.wait(timeout_s)
+
+    def wait_until_reset(self, timeout_s: float) -> bool:
+        """Block until the guard is not tripped or ``timeout_s`` passes; True if not tripped."""
+        return self._armed.wait(timeout_s)
 
     def reset(self) -> None:
         """Clear the E-STOP. The only way to reopen the guard after a trip."""
@@ -299,6 +333,7 @@ class SafetyGuard:
             reason = self._trip_reason
             self._trip_reason = None
             self._tripped.clear()
+            self._armed.set()
         if was_tripped:
             _LOGGER.warning("E-STOP reset (was tripped: %s)", reason)
         else:
@@ -367,6 +402,36 @@ class SafetyGuard:
             raise LevelAboveCeilingError(msg)
         self.authorise_level(path, target_dbfs)
         return plan_ramp(current_dbfs, target_dbfs)
+
+    def applied_dbfs(self, path: OutputPath) -> float:
+        """The stimulus level last applied on ``path``; ``SILENCE_FLOOR_DBFS`` when silent."""
+        with self._lock:
+            return self._applied_dbfs[path]
+
+    def record_applied(self, path: OutputPath, level_dbfs: float) -> None:
+        """Record the level just applied on ``path``.
+
+        Silence (``SILENCE_FLOOR_DBFS``) may be recorded at any time, also while tripped; any
+        other level must be authorised.
+
+        Raises:
+            InvalidLevelError: If the level is not valid.
+            EmergencyStopActiveError: If tripped and the level is not silence.
+            LevelAboveCeilingError: If the level is above the path's ceiling.
+        """
+        require_valid_level_dbfs(level_dbfs, "applied level")
+        if level_dbfs > SILENCE_FLOOR_DBFS:
+            self.authorise_level(path, level_dbfs)
+        with self._lock:
+            self._applied_dbfs[path] = level_dbfs
+
+    def plan_change_to(self, path: OutputPath, target_dbfs: float) -> tuple[float, ...]:
+        """Plan a ramp from the tracked applied level of ``path`` to ``target_dbfs``.
+
+        Raises:
+            See ``plan_level_change``.
+        """
+        return self.plan_level_change(path, self.applied_dbfs(path), target_dbfs)
 
     def _require_not_tripped(self) -> None:
         if self._tripped.is_set():
