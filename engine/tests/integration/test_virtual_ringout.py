@@ -4,6 +4,10 @@ The loop is closed in the time domain through the virtual room's H and a G built
 settings; the prediction uses the same H and G in the frequency domain. Both describe the same
 system, so the simulated threshold must match the phase-aware prediction (decision V2) within
 1 dB, and never lie below the rho prediction, which is a lower bound.
+
+What this proves: the loop simulation, G and the prediction agree with each other. It does not
+validate the room model itself (both sides use the same H); the room is checked against Eyring,
+Barron's theory and the free field in tests/unit/test_virtual_room.py.
 """
 
 import math
@@ -175,5 +179,8 @@ def test_simulated_ring_out_matches_the_prediction(case: Case) -> None:
     numbers = f"rho {rho.master_db:+.2f}, nyquist {nyquist.master_db:+.2f}, sim {simulated:+.2f}"
     # +-1 dB: the gate of the phase file; the arithmetic of both sides is the same system.
     assert simulated == pytest.approx(nyquist.master_db, abs=1.0), numbers
+    # Tighter, to catch regressions: the bisection step (0.05 dB) plus the crossing
+    # interpolation on the 0.25 Hz grid; 0.07 dB was the largest difference seen.
+    assert simulated == pytest.approx(nyquist.master_db, abs=0.2), numbers
     # rho is a lower bound of the threshold (model/ringout.py); 0.05 dB = the bisection step.
     assert rho.master_db <= simulated + 0.05, numbers

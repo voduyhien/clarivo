@@ -88,6 +88,12 @@ class ClosedLoop:
         n_l, n_z = len(self._lobes), len(self._zones)
         self._gains = np.zeros((n_z, n_l))
         self._delays = np.zeros((n_z, n_l), dtype=np.int64)
+        unknown = (set(settings.input_gain_db) - set(self._lobes)) | (
+            set(settings.zone_level_db) - set(self._zones)
+        )
+        if unknown:
+            msg = f"settings name zones or lobes not in H: {sorted(map(str, unknown))}"
+            raise InvalidSimulationParameterError(msg)
         for (zone, lobe), crosspoint in settings.crosspoints.items():
             if zone not in self._zones or lobe not in self._lobes:
                 msg = f"crosspoint ({zone}, {lobe}) names a zone or lobe not in H"

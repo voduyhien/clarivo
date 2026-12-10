@@ -99,6 +99,17 @@ def test_refuses_bad_settings(settings: DspMatrixSettings, match: str) -> None:
         ClosedLoop(_random_h(), settings)
 
 
+def test_refuses_gains_for_unknown_lobes_or_zones() -> None:
+    # lobe_to_zone refuses them; a silent ignore would make G differ from the prediction.
+    settings = DspMatrixSettings(
+        _settings().crosspoints,
+        input_gain_db={LobeId(uuid.uuid4()): 0.0},
+        common_latency_ms=LATENCY_MS,
+    )
+    with pytest.raises(InvalidSimulationParameterError, match="not in H"):
+        ClosedLoop(_random_h(), settings)
+
+
 def test_refuses_a_loop_shorter_than_one_block() -> None:
     with pytest.raises(InvalidSimulationParameterError, match="under one block"):
         ClosedLoop(_random_h(first=2), _settings(), block_frames=64)
