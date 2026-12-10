@@ -27,6 +27,7 @@ def _box(alpha: float = 0.99, scattering: float = 0.3) -> TraceBox:
         scattering=scattering,
         air_per_m=np.zeros(2),
         speed_m_s=343.0,
+        band_centers_hz=np.array([500.0, 1000.0]),
     )
 
 

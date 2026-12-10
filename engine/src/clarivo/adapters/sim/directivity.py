@@ -1,8 +1,8 @@
 """Directivity patterns of the virtual room's sources and receivers (task 2.4).
 
-All patterns are rotationally symmetric about their aim and frequency independent; they are
-modelling assumptions recorded for Hiển (decision V3-V5 of task 2.4), not measured polars.
-Each returns an amplitude gain from the cosine of the angle off the aim.
+All patterns are rotationally symmetric about their aim; they are modelling assumptions agreed
+with Hiển (decisions V3-V5 of task 2.4), not measured polars. Each returns an amplitude gain
+from the cosine of the angle off the aim at one frequency (an octave band centre).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ _MIN_OMNI_FRACTION: Final = 0.5
 class DirectivityPattern(Protocol):
     """Amplitude gain as a function of the angle off the aim."""
 
-    def gain(self, cos_off_axis: NDArray[np.float64]) -> NDArray[np.float64]:
+    def gain(self, cos_off_axis: NDArray[np.float64], frequency_hz: float) -> NDArray[np.float64]:
         """Return the amplitude gain for each cosine of the angle off the aim."""
         ...
 
@@ -49,14 +49,26 @@ class CardioidFamily:
             msg = f"omni_fraction must be in [{_MIN_OMNI_FRACTION}, 1], got {a!r}"
             raise InvalidSimulationParameterError(msg)
 
-    def gain(self, cos_off_axis: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Return the amplitude gain for each cosine of the angle off the aim."""
+    def gain(self, cos_off_axis: NDArray[np.float64], frequency_hz: float) -> NDArray[np.float64]:
+        """Return the amplitude gain for each cosine of the angle off the aim (any frequency)."""
+        del frequency_hz  # frequency independent
         a = self.omni_fraction
         return np.asarray(a + (1.0 - a) * cos_off_axis, dtype=np.float64)
 
 
 OMNI: Final = CardioidFamily(1.0)
 CARDIOID: Final = CardioidFamily(0.5)
+# A talker (V5): about 6 dB quieter behind than in front, g(180°) = 0.75 - 0.25 = 1/2.
+SOFT_CARDIOID: Final = CardioidFamily(0.75)
+
+# MXA920 aperture: 0.6 m square (Shure spec sheet, 604 mm; to verify on the bench).
+MXA920_APERTURE_M: Final = 0.6
+# -6 dB full beam width of a uniform aperture D: about 1.2·λ/D rad (H. L. Van Trees, "Optimum
+# Array Processing", Wiley 2002, §2.4: half-power width 0.886·λ/D; -6 dB about 1.21·λ/D).
+_APERTURE_WIDTH_FACTOR: Final = 1.2
+_SPEED_OF_SOUND_M_S: Final = 343.0
+# Widest effective beam kept: a beam this wide is practically omni.
+_WIDEST_BEAM_DEG: Final = 179.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,14 +76,19 @@ class GaussianBeam:
     """A beamformed lobe: Gaussian main lobe in angle, side lobes held at a floor (V3).
 
     ``g(θ) = max(floor, 2^(-(θ / (w/2))²))``, so ``g = 1/2`` (-6 dB) at half the width ``w``.
+    With an aperture, an array cannot be narrower than its diffraction limit, so the width used
+    at frequency f is ``max(w, 1.2·c / (f·D))``: below about 1 kHz an MXA920 lobe widens towards
+    omni (decision V3).
 
     Attributes:
-        width_deg: Full beam width ``w`` at -6 dB, ``0 < w < 180``.
+        width_deg: Full beam width ``w`` at -6 dB as set, ``0 < w < 180``.
         floor_db: Side-lobe level relative to the axis, < 0 dB.
+        aperture_m: Array size ``D``; ``None`` for a frequency-independent beam.
     """
 
     width_deg: float
     floor_db: float
+    aperture_m: float | None = None
 
     def __post_init__(self) -> None:
         w = self.width_deg
@@ -81,11 +98,25 @@ class GaussianBeam:
         if not (math.isfinite(self.floor_db) and self.floor_db < 0.0):
             msg = f"floor_db must be finite and below 0 dB, got {self.floor_db!r}"
             raise InvalidSimulationParameterError(msg)
+        if self.aperture_m is not None and not (
+            math.isfinite(self.aperture_m) and self.aperture_m > 0.0
+        ):
+            msg = f"aperture_m must be positive, got {self.aperture_m!r}"
+            raise InvalidSimulationParameterError(msg)
 
-    def gain(self, cos_off_axis: NDArray[np.float64]) -> NDArray[np.float64]:
+    def width_at_deg(self, frequency_hz: float) -> float:
+        """The -6 dB full width used at ``frequency_hz``."""
+        if self.aperture_m is None or frequency_hz <= 0.0:
+            return self.width_deg if self.aperture_m is None else _WIDEST_BEAM_DEG
+        limit = math.degrees(
+            _APERTURE_WIDTH_FACTOR * _SPEED_OF_SOUND_M_S / (frequency_hz * self.aperture_m)
+        )
+        return min(max(self.width_deg, limit), _WIDEST_BEAM_DEG)
+
+    def gain(self, cos_off_axis: NDArray[np.float64], frequency_hz: float) -> NDArray[np.float64]:
         """Return the amplitude gain for each cosine of the angle off the aim."""
         theta = np.arccos(np.clip(cos_off_axis, -1.0, 1.0))
-        half_width = math.radians(self.width_deg) / 2.0
+        half_width = math.radians(self.width_at_deg(frequency_hz)) / 2.0
         main = _HALF_WIDTH_GAIN ** ((theta / half_width) ** 2)
         floor = 10.0 ** (self.floor_db / _AMPLITUDE_DB_FACTOR)
         return np.asarray(np.maximum(main, floor), dtype=np.float64)

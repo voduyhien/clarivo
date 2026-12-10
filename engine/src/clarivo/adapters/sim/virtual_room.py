@@ -38,7 +38,14 @@ import numpy as np
 import scipy.signal
 from numpy.typing import NDArray
 
-from clarivo.adapters.sim.directivity import CARDIOID, OMNI, DirectivityPattern, GaussianBeam
+from clarivo.adapters.sim.directivity import (
+    CARDIOID,
+    MXA920_APERTURE_M,
+    OMNI,
+    SOFT_CARDIOID,
+    DirectivityPattern,
+    GaussianBeam,
+)
 from clarivo.adapters.sim.errors import InvalidSimulationParameterError, UnsupportedRoomError
 from clarivo.adapters.sim.ray_tracing import (
     BandSplitter,
@@ -81,12 +88,16 @@ DEFAULT_ISM_MAX_ORDER: Final = 3
 DEFAULT_SCATTERING: Final = 0.3
 # Rays per source: 20 000 keeps the late histogram's bin-to-bin spread small at 1 ms bins.
 DEFAULT_RAYS: Final = 20_000
-# Loudspeaker band (V10): real loudspeakers and lobes limit the loop's band; without it the
-# virtual loop could ring far above any prediction band. 100 Hz - 8 kHz, 4th-order Butterworth,
-# as in the Phase 1 loop simulation.
-DEFAULT_SPEAKER_BAND_HZ: Final = (100.0, 8_000.0)
-# Butterworth prototype order; the band-pass has twice this order (8).
-SPEAKER_BAND_ORDER: Final = 4
+# Loudspeaker band (V10, agreed with Hiển): real loudspeakers limit the loop's band; without it
+# the virtual loop could ring far above any prediction band. 70 Hz - 16 kHz, close to a ceiling
+# loudspeaker.
+DEFAULT_SPEAKER_BAND_HZ: Final = (70.0, 16_000.0)
+# Butterworth prototype order; the band-pass has twice this order (4), gentle like a real
+# ceiling loudspeaker's roll-off.
+SPEAKER_BAND_ORDER: Final = 2
+# Lobe side lobes (V3): -15 dB, on the cautious side for feedback (real MXA920 side lobes in the
+# mid band are not published; to measure on the bench).
+DEFAULT_LOBE_FLOOR_DB: Final = -15.0
 # A band centre matches a data centre within 1 % (nominal 1 kHz against exact 1 000.0 Hz).
 _BAND_MATCH_RATIO: Final = 1.01
 # A lobe aim shorter than this has no direction.
@@ -149,6 +160,8 @@ class VirtualRoomConfig:
         speaker_pattern: Loudspeaker directivity about ``Speaker.aim`` (V4).
         talker_pattern: Talker directivity about its facing direction (V5).
         lobe_floor_db: Side-lobe level of the lobes' Gaussian beams (V3).
+        lobe_aperture_m: Array size limiting the lobe width at low frequency (V3); ``None``
+            for a frequency-independent lobe.
         scattering: Scattering coefficient of every surface (V9), frequency independent.
         n_rays: Rays traced per source for the late part.
         ism_max_order: Highest order of the exact image sources; higher orders are traced.
@@ -162,8 +175,9 @@ class VirtualRoomConfig:
     ir_length_s: float
     air_absorption: bool = True
     speaker_pattern: DirectivityPattern = CARDIOID
-    talker_pattern: DirectivityPattern = CARDIOID
-    lobe_floor_db: float = -20.0
+    talker_pattern: DirectivityPattern = SOFT_CARDIOID
+    lobe_floor_db: float = DEFAULT_LOBE_FLOOR_DB
+    lobe_aperture_m: float | None = MXA920_APERTURE_M
     scattering: float = DEFAULT_SCATTERING
     n_rays: int = DEFAULT_RAYS
     ism_max_order: int = DEFAULT_ISM_MAX_ORDER
@@ -349,6 +363,7 @@ class _Simulator:
             scattering=self.config.scattering,
             air_per_m=self.air,
             speed_m_s=SPEED_OF_SOUND_M_S,
+            band_centers_hz=np.array(self.centers),
         )
 
     def _band_absorption(self) -> dict[str, list[float]]:
@@ -397,11 +412,17 @@ class _Simulator:
         arriving = images.positions - receiver.position_m[:, None]  # receiver -> image
         distance = np.linalg.norm(arriving, axis=0)
         leaving = -arriving / distance * images.flips  # the ray as it left the real source
+        cos_source = source_aim @ leaving
+        cos_receiver = receiver_aim @ (arriving / distance)
         gain = (
-            source.pattern.gain(source_aim @ leaving)
-            * receiver.pattern.gain(receiver_aim @ (arriving / distance))
+            np.stack(
+                [
+                    source.pattern.gain(cos_source, f) * receiver.pattern.gain(cos_receiver, f)
+                    for f in self.centers
+                ]
+            )
             / distance
-        )
+        )  # (bands, images)
         delay = distance / SPEED_OF_SOUND_M_S * self.config.fs_hz
         half = FRACTIONAL_DELAY_TAPS // 2
         keep = delay < n - half - 1
@@ -409,7 +430,7 @@ class _Simulator:
         # specular share (1 - s) per reflection, in energy (review B2).
         specular = (1.0 - self.config.scattering) ** (images.orders[keep] / 2.0)
         band_amp = images.damping[:, keep] * (
-            specular * gain[keep] * np.exp(-0.5 * self.air[:, None] * distance[keep])
+            specular * gain[:, keep] * np.exp(-0.5 * self.air[:, None] * distance[keep])
         )
         start = np.floor(delay[keep]).astype(np.int64)
         taps = self.kernel_offsets[None, :] - (delay[keep] - start)[:, None]
@@ -594,7 +615,9 @@ class VirtualRoom:
                     Receiver(
                         at,
                         Direction3D.from_components(*aim),
-                        GaussianBeam(lobe.beam_width_deg, config.lobe_floor_db),
+                        GaussianBeam(
+                            lobe.beam_width_deg, config.lobe_floor_db, config.lobe_aperture_m
+                        ),
                     ),
                 )
             )

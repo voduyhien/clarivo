@@ -63,6 +63,7 @@ class TraceBox:
         absorption: Shape ``(3, 2, n_bands)``: axis, low/high wall, band.
         scattering: Scattering coefficient of every wall, in [0, 1].
         air_per_m: Air energy attenuation per metre, per band.
+        band_centers_hz: Centre of each band, where the directivity is evaluated.
         speed_m_s: Speed of sound.
     """
 
@@ -71,6 +72,7 @@ class TraceBox:
     scattering: float
     air_per_m: NDArray[np.float64]
     speed_m_s: float
+    band_centers_hz: NDArray[np.float64]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -160,9 +162,15 @@ def energy_histograms(  # noqa: PLR0915 - one tracing loop, kept whole
     volumes = [inside_volume_m3(r.position_m, box.size_m) for r in receivers]
 
     directions = _random_directions(rng, n_rays)
-    weight = _FULL_SPHERE_SR / n_rays * source_pattern.gain(directions @ source_aim) ** 2
-    energy = np.repeat(weight[:, None], n_bands, axis=1)
-    start_energy = energy.max(axis=1)
+    cos_source = directions @ source_aim
+    energy = np.stack(
+        [
+            _FULL_SPHERE_SR / n_rays * source_pattern.gain(cos_source, float(f)) ** 2
+            for f in box.band_centers_hz
+        ],
+        axis=1,
+    )
+    start_energy = np.maximum(energy.max(axis=1), np.finfo(np.float64).tiny)
     position = np.repeat(source_m[None, :], n_rays, axis=0)
     travelled = np.zeros(n_rays)
     reflections = np.zeros(n_rays, dtype=np.int64)
@@ -194,11 +202,16 @@ def energy_histograms(  # noqa: PLR0915 - one tracing loop, kept whole
                 continue
             rows = np.nonzero(hit)[0][in_time]
             at_m = at_m[in_time]
-            rgain = receiver.pattern.gain(-u[rows] @ receiver.aim) ** 2
+            cos_receiver = -u[rows] @ receiver.aim
+            rgain = np.stack(
+                [receiver.pattern.gain(cos_receiver, float(f)) ** 2 for f in box.band_centers_hz],
+                axis=1,
+            )
             contribution = (
                 energy[idx[rows]]
+                * rgain
                 * np.exp(-np.outer(at_m - travelled[idx[rows]], box.air_per_m))
-                * (rgain * chord[rows] / volumes[j])[:, None]
+                * (chord[rows] / volumes[j])[:, None]
             )
             bins = (at_m / box.speed_m_s / HISTOGRAM_BIN_S).astype(np.int64)
             for band in range(n_bands):
@@ -255,9 +268,6 @@ def noise_tail(
     # energy, so independent noise per band would lose 17 % of the energy (review B1').
     white = rng.standard_normal(n_samples)
     for band in range(histogram.shape[0]):
-        # White noise of unit energy per sample, scaled per bin to the bin's energy, then
-        # filtered into the band: the band keeps its share of the broadband energy, exactly as
-        # an image-source impulse does (review B1; Vorländer 2020, §11.3).
         envelope = np.repeat(np.sqrt(histogram[band, :n_bins] / bin_samples), bin_samples)
         envelope = np.pad(envelope, (0, max(0, n_samples - envelope.size)))[:n_samples]
         noise = white * envelope

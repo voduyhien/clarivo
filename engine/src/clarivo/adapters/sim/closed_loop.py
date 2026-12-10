@@ -40,12 +40,14 @@ _WHOLE_SAMPLE_TOLERANCE: Final = 1e-6
 MAX_BLOCK_FRAMES: Final = 512
 MIN_BLOCK_FRAMES: Final = 16
 
-# Ring detection: a white-noise burst excites the loop, then it runs on its own. After the
-# burst the slowest pole dominates; the loop rings if the energy in a later window is larger
-# than in an earlier one (a growing pole), and is stable if it is smaller.
+# Ring detection: a white-noise burst excites the loop, then it runs on its own. The loop rings
+# if the energy in a later window is larger than in an earlier one (a growing pole). Windows at
+# 2 s and 3 s: a strong mode that is still dying out can mask a weak growing one for a while.
+# With lobes that widen at low frequency, a 1 s / 2 s pair put one room 0.28 dB too high; 2 s /
+# 3 s gives the exact threshold there and later windows change nothing (task 2.4).
 BURST_S: Final = 0.1
-FIRST_WINDOW_S: Final = 1.0
-SECOND_WINDOW_S: Final = 2.0
+FIRST_WINDOW_S: Final = 2.0
+SECOND_WINDOW_S: Final = 3.0
 WINDOW_S: Final = 0.25
 # Stop early once the lobes are this far above the burst: the loop clearly rings.
 _RUNAWAY_FACTOR: Final = 1e6

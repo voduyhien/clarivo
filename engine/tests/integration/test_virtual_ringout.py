@@ -35,8 +35,8 @@ from clarivo.model.ringout import nyquist_ring_threshold, predict_ring_threshold
 FS_HZ = 48_000.0
 # H on a 0.25 Hz grid, as model.ringout requires for the crossing search.
 PREDICTION_GRID_HZ = 0.25
-# Wide enough to hold every frequency the loudspeaker band (100 Hz - 8 kHz) lets ring.
-BAND_HZ = (50.0, 16_000.0)
+# Wide enough to hold every frequency the loudspeaker band (70 Hz - 16 kHz, gentle) lets ring.
+BAND_HZ = (20.0, 20_000.0)
 DOWN = Direction3D.from_components(0.0, 0.0, -1.0)
 # 1.5 ms = 72 samples: a typical Dante receive + Tesira processing latency.
 LATENCY_MS = 1.5
