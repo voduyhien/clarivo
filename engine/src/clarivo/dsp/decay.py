@@ -25,6 +25,7 @@ from clarivo.dsp.errors import (
     InsufficientDynamicRangeError,
     InvalidParameterError,
     InvalidSignalError,
+    ResponseTooShortError,
 )
 from clarivo.dsp.signals import require_finite_1d, require_valid_sample_rate
 
@@ -219,7 +220,8 @@ def lundeby(ir: NDArray[np.float64], *, fs_hz: float) -> LundebyResult:
         The truncation point, compensation term, noise level, late slope and INR.
 
     Raises:
-        InvalidSignalError: If the response is invalid or too short to analyse.
+        InvalidSignalError: If the response is invalid.
+        ResponseTooShortError: If the response is too short to analyse.
         InsufficientDynamicRangeError: If no decay above the noise can be found.
     """
     require_finite_1d(ir, "ir")
@@ -236,7 +238,7 @@ def lundeby(ir: NDArray[np.float64], *, fs_hz: float) -> LundebyResult:
     interval = max(1, round(LUNDEBY_INITIAL_INTERVAL_S * fs_hz))
     if n < MIN_INTERVALS * interval:
         msg = f"the response is too short: {n} samples, need {MIN_INTERVALS * interval}"
-        raise InvalidSignalError(msg)
+        raise ResponseTooShortError(msg)
 
     # Steps 1-4: preliminary envelope, noise, decay fit and crossing point.
     times, levels = _interval_levels_db(energy, interval)

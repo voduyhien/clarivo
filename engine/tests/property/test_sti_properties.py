@@ -9,14 +9,14 @@ from hypothesis.extra.numpy import arrays
 
 from clarivo.dsp.errors import InsufficientDynamicRangeError
 from clarivo.dsp.mtf import MODULATION_FREQS_HZ
-from clarivo.dsp.sti import male_speech_band_levels_db, sti_from_mtf, sti_indirect
+from clarivo.dsp.sti import male_speech_band_levels_dbspl, sti_from_mtf, sti_indirect
 from dsp_signals import exponential_noise_ir
 
 FS_HZ = 48_000.0
 N_BANDS = 7
 FREQS = np.array(MODULATION_FREQS_HZ)
 DECAY_CONSTANT = 6.0 * math.log(10.0)
-SPEECH = male_speech_band_levels_db(60.0)
+SPEECH = male_speech_band_levels_dbspl(60.0)
 
 
 def _analytic_mtf(t60_s: float) -> np.ndarray:
@@ -30,8 +30,8 @@ def _analytic_mtf(t60_s: float) -> np.ndarray:
     ratio=st.floats(min_value=1.05, max_value=3.0),
 )
 def test_more_reverberation_never_raises_the_sti(t_short_s: float, ratio: float) -> None:
-    short = sti_from_mtf(_analytic_mtf(t_short_s), speech_band_db=SPEECH).sti
-    long = sti_from_mtf(_analytic_mtf(t_short_s * ratio), speech_band_db=SPEECH).sti
+    short = sti_from_mtf(_analytic_mtf(t_short_s), speech_band_dbspl=SPEECH).sti
+    long = sti_from_mtf(_analytic_mtf(t_short_s * ratio), speech_band_dbspl=SPEECH).sti
     assert long <= short
 
 
@@ -42,8 +42,10 @@ def test_more_reverberation_never_raises_the_sti(t_short_s: float, ratio: float)
 )
 def test_a_higher_snr_never_lowers_the_sti(snr_db: float, step_db: float) -> None:
     mtf = _analytic_mtf(0.6)
-    low = sti_from_mtf(mtf, speech_band_db=SPEECH, noise_band_db=SPEECH - snr_db).sti
-    high = sti_from_mtf(mtf, speech_band_db=SPEECH, noise_band_db=SPEECH - snr_db - step_db).sti
+    low = sti_from_mtf(mtf, speech_band_dbspl=SPEECH, noise_band_dbspl=SPEECH - snr_db).sti
+    high = sti_from_mtf(
+        mtf, speech_band_dbspl=SPEECH, noise_band_dbspl=SPEECH - snr_db - step_db
+    ).sti
     assert high >= low
 
 
@@ -54,7 +56,7 @@ def test_a_higher_snr_never_lowers_the_sti(snr_db: float, step_db: float) -> Non
     noise=arrays(np.float64, (N_BANDS,), elements=st.floats(-20.0, 120.0)),
 )
 def test_sti_and_mti_lie_in_0_1(mtf: np.ndarray, speech: np.ndarray, noise: np.ndarray) -> None:
-    result = sti_from_mtf(mtf, speech_band_db=speech, noise_band_db=noise)
+    result = sti_from_mtf(mtf, speech_band_dbspl=speech, noise_band_dbspl=noise)
     assert 0.0 <= result.sti <= 1.0
     assert np.all((result.mti >= 0.0) & (result.mti <= 1.0))
 
@@ -72,7 +74,7 @@ def test_scaling_the_response_does_not_change_the_sti(scale: float, seed: int) -
     outcomes: list[float | None] = []
     for response in (ir, scale * ir):
         try:
-            outcomes.append(sti_indirect(response, fs_hz=FS_HZ, speech_band_db=SPEECH).sti)
+            outcomes.append(sti_indirect(response, fs_hz=FS_HZ, speech_band_dbspl=SPEECH).sti)
         except InsufficientDynamicRangeError:
             outcomes.append(None)
     a, b = outcomes

@@ -31,9 +31,11 @@ from numpy.typing import NDArray
 from clarivo.dsp.bands import Band, octave_bands
 from clarivo.dsp.decay import find_onset, lundeby
 from clarivo.dsp.errors import (
+    InconsistentTableError,
     InsufficientDynamicRangeError,
     InvalidParameterError,
     InvalidSignalError,
+    ResponseTooShortError,
 )
 from clarivo.dsp.filterbank import apply_band_filter, design_band_filter
 from clarivo.dsp.mtf import MODULATION_FREQS_HZ, mtf_from_ir
@@ -41,7 +43,7 @@ from clarivo.dsp.signals import read_only, require_finite_1d, require_valid_samp
 
 # IEC 60268-16: seven octave bands, 125 Hz to 8 kHz (IEC 61260-1 base-10 centres).
 STI_BANDS: Final[tuple[Band, ...]] = octave_bands(125.0, 8_000.0)
-N_STI_BANDS: Final = 7
+N_STI_BANDS: Final = len(STI_BANDS)
 # IEC 60268-16:2020 Annex A (TO VERIFY): male weighting factors, alpha per band and beta per pair
 # of adjacent bands; sum(alpha) - sum(beta) = 1.
 MALE_ALPHA: Final = (0.085, 0.127, 0.230, 0.233, 0.309, 0.224, 0.173)
@@ -62,6 +64,8 @@ _MASKING_PIECES: Final = (
 MASKING_ABOVE_100_DB: Final = -10.0
 # IEC 60268-16: the effective SNR is clipped to ±15 dB before the transmission index.
 SNR_CLIP_DB: Final = 15.0
+# Floating-point rounding allowed when checking that STI lies in [0, 1].
+STI_ROUNDING: Final = 1e-12
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -79,7 +83,7 @@ class StiResult:
     modulation_indices: NDArray[np.float64]
 
 
-def male_speech_band_levels_db(level_dba: float) -> NDArray[np.float64]:
+def male_speech_band_levels_dbspl(level_dba: float) -> NDArray[np.float64]:
     """Octave-band levels of male speech with the given A-weighted level.
 
     Args:
@@ -98,26 +102,37 @@ def male_speech_band_levels_db(level_dba: float) -> NDArray[np.float64]:
     return level_dba + np.array(MALE_SPEECH_RELATIVE_DB, dtype=np.float64)
 
 
-def auditory_masking_db(level_db: float) -> float:
-    """Level-dependent auditory masking slope ``amdB`` for a band at ``level_db`` (dB SPL)."""
-    for upper_db, slope, offset_db in _MASKING_PIECES:
-        if level_db < upper_db:
-            return slope * level_db + offset_db
+def auditory_masking_db(level_dbspl: float) -> float:
+    """Level-dependent auditory masking slope ``amdB`` of a band on the band above it.
+
+    Source: IEC 60268-16 Annex A (values of edition 4, 2011; unchanged in edition 5 TO VERIFY).
+    The pieces join at 63 and 67 dB; at 100 dB the published constant -10 dB follows
+    ``0.5·L - 59.8`` = -9.8 dB, a 0.2 dB step kept as published.
+
+    Args:
+        level_dbspl: Level of the masking band (speech plus noise), dB SPL.
+
+    Returns:
+        Masking slope in dB: the masking intensity is the band intensity times ``10^(amdB/10)``.
+    """
+    for upper_dbspl, slope, offset_db in _MASKING_PIECES:
+        if level_dbspl < upper_dbspl:
+            return slope * level_dbspl + offset_db
     return MASKING_ABOVE_100_DB
 
 
 def sti_from_mtf(
     mtf: NDArray[np.float64],
     *,
-    speech_band_db: NDArray[np.float64],
-    noise_band_db: NDArray[np.float64] | None = None,
+    speech_band_dbspl: NDArray[np.float64],
+    noise_band_dbspl: NDArray[np.float64] | None = None,
 ) -> StiResult:
     """STI from the noise-free modulation transfer and the speech and noise band levels.
 
     Args:
         mtf: Noise-free modulation transfer ``m_{k,f}``, shape ``(7, 14)``, values in ``[0, 1]``.
-        speech_band_db: Speech level per band at the listener, dB SPL, shape ``(7,)``.
-        noise_band_db: Background noise per band, dB SPL, shape ``(7,)``; ``None`` for none.
+        speech_band_dbspl: Speech level per band at the listener, dB SPL, shape ``(7,)``.
+        noise_band_dbspl: Background noise per band, dB SPL, shape ``(7,)``; ``None`` for none.
 
     Returns:
         STI, MTI per band and the corrected modulation indices.
@@ -125,16 +140,17 @@ def sti_from_mtf(
     Raises:
         InvalidSignalError: If a shape is wrong, a level is not finite or an MTF value lies
             outside ``[0, 1]``.
+        InconsistentTableError: If the weighting tables give an STI outside ``[0, 1]``.
     """
     expected = (N_STI_BANDS, len(MODULATION_FREQS_HZ))
     if mtf.shape != expected or not np.all(np.isfinite(mtf)) or np.any((mtf < 0) | (mtf > 1)):
         msg = f"mtf must have shape {expected} with values in [0, 1]"
         raise InvalidSignalError(msg)
-    speech = _band_intensities(speech_band_db, "speech_band_db")
+    speech = _band_intensities(speech_band_dbspl, "speech_band_dbspl")
     noise = (
         np.zeros(N_STI_BANDS)
-        if noise_band_db is None
-        else _band_intensities(noise_band_db, "noise_band_db")
+        if noise_band_dbspl is None
+        else _band_intensities(noise_band_dbspl, "noise_band_dbspl")
     )
     total = speech + noise
     masking = np.zeros(N_STI_BANDS)
@@ -149,6 +165,11 @@ def sti_from_mtf(
     ti = (np.clip(snr_db, -SNR_CLIP_DB, SNR_CLIP_DB) + SNR_CLIP_DB) / (2.0 * SNR_CLIP_DB)
     mti = np.mean(ti, axis=1)
     sti = float(np.dot(MALE_ALPHA, mti) - np.dot(MALE_BETA, np.sqrt(mti[:-1] * mti[1:])))
+    # With every MTI in [0, 1] the weights keep STI in [0, 1] (each alpha_k exceeds half its
+    # neighbouring betas); only rounding can step outside, so anything more is a table error.
+    if not -STI_ROUNDING <= sti <= 1.0 + STI_ROUNDING:
+        msg = f"STI {sti!r} outside [0, 1]: the weighting tables are inconsistent"
+        raise InconsistentTableError(msg)
     return StiResult(
         sti=min(1.0, max(0.0, sti)),
         mti=read_only(mti),
@@ -160,22 +181,24 @@ def sti_indirect(
     ir: NDArray[np.float64],
     *,
     fs_hz: float,
-    speech_band_db: NDArray[np.float64],
-    noise_band_db: NDArray[np.float64] | None = None,
+    speech_band_dbspl: NDArray[np.float64],
+    noise_band_dbspl: NDArray[np.float64] | None = None,
 ) -> StiResult:
     """STI by the indirect method from an impulse response (IEC 60268-16:2020 Annex A, TO VERIFY).
 
     The onset is found on the broadband response; each STI band is filtered forward (proposal
     S8: the MTF follows the energy envelope in time, as C50 does) and cut at
     its Lundeby truncation point, so the noise tail of a measured response does not count as
-    reverberation (decision S3). The background noise enters only through ``noise_band_db``.
-    A band response too short for Lundeby has no noise tail and is used whole.
+    reverberation (decision S3). The background noise enters only through ``noise_band_dbspl``.
+    A band response too short for Lundeby has no noise tail and is used whole. Lundeby's tail
+    compensation is not added: the energy of the decay below the noise is left out, which raises
+    the MTF slightly (STI within 0.005 of a clean response at a -25 dB noise floor, task 2.2).
 
     Args:
         ir: Broadband impulse response, any leading silence.
         fs_hz: Sample rate; the 8 kHz band needs ``fs_hz`` >= 28.2 kHz (filter bank limit).
-        speech_band_db: Speech level per band at the listener, dB SPL, shape ``(7,)``.
-        noise_band_db: Background noise per band, dB SPL, shape ``(7,)``; ``None`` for none.
+        speech_band_dbspl: Speech level per band at the listener, dB SPL, shape ``(7,)``.
+        noise_band_dbspl: Background noise per band, dB SPL, shape ``(7,)``; ``None`` for none.
 
     Returns:
         STI, MTI per band and the corrected modulation indices.
@@ -184,6 +207,7 @@ def sti_indirect(
         InvalidSignalError: If the response or a level is invalid.
         InvalidParameterError: If the sample rate is invalid or too low for the 8 kHz band.
         InsufficientDynamicRangeError: If no decay is found in a band (the band is named).
+        InconsistentTableError: If the weighting tables give an STI outside ``[0, 1]``.
     """
     require_finite_1d(ir, "ir")
     require_valid_sample_rate(fs_hz)
@@ -196,10 +220,12 @@ def sti_indirect(
         except InsufficientDynamicRangeError as error:
             msg = f"{band.center_hz:.0f} Hz band: {error}"
             raise InsufficientDynamicRangeError(msg) from error
-        except InvalidSignalError:
+        except ResponseTooShortError:
             truncation = band_ir.size  # too short for Lundeby: no noise tail to remove
         rows.append(mtf_from_ir(band_ir[:truncation], fs_hz=fs_hz))
-    return sti_from_mtf(np.array(rows), speech_band_db=speech_band_db, noise_band_db=noise_band_db)
+    return sti_from_mtf(
+        np.array(rows), speech_band_dbspl=speech_band_dbspl, noise_band_dbspl=noise_band_dbspl
+    )
 
 
 def _band_intensities(levels_db: NDArray[np.float64], what: str) -> NDArray[np.float64]:

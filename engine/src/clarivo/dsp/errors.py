@@ -15,3 +15,11 @@ class InvalidParameterError(DspError, ValueError):
 
 class InsufficientDynamicRangeError(DspError, ValueError):
     """A decay does not cover the level range a parameter needs above the noise (ISO 3382)."""
+
+
+class ResponseTooShortError(InvalidSignalError):
+    """A response is too short for an analysis that needs a noise tail (Lundeby)."""
+
+
+class InconsistentTableError(DspError):
+    """Published constants (e.g. STI weighting factors) give a result outside its range."""
