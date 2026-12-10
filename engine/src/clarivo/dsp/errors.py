@@ -11,3 +11,7 @@ class InvalidSignalError(DspError, ValueError):
 
 class InvalidParameterError(DspError, ValueError):
     """A processing parameter is out of range (frequency, duration, fade, factor)."""
+
+
+class InsufficientDynamicRangeError(DspError, ValueError):
+    """A decay does not cover the level range a parameter needs above the noise (ISO 3382)."""
