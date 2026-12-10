@@ -114,7 +114,12 @@ class MeasureNoiseFloor:
         wanted = math.ceil(self._duration_s * fs_hz)
         require_not_tripped(rig.guard)
         rig.operator.request_placement(mic, cancel=cancel)
-        with measuring(rig, MeasurementMuteLayout.for_room(room), cancel=cancel):
+        with measuring(
+            rig,
+            MeasurementMuteLayout.for_room(room),
+            cancel=cancel,
+            open_measurement_path=False,
+        ):
             meas_in_gain_db = rig.dsp.get_level(MEASUREMENT_INPUT, FIRST_CHANNEL)
             samples = self._record(channels, wanted, cancel=cancel, progress=progress)
         receivers: tuple[Receiver, ...] = (mic, *(LobeReceiver(lid) for lid in lobe_ids))

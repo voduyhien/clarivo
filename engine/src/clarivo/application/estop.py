@@ -59,7 +59,8 @@ class EstopReport:
         reason: Reason of the trip.
         noticed_at_s: Monotonic time the thread woke on the trip.
         voice_lift_muted_at_s: Monotonic time ``CL_Master`` was muted; None if it never was.
-        measurement_muted_at_s: Monotonic time ``CL_MeasMute`` was muted; None if never.
+        measurement_muted_at_s: Monotonic time ``CL_MeasMaster`` was muted (ADR-0019); None if
+            never.
         errors: One message per failed attempt.
     """
 

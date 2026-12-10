@@ -51,8 +51,8 @@ MEASUREMENT_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 MEASUREMENT_INPUT = LevelPoint(LevelRole.MEASUREMENT_INPUT)
 # CL_Master, CL_MeasMaster and CL_MeasIn are single-channel blocks.
 FIRST_CHANNEL = 1
-# CL_MeasMute is a gate, not a gain: open means 0 dB.
-MEASUREMENT_MUTE_OPEN_DB = 0.0
+# CL_MeasMaster and CL_MeasMute are gates, not gains: open means 0 dB.
+MEASUREMENT_GATE_OPEN_DB = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +86,11 @@ class MeasurementRig:
 
 @contextmanager
 def measuring(
-    rig: MeasurementRig, mute_layout: MeasurementMuteLayout, *, cancel: CancelToken
+    rig: MeasurementRig,
+    mute_layout: MeasurementMuteLayout,
+    *,
+    cancel: CancelToken,
+    open_measurement_path: bool = True,
 ) -> Iterator[None]:
     """Hold the bench in measurement state for the ``with`` block (see the module docstring).
 
@@ -94,6 +98,8 @@ def measuring(
         rig: The bench.
         mute_layout: The channels of ``CL_MeasMute``, all muted before the snapshot.
         cancel: Stops the ramp of ``CL_MeasMaster``.
+        open_measurement_path: False to leave ``CL_MeasMaster`` muted (a noise recording plays
+            nothing and need not wait for the ramp).
 
     Raises:
         EmergencyStopActiveError: If the guard is tripped; nothing is changed.
@@ -101,8 +107,9 @@ def measuring(
     require_not_tripped(rig.guard)
     with SafeMeasurementSession(rig.guard, rig.dsp):
         rig.dsp.set_mute(MASTER, FIRST_CHANNEL, muted=True)
-        # A channel left open by an earlier failure must not be saved in the snapshot and
-        # reopened by its restore (review of L12, S2).
+        # A block left open by an earlier failure must not be saved in the snapshot and
+        # reopened by its restore (reviews of L12 S2 and of ADR-0019).
+        rig.dsp.set_mute(MEASUREMENT_MASTER, FIRST_CHANNEL, muted=True)
         for channel in range(1, mute_layout.n_channels + 1):
             rig.dsp.set_mute(MEASUREMENT_MUTE, channel, muted=True)
         snapshot = rig.dsp.take_snapshot()
@@ -110,18 +117,23 @@ def measuring(
             for array in rig.mic_arrays:
                 array.set_measurement_mode(enabled=True)
             # Every CL_MeasMute channel is muted, so this opens nothing yet (ADR-0019).
-            rig.ramp.unmute_ramped(
-                rig.dsp,
-                MEASUREMENT_MASTER,
-                FIRST_CHANNEL,
-                target_db=MEASUREMENT_MUTE_OPEN_DB,
-                cancel=cancel,
-            )
+            if open_measurement_path:
+                rig.ramp.unmute_ramped(
+                    rig.dsp,
+                    MEASUREMENT_MASTER,
+                    FIRST_CHANNEL,
+                    target_db=MEASUREMENT_GATE_OPEN_DB,
+                    cancel=cancel,
+                )
             yield
             # A trip without an exception (E-STOP pressed during the last step) is an error too:
             # the session recalls the safe preset instead of restoring the snapshot.
             require_not_tripped(rig.guard)
             rig.dsp.set_mute(MEASUREMENT_MASTER, FIRST_CHANNEL, muted=True)
+        except BaseException:
+            # Best effort before the session's safe preset, in case the preset fails too.
+            _mute_quietly(rig.dsp, MEASUREMENT_MASTER)
+            raise
         finally:
             ended = _end_measurement_mode(rig.mic_arrays)
         if ended is not None:
@@ -150,3 +162,10 @@ def _end_measurement_mode(arrays: tuple[MicArrayController, ...]) -> Exception |
             _LOGGER.exception("could not end measurement mode on an MXA920")
             first = first or error
     return first
+
+
+def _mute_quietly(dsp: DspController, point: LevelPoint) -> None:
+    try:
+        dsp.set_mute(point, FIRST_CHANNEL, muted=True)
+    except Exception:  # reason: the original error is re-raised; the safe preset follows
+        _LOGGER.exception("could not mute %s after a failed measurement", point)

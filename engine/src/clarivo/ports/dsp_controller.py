@@ -372,7 +372,11 @@ class DspSafeState(Protocol):
     """Return the DSP to its safe state (CLAUDE.md §6)."""
 
     def restore_safe_state(self) -> None:
-        """Recall the safe preset: ``CL_Master`` and ``CL_MeasMute`` muted (ADR-0017, E1)."""
+        """Recall the safe preset (E1).
+
+        ``CL_Master``, ``CL_MeasMaster`` and every ``CL_MeasMute`` channel muted (ADR-0017,
+        ADR-0019).
+        """
         ...
 
 

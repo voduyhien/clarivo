@@ -229,7 +229,7 @@ class SimDsp:
     # --- DspSafeState and DspSnapshots ----------------------------------------------------
 
     def restore_safe_state(self) -> None:
-        """Recall the safe preset: ``CL_Master`` and ``CL_MeasMute`` muted."""
+        """Recall the safe preset: mute ``CL_Master``, ``CL_MeasMaster``, all ``CL_MeasMute``."""
         with self._lock:
             self._state.muted.update(self._safe_mutes())
 

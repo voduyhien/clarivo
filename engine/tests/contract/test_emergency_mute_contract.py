@@ -1,4 +1,4 @@
-"""Contract of the ``EmergencyMute`` port (ADR-0016, ADR-0017): bounded time per call."""
+"""Contract of the ``EmergencyMute`` port (ADR-0016, ADR-0017, ADR-0019): bounded time per call."""
 
 import time
 from collections.abc import Callable

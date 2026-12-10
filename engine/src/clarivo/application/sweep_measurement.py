@@ -13,8 +13,8 @@ from typing import Final
 
 from clarivo.application.guarded_audio import play_guarded
 from clarivo.application.measurement_rig import (
+    MEASUREMENT_GATE_OPEN_DB,
     MEASUREMENT_MUTE,
-    MEASUREMENT_MUTE_OPEN_DB,
     MeasurementRig,
 )
 from clarivo.application.safety import OutputPath
@@ -131,7 +131,7 @@ def measure_sweep(
     # always allowed.
     try:
         rig.ramp.unmute_ramped(
-            rig.dsp, MEASUREMENT_MUTE, channel, target_db=MEASUREMENT_MUTE_OPEN_DB, cancel=cancel
+            rig.dsp, MEASUREMENT_MUTE, channel, target_db=MEASUREMENT_GATE_OPEN_DB, cancel=cancel
         )
         recording = play_guarded(
             rig.audio,

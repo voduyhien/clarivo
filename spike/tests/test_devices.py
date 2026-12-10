@@ -59,9 +59,9 @@ class TestConsoleOperator:
 class TestSafeStateBanner:
     def test_measure_h_mutes_the_measurement_path(self) -> None:
         # The H/S stimulus enters after CL_Master (docs/spec/tesira-template.md §1), so muting
-        # CL_Master alone is not enough: ADR-0017 mutes CL_MeasMute, or the router by hand.
+        # CL_Master alone is not enough: ADR-0019 mutes CL_MeasMaster, or the router by hand.
         banner = safe_state_banner("measure-h", reason="E-STOP")
-        assert "Mute CL_MeasMute" in banner
+        assert "Mute CL_MeasMaster" in banner
         assert "CL_MeasRouter" in banner
 
     def test_measure_g_mutes_cl_master(self) -> None:

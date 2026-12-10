@@ -207,7 +207,8 @@ class TestMeasurementRoutes:
         ],
     )
     def test_the_measurement_mute_silences_every_route(self, route: MeasurementRoute) -> None:
-        # ADR-0017: the E-STOP silences the talker simulator only through CL_MeasMute.
+        # ADR-0017/0019: the E-STOP silences the talker simulator only through the measurement
+        # mutes (CL_MeasMaster).
         audio, dsp = _bench()
         audio.place_measurement_mic_at_seat(_room().seats[0].id)
         audio.place_talker_simulator(_room().talker_positions[0].id)
@@ -299,7 +300,7 @@ class TestWiring:
 
 class TestSafety:
     def test_a_mute_mid_run_stops_the_drive_from_the_next_block(self) -> None:
-        # The E-STOP mutes CL_MeasMute from another thread; here from inside the source, at
+        # The E-STOP mutes CL_MeasMaster from another thread; here from inside the source, at
         # block 3. What was already played keeps decaying; nothing new is driven.
         audio, dsp = _bench()
         audio.place_measurement_mic_at_seat(_room().seats[0].id)

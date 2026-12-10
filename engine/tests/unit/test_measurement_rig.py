@@ -76,11 +76,12 @@ def test_the_bench_goes_into_measurement_state_and_back_in_order() -> None:
     snapshot_at = names.index("take_snapshot")
     assert _mutes(dsp)[0] == (MASTER, True)
     assert _meas_mute_calls(dsp) == [(ch, True) for ch in range(1, 8)]
-    assert names[:snapshot_at] == ["set_mute"] * 8
-    # CL_MeasMaster opened with the ramp after the snapshot, muted again on the way out
-    # (ADR-0019).
+    # CL_Master, CL_MeasMaster and the seven CL_MeasMute channels.
+    assert names[:snapshot_at] == ["set_mute"] * 9
+    # CL_MeasMaster muted before the snapshot, opened with the ramp after it, muted again on
+    # the way out (ADR-0019).
     master_mutes = [m for p, m in _mutes(dsp) if p == MEASUREMENT_MASTER]
-    assert master_mutes == [False, True]
+    assert master_mutes == [True, False, True]
     assert names[-1] == "restore_snapshot"
     assert "restore_snapshot" not in inside
     assert array.measurement_mode == [True, False]
@@ -383,3 +384,33 @@ class TestNoiseRecording:
                 room, MicAtSeat(room.seats[0].id), cancel=CancelToken(), progress=no_progress
             )
         assert operator.asked == 0
+
+
+def test_a_measurement_master_left_open_is_muted_before_the_snapshot() -> None:
+    # Review of ADR-0019, M-a: restoring the snapshot must not reopen CL_MeasMaster.
+    room = valid_room()
+    dsp = SimDsp(room)
+    dsp.set_mute(MEASUREMENT_MASTER, 1, muted=False)  # left open, e.g. by a failed preset
+    rig = dataclasses.replace(_rig(SafetyGuard(), FakeDsp(), ()), dsp=dsp)
+    with measuring(rig, MeasurementMuteLayout.for_room(room), cancel=CancelToken()):
+        assert not dsp.is_muted(MEASUREMENT_MASTER, 1)
+    assert dsp.is_muted(MEASUREMENT_MASTER, 1)
+
+
+def test_a_noise_recording_leaves_the_measurement_path_closed() -> None:
+    dsp = FakeDsp()
+    with measuring(
+        _rig(SafetyGuard(), dsp, ()), MUTE_LAYOUT, cancel=CancelToken(), open_measurement_path=False
+    ):
+        pass
+    assert False not in [m for p, m in _mutes(dsp) if p == MEASUREMENT_MASTER]
+
+
+def test_an_error_mutes_the_measurement_master_even_if_the_preset_fails() -> None:
+    dsp = FakeDsp(fail_on="restore_safe_state")
+    with (
+        pytest.raises(ValueError, match="original"),
+        measuring(_rig(SafetyGuard(), dsp, ()), MUTE_LAYOUT, cancel=CancelToken()),
+    ):
+        raise ValueError("original")
+    assert [m for p, m in _mutes(dsp) if p == MEASUREMENT_MASTER][-1] is True

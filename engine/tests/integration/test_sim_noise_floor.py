@@ -83,6 +83,7 @@ def test_the_planted_noise_floor_is_measured_in_every_band_and_receiver() -> Non
     meas_mute = LevelPoint(LevelRole.MEASUREMENT_MUTE)
     n_channels = bench.dsp.measurement_mute_layout.n_channels
     assert all(bench.dsp.is_muted(meas_mute, ch) for ch in range(1, n_channels + 1))
+    assert bench.dsp.is_muted(LevelPoint(LevelRole.MEASUREMENT_MASTER), 1)
 
 
 def test_a_cancel_stores_nothing() -> None:

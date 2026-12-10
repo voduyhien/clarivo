@@ -16,14 +16,14 @@ from typing import Protocol, TextIO
 # connection yet (docs/bench/device-commands-1.3.md group A), so the DVS side goes silent by
 # itself and Tesira is put in a safe state by the operator. The H/S stimulus enters at
 # CL_ZoneSum through CL_MeasRouter, after CL_Master, so muting CL_Master does not silence it:
-# ADR-0017 adds CL_MeasMute after CL_MeasRouter, and the E-STOP mutes both.
+# ADR-0017/0019: the E-STOP mutes CL_Master and CL_MeasMaster (the measurement path).
 SAFE_STATE_STEPS = {
     "measure-h": (
-        "Mute CL_MeasMute và CL_Master (ADR-0017). File bàn thử chưa có CL_MeasMute: "
+        "Mute CL_MeasMaster và CL_Master (ADR-0019). File bàn thử chưa có CL_MeasMaster: "
         "bỏ chọn mọi đầu ra của CL_MeasRouter."
     ),
     "survey": (
-        "Mute CL_MeasMute và CL_Master (ADR-0017). File bàn thử chưa có CL_MeasMute: "
+        "Mute CL_MeasMaster và CL_Master (ADR-0019). File bàn thử chưa có CL_MeasMaster: "
         "bỏ chọn mọi đầu ra của CL_MeasRouter. Sau đó trả MXA920 về cấu hình voice lift: "
         "IntelliMix (AGC, NR, automix) tắt/bypass trên mọi lobe."
     ),
