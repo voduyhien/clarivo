@@ -25,6 +25,7 @@ FS/FS ratios (ADR-0012). PEQ and the band filter are not applied (S3).
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -57,6 +58,11 @@ _AMPLITUDE_DB_FACTOR: Final = 20.0
 _POWER_DB_FACTOR: Final = 10.0
 _MS_PER_S: Final = 1_000.0
 _FIRST_LOBE_INPUT: Final = 2
+# Noise is drawn in buffers this long and sliced block by block, so a streamed noise keeps its
+# low frequencies (a 256-sample draw has nothing below fs/256). 2^17 samples = 2.7 s at 48 kHz.
+_NOISE_BUFFER_SAMPLES: Final = 2**17
+# Lower edge of the noise floor: the audio band (IEC 61672-1 weightings start at 10-20 Hz).
+PINK_LOW_HZ: Final = 20.0
 
 _MASTER = LevelPoint(LevelRole.MASTER)
 _MEAS_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
@@ -69,16 +75,35 @@ def _linear(level_db: float | None) -> float:
     return 0.0 if level_db is None else 10.0 ** (level_db / _AMPLITUDE_DB_FACTOR)
 
 
-def pink_noise(n_samples: int, rng: np.random.Generator) -> NDArray[np.float64]:
-    """Unit-RMS pink noise: white noise shaped by ``1/sqrt(f)`` in the frequency domain.
+def pink_noise(n_samples: int, rng: np.random.Generator, fs_hz: float) -> NDArray[np.float64]:
+    """Unit-RMS pink noise over the audio band: white noise shaped by ``1/sqrt(f)``.
 
-    Equal energy per octave (-3 dB per octave in a narrow-band spectrum); DC is removed.
+    Equal energy per octave (-3 dB per octave in a narrow-band spectrum) from
+    ``PINK_LOW_HZ`` up; nothing below, so a short slice carries no sub-audio drift.
     """
     spectrum = np.fft.rfft(rng.standard_normal(n_samples))
-    bins = np.arange(spectrum.size, dtype=np.float64)
-    bins[0] = np.inf
-    noise = np.fft.irfft(spectrum / np.sqrt(bins), n=n_samples)
+    freqs = np.fft.rfftfreq(n_samples, 1.0 / fs_hz)
+    shape = np.zeros_like(freqs)
+    audible = freqs >= PINK_LOW_HZ
+    shape[audible] = 1.0 / np.sqrt(freqs[audible])
+    noise = np.fft.irfft(spectrum * shape, n=n_samples)
     return np.asarray(noise / np.sqrt(np.mean(noise**2)), dtype=np.float64)
+
+
+class _PinkStream:
+    """Independent pink noise on ``n_rows`` inputs, handed out in consecutive slices."""
+
+    def __init__(self, n_rows: int, scale: float, rng: np.random.Generator, fs_hz: float) -> None:
+        self._rows, self._scale, self._rng, self._fs_hz = n_rows, scale, rng, fs_hz
+        self._buffer = np.zeros((n_rows, 0))
+
+    def take(self, n_frames: int) -> NDArray[np.float64]:
+        while self._buffer.shape[1] < n_frames:
+            size = max(n_frames, _NOISE_BUFFER_SAMPLES)
+            fresh = np.stack([pink_noise(size, self._rng, self._fs_hz) for _ in range(self._rows)])
+            self._buffer = np.concatenate([self._buffer, self._scale * fresh], axis=1)
+        out, self._buffer = self._buffer[:, :n_frames], self._buffer[:, n_frames:]
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +191,13 @@ class _Drive:
     talker: list[NDArray[np.float64]] = field(default_factory=list)
 
 
+def _row(ids: tuple[object, ...], wanted: object, what: str) -> int:
+    if wanted not in ids:
+        msg = f"the virtual room has no {what} {wanted}"
+        raise InvalidSimulationParameterError(msg)
+    return ids.index(wanted)
+
+
 def _convolve_into(
     out: NDArray[np.float64], signal: NDArray[np.float64], ir: NDArray[np.float64]
 ) -> None:
@@ -190,6 +222,7 @@ class SimAudioIO:
         noise: NoiseFloor | None = NoiseFloor(),
         wiring: SimWiring = SimWiring(),
         layout: DvsLayout | None = None,
+        realtime: bool = False,
     ) -> None:
         """Put the virtual room behind ``dsp``.
 
@@ -202,9 +235,13 @@ class SimAudioIO:
             noise: Noise floor of every input; None for none.
             wiring: Cable faults for line-check tests; right by default.
             layout: DVS channels; ``DvsLayout.default_for(room)`` by default.
+            realtime: Hand out blocks at the true block rate, like a sound card's callback:
+                needed by ``FeedbackWatch`` and by E-STOP timing tests. Off, a call runs as
+                fast as the computer allows.
 
         Raises:
-            InvalidSimulationParameterError: On a bad block size or a wiring to a missing output.
+            InvalidSimulationParameterError: On a bad block size, a wiring to a missing output
+                or a layout naming a lobe the room does not have.
         """
         if block_frames < 1 or block_frames & (block_frames - 1):
             msg = f"block_frames must be a power of two, got {block_frames}"
@@ -221,10 +258,18 @@ class SimAudioIO:
         self._block = block_frames
         self._output_latency_s = output_latency_s
         self._noise = noise
-        self._rng = np.random.default_rng(noise.seed if noise else 0)
+        rng = np.random.default_rng(noise.seed if noise else 0)
+        scale = 0.0 if noise is None else 10.0 ** (noise.level_dbfs / _AMPLITUDE_DB_FACTOR)
+        self._lobe_noise = _PinkStream(len(paths.h.row_ids), scale, rng, paths.s.fs_hz)
+        self._mic_noise = _PinkStream(1, scale, rng, paths.s.fs_hz)
         self._wiring = wiring
         self._layout = layout or DvsLayout.default_for(room)
         self._lobe_ids: tuple[LobeId, ...] = tuple(paths.h.row_ids)
+        stray = set(self._layout.lobe_inputs) - set(self._lobe_ids)
+        if stray:
+            msg = f"DVS layout names lobes the room does not have: {sorted(map(str, stray))}"
+            raise InvalidSimulationParameterError(msg)
+        self.realtime = realtime
         self._zone_outputs = [
             [self._outputs.index(ch.tesira_output) for ch in zone.output_channels]
             for zone in room.zones
@@ -253,15 +298,16 @@ class SimAudioIO:
 
     def place_measurement_mic_at_seat(self, seat_id: SeatId) -> None:
         """Put the M23 at a seat's ear point."""
-        self._mic = ("seat", list(self._paths.s.row_ids).index(seat_id))
+        self._mic = ("seat", _row(self._paths.s.row_ids, seat_id, "seat"))
 
     def place_measurement_mic_at_point(self, point_id: MeasurementPointId) -> None:
         """Put the M23 at a measurement point."""
-        self._mic = ("point", list(self._paths.point_from_output.row_ids).index(point_id))
+        rows = self._paths.point_from_output.row_ids
+        self._mic = ("point", _row(rows, point_id, "measurement point"))
 
     def place_talker_simulator(self, talker_id: TalkerPositionId) -> None:
         """Put the talker simulator at a talker position."""
-        self._talker = list(self._paths.m.column_ids).index(talker_id)
+        self._talker = _row(self._paths.m.column_ids, talker_id, "talker position")
 
     # --- paths --------------------------------------------------------------------------
 
@@ -323,27 +369,32 @@ class SimAudioIO:
         drive.mic_gain.append(_linear(dsp.gain_db(_MEAS_IN)))
         drive.master_open.append(1.0 if dsp.voice_lift_open else 0.0)
 
-    def _noise_rows(self, n_rows: int, n_frames: int) -> NDArray[np.float64]:
-        if self._noise is None:
-            return np.zeros((n_rows, n_frames))
-        scale = 10.0 ** (self._noise.level_dbfs / _AMPLITUDE_DB_FACTOR)
-        return np.stack([scale * pink_noise(n_frames, self._rng) for _ in range(n_rows)])
+    def _loop(self) -> tuple[ClosedLoop, NDArray[np.float64] | None, int]:
+        """Build the voice-lift loop from the DSP's state now.
 
-    def _loop(self, h_zone: NDArray[np.float64]) -> ClosedLoop:
+        Returns the loop (G, and H through the loudspeaker levels and cables), the zones -> M23
+        paths, and the common latency in samples.
+        """
         h = ImpulseResponses[LobeId, ZoneId](
-            samples=h_zone,
+            samples=self._zone_paths(self._paths.h_by_output.samples),
             fs_hz=self._fs_hz,
             row_ids=self._lobe_ids,
             column_ids=tuple(zone.id for zone in self._room.zones),
         )
         settings = self.voice_lift_settings()
+        mic_paths = self._mic_paths()
+        to_mic = self._zone_paths(mic_paths[0]) if mic_paths is not None else None
+        latency = round(settings.common_latency_ms * self._fs_hz / _MS_PER_S)
         loop = ClosedLoop(h, settings, zone_limit=FULL_SCALE)
         if loop.block_frames > self._block:
             loop = ClosedLoop(h, settings, block_frames=self._block, zone_limit=FULL_SCALE)
-        return loop
+        return loop, to_mic, latency
 
-    def _latency_samples(self) -> int:
-        return round(self.voice_lift_settings().common_latency_ms * self._fs_hz / _MS_PER_S)
+    def _pace(self, start_s: float, index: int) -> None:
+        if self.realtime:
+            delay_s = start_s + index * self._block / self._fs_hz - time.monotonic()
+            if delay_s > 0.0:
+                time.sleep(delay_s)
 
     # --- AudioIO ------------------------------------------------------------------------
 
@@ -357,17 +408,27 @@ class SimAudioIO:
     ) -> Recording:
         """Play ``source`` through the simulated bench and record the requested inputs.
 
+        G, H, the loudspeaker levels in the loop and the M23 and talker places are taken when
+        the call starts; the measurement path and ``CL_Master``'s mute are read per block.
+
         Raises:
             OperationCancelledError: If ``cancel`` was cancelled.
-            InvalidPortValueError: If an input channel carries nothing on this bench.
+            InvalidPortValueError: If an input channel carries nothing on this bench, or the
+                request's sample rate is not the virtual room's.
         """
         self._check_inputs(request.input_channels)
+        if request.fs_hz != self._fs_hz:
+            msg = f"request at {request.fs_hz:g} Hz, the virtual room runs at {self._fs_hz:g} Hz"
+            raise InvalidPortValueError(msg)
+        loop = self._loop() if self._has_crosspoints() else None
         routed = request.output_channel == self._layout.stimulus_output
         tail_blocks = math.ceil(request.tail_s * self._fs_hz / self._block)
         drive = _Drive()
         remaining_tail = tail_blocks
+        start_s = time.monotonic()
         while True:
             cancel.raise_if_cancelled()
+            self._pace(start_s, len(drive.stimulus))
             finished_before = source.finished
             block = np.asarray(source.next_block(self._block), dtype=np.float64)
             self._drive_block(block if routed else np.zeros(self._block), drive)
@@ -375,7 +436,7 @@ class SimAudioIO:
                 if remaining_tail == 0:
                     break
                 remaining_tail -= 1
-        signals = self._acoustics(drive)
+        signals = self._acoustics(drive, loop)
         progress(Progress(1.0, "done"))
         columns = [signals[channel] for channel in request.input_channels]
         samples = np.clip(np.stack(columns, axis=1), -FULL_SCALE, FULL_SCALE)
@@ -395,7 +456,12 @@ class SimAudioIO:
     def _per_sample(self, gains: list[float]) -> NDArray[np.float64]:
         return np.repeat(np.asarray(gains, dtype=np.float64), self._block)
 
-    def _acoustics(self, drive: _Drive) -> dict[int, NDArray[np.float64]]:
+    def _has_crosspoints(self) -> bool:
+        return bool(self.voice_lift_settings().crosspoints)
+
+    def _acoustics(
+        self, drive: _Drive, built: tuple[ClosedLoop, NDArray[np.float64] | None, int] | None
+    ) -> dict[int, NDArray[np.float64]]:
         """Room, loop and noise for a whole call; returns each DVS input's signal."""
         n = len(drive.stimulus) * self._block
         stimulus = np.concatenate(drive.stimulus)
@@ -403,14 +469,14 @@ class SimAudioIO:
         talker = np.concatenate(drive.talker)
         driven = self._cabled_drive(outputs)
 
-        lobes = self._noise_rows(len(self._lobe_ids), n)
+        lobes = self._lobe_noise.take(n).copy()
         h_by_output = self._paths.h_by_output.samples  # (lobes, outputs, taps)
         for col in range(driven.shape[0]):
             _convolve_into(lobes, driven[col], h_by_output[:, col])
         if self._talker is not None:
             _convolve_into(lobes, talker, self._paths.m.samples[:, self._talker])
 
-        mic = self._noise_rows(1, n)
+        mic = self._mic_noise.take(n).copy()
         mic_paths = self._mic_paths()
         if mic_paths is not None:
             to_mic, from_talker = mic_paths
@@ -419,8 +485,8 @@ class SimAudioIO:
             if from_talker is not None:
                 _convolve_into(mic, talker, from_talker)
 
-        if any(drive.master_open):
-            loop = self._loop(self._zone_paths(h_by_output))
+        if built is not None and any(drive.master_open):
+            loop, zone_to_mic, latency = built
             frames = math.ceil(n / loop.block_frames) * loop.block_frames
             excitation = np.zeros((frames, lobes.shape[0]))
             excitation[:n] = lobes.T
@@ -429,9 +495,7 @@ class SimAudioIO:
             scale[: per_block.size] = per_block
             closed, zones = loop.run_with_zones(excitation, block_scale=scale)
             lobes = closed[:n].T
-            if mic_paths is not None:
-                zone_to_mic = self._zone_paths(mic_paths[0])
-                latency = self._latency_samples()
+            if zone_to_mic is not None:
                 delayed = np.zeros((zones.shape[1], n))
                 delayed[:, latency:] = zones[: max(n - latency, 0)].T
                 for k in range(delayed.shape[0]):
@@ -457,36 +521,35 @@ class SimAudioIO:
     ) -> None:
         """Record ``channels`` block by block, with the loop running, until cancelled.
 
-        Plays nothing. The loop is built from G and H when the call starts; ``CL_Master``'s
-        mute is read on every block.
+        Plays nothing. The loop is built from G, H and the loudspeaker levels the first time
+        ``CL_Master`` is found unmuted, and kept for the rest of the call (later changes of G or
+        of the levels are not seen); ``CL_Master``'s mute and ``CL_MeasIn`` are read per block.
         """
         self._check_inputs(channels)
         block = self._block
-        n_lobes = len(self._lobe_ids)
-        h_by_output = self._paths.h_by_output.samples
-        loop = self._loop(self._zone_paths(h_by_output)) if self._dsp.voice_lift_open else None
-        mic_paths = self._mic_paths()
-        zone_to_mic = self._zone_paths(mic_paths[0]) if mic_paths is not None else None
-        latency = self._latency_samples()
-        taps = h_by_output.shape[-1]
-        mic_tail = np.zeros(taps + latency + block)
+        built: tuple[ClosedLoop, NDArray[np.float64] | None, int] | None = None
+        mic_tail = np.zeros(self._paths.h_by_output.samples.shape[-1] + block)
+        start_s, index = time.monotonic(), 0
         while not cancel.is_cancelled:
-            lobes = self._noise_rows(n_lobes, block)
-            mic = self._noise_rows(1, block)[0]
-            if loop is not None:
-                scale = np.full(
-                    block // loop.block_frames, 1.0 if self._dsp.voice_lift_open else 0.0
-                )
+            self._pace(start_s, index)
+            index += 1
+            lobes = self._lobe_noise.take(block)
+            mic = self._mic_noise.take(block)[0]
+            open_now = self._dsp.voice_lift_open
+            if built is None and open_now and self._has_crosspoints():
+                built = self._loop()
+                loop, _, latency = built
+                mic_tail = np.zeros(mic_tail.size + latency)
+            if built is not None:
+                loop, zone_to_mic, latency = built
+                scale = np.full(block // loop.block_frames, 1.0 if open_now else 0.0)
                 closed, zones = loop.run_with_zones(lobes.T, block_scale=scale)
                 lobes = closed.T
                 if zone_to_mic is not None:
-                    contribution = np.zeros(mic_tail.size)
                     for k in range(zones.shape[1]):
                         full = np.convolve(zones[:, k], zone_to_mic[k])
-                        contribution[latency : latency + full.size] += full
-                    mic_tail += contribution
-            if mic_paths is not None:
-                mic = mic + mic_tail[:block]
+                        mic_tail[latency : latency + full.size] += full
+            mic = mic + mic_tail[:block]
             mic_tail = np.concatenate([mic_tail[block:], np.zeros(block)])
             signals = {
                 self._layout.loopback_input: np.zeros(block),
@@ -495,4 +558,5 @@ class SimAudioIO:
             for row, lobe in enumerate(self._lobe_ids):
                 if lobe in self._layout.lobe_inputs:
                     signals[self._layout.lobe_inputs[lobe]] = lobes[row]
-            on_block(np.clip(np.stack([signals[c] for c in channels], axis=1), -1.0, 1.0))
+            stacked = np.stack([signals[c] for c in channels], axis=1)
+            on_block(np.clip(stacked, -FULL_SCALE, FULL_SCALE))

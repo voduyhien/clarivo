@@ -9,7 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from clarivo.adapters.sim.sim_audio import NoiseFloor, SimAudioIO, SimWiring
+from clarivo.adapters.sim.sim_audio import (
+    DEFAULT_BLOCK_FRAMES,
+    NoiseFloor,
+    SimAudioIO,
+    SimWiring,
+)
 from clarivo.adapters.sim.sim_dsp import SimDsp, SimEmergencyMute
 from clarivo.adapters.sim.sim_mic_array import SimMicArray
 from clarivo.adapters.sim.virtual_room import RoomPaths, VirtualRoom, VirtualRoomConfig
@@ -43,7 +48,8 @@ def build_simulated_bench(
     common_latency_ms: float = 0.0,
     noise: NoiseFloor | None = NoiseFloor(),  # noqa: B008 - frozen value object
     wiring: SimWiring = SimWiring(),  # noqa: B008 - frozen value object
-    block_frames: int = 256,
+    block_frames: int = DEFAULT_BLOCK_FRAMES,
+    realtime: bool = False,
 ) -> SimulatedBench:
     """Assemble the bench simulator for ``room``: no hardware, no sound.
 
@@ -54,10 +60,19 @@ def build_simulated_bench(
         noise: Noise floor of every input; None for none.
         wiring: Cable faults for line-check tests.
         block_frames: Sound card block size, a power of two.
+        realtime: Pace the sound card at the true block rate (FeedbackWatch, E-STOP timing).
     """
     paths = VirtualRoom(room, config).paths()
     dsp = SimDsp(room, common_latency_ms=common_latency_ms)
-    audio = SimAudioIO(room, paths, dsp, block_frames=block_frames, noise=noise, wiring=wiring)
+    audio = SimAudioIO(
+        room,
+        paths,
+        dsp,
+        block_frames=block_frames,
+        noise=noise,
+        wiring=wiring,
+        realtime=realtime,
+    )
     return SimulatedBench(
         audio=audio,
         dsp=dsp,

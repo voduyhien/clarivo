@@ -11,6 +11,7 @@ import uuid
 
 import numpy as np
 import pytest
+import scipy.signal
 from numpy.typing import NDArray
 
 from clarivo.adapters.sim.sim_audio import DvsLayout, NoiseFloor
@@ -39,10 +40,11 @@ SWEEP = ExponentialSweep(f_start_hz=50.0, f_end_hz=16_000.0, duration_s=2.0, fs_
 CHECK_BAND_HZ = (100.0, 8_000.0)
 # Bench latency after the PC for the E-STOP budget: Dante receive + Tesira, a Phase 1 figure.
 EXTRA_LATENCY_S = 0.005
-# A sweep at -12 dBFS against -70 dBFS noise and 2 s of sweep gain: well over 60 dB SNR in every
+# A sweep at -20 dBFS against -70 dBFS noise and 2 s of sweep gain: well over 60 dB SNR in every
 # third octave of the check band, so the measured band levels sit within a few hundredths of a
 # dB of the truth; 0.5 dB leaves room only for the regularisation at the band edges.
 TOLERANCE_DB = 0.5
+MIN_IR_CORRELATION = 0.999
 
 
 @functools.cache
@@ -111,6 +113,14 @@ def _assert_matches(
     got = _band_levels_db(freqs_hz, measured)
     expected = _band_levels_db(freqs_hz, _truth(ir, n_fft))
     assert np.max(np.abs(np.subtract(got, expected))) < TOLERANCE_DB
+    # Band levels cannot see polarity or delay: the measured IR must also line up with the
+    # truth sample for sample, both seen through the same check-band filter (the sweep does
+    # not reach the truth's energy outside it).
+    band = scipy.signal.butter(4, CHECK_BAND_HZ, btype="bandpass", fs=FS_HZ, output="sos")
+    measured_ir = scipy.signal.sosfilt(band, np.fft.irfft(measured, n=n_fft))[: ir.size]
+    ir = scipy.signal.sosfilt(band, ir)
+    correlation = float(np.dot(measured_ir, ir) / np.linalg.norm(measured_ir) / np.linalg.norm(ir))
+    assert correlation > MIN_IR_CORRELATION
 
 
 @pytest.mark.slow

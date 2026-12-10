@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import itertools
+import math
 import threading
 from dataclasses import dataclass, field
 
@@ -71,7 +72,7 @@ class SimDsp:
             template: What ``check_template`` reports; a clean report by default. A test sets
                 it to simulate a design that does not follow the template.
         """
-        if common_latency_ms < 0.0:
+        if not (math.isfinite(common_latency_ms) and common_latency_ms >= 0.0):
             msg = f"common_latency_ms must be >= 0, got {common_latency_ms}"
             raise InvalidSimulationParameterError(msg)
         self._room = room
@@ -112,8 +113,11 @@ class SimDsp:
     # --- DspLevels ------------------------------------------------------------------------
 
     def set_level(self, point: LevelPoint, channel: int, level_db: float) -> None:
-        """Set a level, dB."""
+        """Set a level, dB (a non-finite level is refused like ``-ERR``)."""
         self._check_level(point, channel)
+        if not math.isfinite(level_db):
+            msg = f"-ERR: level {level_db!r} dB"
+            raise DeviceCommandError(msg)
         with self._lock:
             self._state.levels_db[(point, channel)] = level_db
 
