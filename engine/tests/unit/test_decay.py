@@ -18,6 +18,7 @@ from clarivo.dsp.errors import (
     InsufficientDynamicRangeError,
     InvalidParameterError,
     InvalidSignalError,
+    ResponseTooShortError,
 )
 from dsp_signals import exponential_noise_ir
 
@@ -265,3 +266,9 @@ def test_a_decay_too_flat_to_meet_the_noise_is_refused() -> None:
     # overflows; it must become a dynamic-range reason, not an OverflowError in round().
     with pytest.raises(InsufficientDynamicRangeError, match="too flat"):
         _crossing_samples(-60.0, -1e-320, 0.0)
+
+
+def test_a_response_too_short_raises_its_own_error() -> None:
+    # Callers (STI) treat "too short" as "no noise tail"; it must not be any InvalidSignalError.
+    with pytest.raises(ResponseTooShortError, match="too short"):
+        lundeby(np.ones(100), fs_hz=FS_HZ)
