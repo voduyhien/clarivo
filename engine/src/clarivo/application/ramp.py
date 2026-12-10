@@ -12,7 +12,13 @@ import logging
 from collections.abc import Callable
 
 from clarivo.application.errors import EmergencyStopActiveError
-from clarivo.application.safety import RAMP_STEP_INTERVAL_MS, OutputPath, SafetyGuard, plan_ramp
+from clarivo.application.safety import (
+    RAMP_STEP_INTERVAL_MS,
+    SILENCE_FLOOR_DBFS,
+    OutputPath,
+    SafetyGuard,
+    plan_ramp,
+)
 from clarivo.ports.cancellation import CancelToken
 from clarivo.ports.clock import Clock
 from clarivo.ports.dsp_controller import DspLevels, LevelPoint
@@ -95,11 +101,13 @@ class RampExecutor:
         point: LevelPoint,
         channel: int,
         *,
-        current_db: float,
         target_db: float,
         cancel: CancelToken,
     ) -> tuple[float, ...]:
-        """Ramp a DSP level block (for example unmuting ``CL_Master`` after an E-STOP).
+        """Ramp a DSP level block from the level read back from the DSP to ``target_db``.
+
+        The start is read with ``get_level``, never taken from the caller: a wrong start would
+        turn the first step into an unramped jump (CLAUDE.md §6).
 
         Returns:
             The planned levels.
@@ -108,9 +116,40 @@ class RampExecutor:
             InvalidLevelError: If a level is non-finite or the span too large.
             EmergencyStopActiveError, OperationCancelledError: See ``execute``.
         """
-        if self._guard.is_tripped():
-            msg = "E-STOP is tripped; no DSP level is ramped"
-            raise EmergencyStopActiveError(msg)
-        levels = plan_ramp(current_db, target_db)
+        self._require_not_tripped("no DSP level is ramped")
+        levels = plan_ramp(dsp.get_level(point, channel), target_db)
         self.execute(levels, lambda level: dsp.set_level(point, channel, level), cancel=cancel)
         return levels
+
+    def unmute_ramped(
+        self,
+        dsp: DspLevels,
+        point: LevelPoint,
+        channel: int,
+        *,
+        target_db: float,
+        cancel: CancelToken,
+    ) -> tuple[float, ...]:
+        """Unmute a level block without a step: floor, unmute, then ramp to ``target_db``.
+
+        The only way the application unmutes (decision P5 of task 2.3): an unmute straight to
+        the old level would be a step of any size.
+
+        Returns:
+            The planned levels after the unmute.
+
+        Raises:
+            InvalidLevelError: If ``target_db`` is non-finite or the span too large.
+            EmergencyStopActiveError, OperationCancelledError: See ``execute``.
+        """
+        self._require_not_tripped("nothing is unmuted")
+        levels = plan_ramp(SILENCE_FLOOR_DBFS, target_db)
+        dsp.set_level(point, channel, SILENCE_FLOOR_DBFS)
+        dsp.set_mute(point, channel, muted=False)
+        self.execute(levels, lambda level: dsp.set_level(point, channel, level), cancel=cancel)
+        return levels
+
+    def _require_not_tripped(self, what: str) -> None:
+        if self._guard.is_tripped():
+            msg = f"E-STOP is tripped; {what}"
+            raise EmergencyStopActiveError(msg)

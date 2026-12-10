@@ -76,13 +76,18 @@ class TestOutputRamp:
 
 
 class TestDspRamp:
-    def test_dsp_level_is_ramped_through_the_port(self) -> None:
-        dsp, clock = FakeDsp(), FakeClock()
+    def test_dsp_level_is_read_back_then_ramped(self) -> None:
+        # Review D2: the start is read from the DSP, never trusted from the caller.
         master = LevelPoint(LevelRole.MASTER)
+        dsp, clock = FakeDsp(levels={(master, 1): -20.0}), FakeClock()
         RampExecutor(SafetyGuard(), clock).ramp_dsp_level(
-            dsp, master, 1, current_db=-20.0, target_db=-14.0, cancel=CancelToken()
+            dsp, master, 1, target_db=-14.0, cancel=CancelToken()
         )
-        assert dsp.calls == [("set_level", (master, 1, -17.0)), ("set_level", (master, 1, -14.0))]
+        assert dsp.calls == [
+            ("get_level", (master, 1)),
+            ("set_level", (master, 1, -17.0)),
+            ("set_level", (master, 1, -14.0)),
+        ]
         assert clock.sleeps_s == [STEP_S]
 
     def test_dsp_ramp_is_refused_while_tripped(self) -> None:
@@ -90,12 +95,32 @@ class TestDspRamp:
         guard.trip("operator")
         with pytest.raises(EmergencyStopActiveError):
             RampExecutor(guard, FakeClock()).ramp_dsp_level(
-                dsp,
-                LevelPoint(LevelRole.MASTER),
-                1,
-                current_db=-20.0,
-                target_db=-14.0,
-                cancel=CancelToken(),
+                dsp, LevelPoint(LevelRole.MASTER), 1, target_db=-14.0, cancel=CancelToken()
+            )
+        assert dsp.calls == []
+
+
+class TestUnmute:
+    def test_unmute_starts_at_the_floor_and_ramps_up(self) -> None:
+        # Review D3 / decision P5: an unmute is never a step to the old level.
+        master = LevelPoint(LevelRole.MASTER)
+        dsp = FakeDsp()
+        RampExecutor(SafetyGuard(), FakeClock()).unmute_ramped(
+            dsp, master, 1, target_db=-94.0, cancel=CancelToken()
+        )
+        assert dsp.calls == [
+            ("set_level", (master, 1, SILENCE_FLOOR_DBFS)),
+            ("set_mute", (master, 1, False)),
+            ("set_level", (master, 1, -97.0)),
+            ("set_level", (master, 1, -94.0)),
+        ]
+
+    def test_unmute_is_refused_while_tripped(self) -> None:
+        guard, dsp = SafetyGuard(), FakeDsp()
+        guard.trip("operator")
+        with pytest.raises(EmergencyStopActiveError):
+            RampExecutor(guard, FakeClock()).unmute_ramped(
+                dsp, LevelPoint(LevelRole.MASTER), 1, target_db=-20.0, cancel=CancelToken()
             )
         assert dsp.calls == []
 
