@@ -5,9 +5,9 @@ import math
 
 import numpy as np
 import pytest
-from clarivo.dsp.mtf import MODULATION_FREQS_HZ, mtf_from_ir
 
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
+from clarivo.dsp.mtf import MODULATION_FREQS_HZ, mtf_from_ir
 
 FS_HZ = 48_000.0
 # exp(-13.8 t / T) is a 60 dB energy decay in T seconds: 13.8 = 6·ln(10).
