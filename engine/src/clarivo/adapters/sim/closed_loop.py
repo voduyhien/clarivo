@@ -70,6 +70,7 @@ class ClosedLoop:
         settings: DspMatrixSettings,
         *,
         block_frames: int | None = None,
+        zone_limit: float | None = None,
     ) -> None:
         """Build the loop.
 
@@ -78,6 +79,8 @@ class ClosedLoop:
             settings: G; its crosspoints name zones and lobes of ``h``.
             block_frames: Samples per block; default the largest power of two not longer than
                 the shortest loop delay (at most ``MAX_BLOCK_FRAMES``).
+            zone_limit: Clip each zone signal to ``±zone_limit`` (FS): the output converter of
+                a real DSP at full scale. ``None`` keeps the loop linear (ring-out analysis).
 
         Raises:
             InvalidSimulationParameterError: If a delay is not a whole sample, a crosspoint
@@ -122,6 +125,10 @@ class ClosedLoop:
                 f"block ({block_frames}); the loop cannot be computed block by block"
             )
             raise InvalidSimulationParameterError(msg)
+        if zone_limit is not None and not (math.isfinite(zone_limit) and zone_limit > 0.0):
+            msg = f"zone_limit must be positive, got {zone_limit!r}"
+            raise InvalidSimulationParameterError(msg)
+        self._zone_limit = zone_limit
         self.shortest_loop_samples = shortest
         self.block_frames = block_frames
         self.fs_hz = fs
@@ -153,6 +160,30 @@ class ClosedLoop:
         Raises:
             InvalidSimulationParameterError: If the frame count is not a whole number of blocks.
         """
+        lobes, _ = self.run_with_zones(excitation)
+        return lobes
+
+    def run_with_zones(
+        self,
+        excitation: NDArray[np.float64],
+        *,
+        block_scale: NDArray[np.float64] | None = None,
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Run whole blocks and return the lobe signals and the zone signals G sends out.
+
+        Args:
+            excitation: Added at the lobes, shape ``(frames, lobes)``.
+            block_scale: One gain per block applied to every zone signal (``CL_Master``'s mute
+                taking effect mid-run); 1 everywhere by default.
+
+        Returns:
+            Lobes ``(frames, lobes)`` and zones ``(frames, zones)``; a zone signal is what
+            ``CL_ZoneSum`` emits, before the common latency.
+
+        Raises:
+            InvalidSimulationParameterError: If the frame count is not a whole number of blocks
+                or ``block_scale`` has the wrong length.
+        """
         block = self.block_frames
         if excitation.ndim != 2 or excitation.shape[1] != len(self._lobes):  # noqa: PLR2004
             msg = f"excitation must be (frames, {len(self._lobes)}), got {excitation.shape}"
@@ -160,12 +191,23 @@ class ClosedLoop:
         if excitation.shape[0] % block:
             msg = f"run whole blocks of {block} frames, got {excitation.shape[0]}"
             raise InvalidSimulationParameterError(msg)
-        out = np.empty_like(excitation, dtype=np.float64)
-        for start in range(0, excitation.shape[0], block):
-            out[start : start + block] = self._step(excitation[start : start + block].T).T
-        return out
+        n_blocks = excitation.shape[0] // block
+        if block_scale is None:
+            block_scale = np.ones(n_blocks)
+        if block_scale.shape != (n_blocks,):
+            msg = f"block_scale must have {n_blocks} values, got shape {block_scale.shape}"
+            raise InvalidSimulationParameterError(msg)
+        lobes = np.empty_like(excitation, dtype=np.float64)
+        zones = np.empty((excitation.shape[0], len(self._zones)))
+        for b in range(n_blocks):
+            rows = slice(b * block, (b + 1) * block)
+            lobe, zone = self._step(excitation[rows].T, float(block_scale[b]))
+            lobes[rows], zones[rows] = lobe.T, zone.T
+        return lobes, zones
 
-    def _step(self, excitation: NDArray[np.float64]) -> NDArray[np.float64]:
+    def _step(
+        self, excitation: NDArray[np.float64], scale: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         block = self.block_frames
         spectrum = np.einsum("plzf,pzf->lf", self._parts, self._history)
         lobes = np.fft.irfft(spectrum, n=2 * block, axis=-1)[:, block:] + excitation
@@ -178,12 +220,15 @@ class ClosedLoop:
         for z, k in zip(*np.nonzero(self._gains), strict=True):
             d = int(self._delays[z, k])
             zone[z] += self._gains[z, k] * memory[k, end - block - d : end - d]
+        zone *= scale
+        if self._zone_limit is not None:
+            np.clip(zone, -self._zone_limit, self._zone_limit, out=zone)
         frame = np.concatenate([self._previous_zone, zone], axis=1)
         self._previous_zone = zone
         if self._history.shape[0]:
             self._history = np.roll(self._history, 1, axis=0)
             self._history[0] = np.fft.rfft(frame, axis=-1)
-        return np.asarray(lobes, dtype=np.float64)
+        return np.asarray(lobes, dtype=np.float64), zone
 
 
 def rings(
