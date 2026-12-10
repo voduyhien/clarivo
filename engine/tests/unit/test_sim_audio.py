@@ -76,7 +76,8 @@ def _paths() -> RoomPaths:
 def _bench(**kwargs: object) -> tuple[SimAudioIO, SimDsp]:
     dsp = SimDsp(_room(), common_latency_ms=5.0)
     kwargs.setdefault("noise", None)
-    audio = SimAudioIO(_room(), _paths(), dsp, block_frames=BLOCK, **kwargs)  # type: ignore[arg-type]
+    kwargs.setdefault("block_frames", BLOCK)
+    audio = SimAudioIO(_room(), _paths(), dsp, **kwargs)  # type: ignore[arg-type]
     return audio, dsp
 
 
@@ -467,6 +468,15 @@ class TestVoiceLiftAgainstTheModel:
         # Same linear system computed two ways (time blocks vs frequency solve); the loop is
         # stable at this master, so the 4x FFT leaves no wrap-around above 1e-9.
         assert np.max(np.abs(mic)) > 1e-3
+        assert np.allclose(got[:, 0], mic, atol=1e-9)
+        assert np.allclose(got[:, 1:], lobes, atol=1e-9)
+
+    def test_a_small_sound_card_block_still_follows_t(self) -> None:
+        # With 64-frame callbacks the loop is rebuilt with the card's block, not its default.
+        audio, dsp = _loop_bench(block_frames=64)
+        _open_measurement(dsp, MeasurementRoute(RouteTarget.ZONE, 1))
+        got = _play(audio, Impulse(1))
+        mic, lobes = _model(dsp, got.shape[0])
         assert np.allclose(got[:, 0], mic, atol=1e-9)
         assert np.allclose(got[:, 1:], lobes, atol=1e-9)
 

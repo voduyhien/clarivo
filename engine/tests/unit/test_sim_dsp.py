@@ -61,6 +61,10 @@ class TestBlocks:
         with pytest.raises(DeviceCommandError):
             dsp.set_level(INPUT_GAIN, 3, 0.0)
 
+    def test_rejects_a_level_that_is_not_a_number(self) -> None:
+        with pytest.raises(DeviceCommandError):
+            SimDsp(valid_room()).set_level(MASTER, 1, float("nan"))
+
     def test_rejects_a_crosspoint_outside_the_matrix(self) -> None:
         dsp = SimDsp(valid_room())
         with pytest.raises(DeviceCommandError):
