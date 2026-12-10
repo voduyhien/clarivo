@@ -74,6 +74,7 @@ def _measure(
     layout = DvsLayout.default_for(_room())
     bench.dsp.route_measurement(route)
     channel = bench.dsp.measurement_mute_layout.channel_for(route)
+    bench.dsp.set_mute(LevelPoint(LevelRole.MEASUREMENT_MASTER), 1, muted=False)
     bench.dsp.set_mute(LevelPoint(LevelRole.MEASUREMENT_MUTE), channel, muted=False)
     request = PlayRecordRequest(0, (layout.loopback_input, *inputs), FS_HZ, tail_s=IR_S)
     recording = play_guarded(

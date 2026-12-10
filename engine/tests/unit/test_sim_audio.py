@@ -47,6 +47,7 @@ from room_fixtures import p, valid_room
 FS_HZ = 48_000.0
 BLOCK = 256
 IR_S = 0.15
+MEAS_MASTER = LevelPoint(LevelRole.MEASUREMENT_MASTER)
 MEAS_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 MASTER = LevelPoint(LevelRole.MASTER)
 
@@ -127,6 +128,7 @@ def _record(
 def _open_measurement(dsp: SimDsp, route: MeasurementRoute) -> None:
     dsp.route_measurement(route)
     channel = dsp.measurement_mute_layout.channel_for(route)
+    dsp.set_mute(MEAS_MASTER, 1, muted=False)
     dsp.set_mute(MEAS_MUTE, channel, muted=False)
 
 

@@ -36,8 +36,10 @@ class LevelRole(Enum):
     """``CL_ZoneLevel_<k>``: numbered by zone."""
     SPEAKER_LEVEL = "speaker_level"
     """``CL_SpkLevel_<j>``: numbered by output channel (B18)."""
+    MEASUREMENT_MASTER = "measurement_master"
+    """``CL_MeasMaster``: one channel before the router outputs; the E-STOP mute (ADR-0019)."""
     MEASUREMENT_MUTE = "measurement_mute"
-    """``CL_MeasMute``: every output of the measurement router (ADR-0017)."""
+    """``CL_MeasMute``: one channel per router output (``MeasurementMuteLayout``, ADR-0019)."""
     LOOPBACK_REFERENCE = "loopback_reference"
     """``CL_LoopbackRef``."""
     TALKER_OUTPUT = "talker_output"
@@ -234,10 +236,11 @@ class MeasurementRoute:
 class MeasurementMuteLayout:
     """Which channel of ``CL_MeasMute`` sits on which output of ``CL_MeasRouter``.
 
-    ``CL_MeasMute`` has one channel per router output (ADR-0017, decision L12 of task 2.6),
+    ``CL_MeasMute`` has one channel per router output (ADR-0019, decision L12 of task 2.6),
     in this order: zones ``1..K`` (into ``CL_ZoneSum_<k>``), then Tesira output channels
     ``1..n`` (line check), then ``CL_TalkerOut``. Only the routed channel is opened, and only
-    while its sweep plays; the E-STOP and the safe preset mute every channel.
+    while its sweep plays; the safe preset mutes every channel, the E-STOP mutes
+    ``CL_MeasMaster`` in front of them.
 
     Attributes:
         n_zones: Zones K of the project.
