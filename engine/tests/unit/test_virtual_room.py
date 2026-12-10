@@ -254,6 +254,31 @@ class TestVirtualRoom:
         at_point = np.abs(paths.point_from_talker.samples[0, 0])
         assert int(np.argmax(at_point)) == int(np.argmax(seat))
 
+    def test_the_talker_reference_is_1_m_in_front_on_axis(self) -> None:
+        # R (ADR-0010): the direct sound 1 m on axis is the on-axis free field at 1 m, which is
+        # how every path is normalised (amplitude 1, delay 1 m / c).
+        room, talker = _room_with_talker()
+        paths = VirtualRoom(room, _config()).paths()
+        reference = paths.reference_from_talker
+        assert (reference.row_ids, reference.column_ids) == ((talker.id,), (talker.id,))
+        assert paths.reference_from_output.row_ids == (talker.id,)
+        assert paths.reference_from_output.column_ids == paths.s_by_output.column_ids
+        ir = reference.samples[0, 0]
+        direct = round(FS_HZ / SPEED_OF_SOUND_M_S)
+        # The direct sound is the strongest arrival; reflections from 1.6 m above the floor and
+        # beyond come later and weaker.
+        assert int(np.argmax(np.abs(ir))) == pytest.approx(direct, abs=1)
+        # Fractional delay spreads the unit impulse over neighbouring samples: sum their energy.
+        energy = float(np.sum(ir[direct - 3 : direct + 4] ** 2))
+        assert energy == pytest.approx(1.0, rel=0.05)
+
+    def test_a_talker_facing_a_wall_within_1_m_has_no_reference(self) -> None:
+        room = valid_room()
+        talker = TalkerPosition(TalkerPositionId(uuid.uuid4()), p(4.0, 0.5), Angle.from_deg(-90))
+        room = dataclasses.replace(room, talker_positions=(talker,))
+        with pytest.raises(UnsupportedRoomError):
+            VirtualRoom(room, _config()).paths()
+
     def test_adding_measurement_points_leaves_d_m_s_h_unchanged(self) -> None:
         room, _ = _room_with_talker()
         point = MeasurementPoint(

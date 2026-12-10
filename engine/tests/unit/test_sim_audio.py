@@ -164,6 +164,28 @@ class TestMeasurementRoutes:
         expected = _paths().point_from_output.samples[0, 2]
         assert np.allclose(got[:N_IR, 0], expected, atol=EXACT)
 
+    def test_the_talker_reference_hears_the_talker_simulator(self) -> None:
+        audio, dsp = _bench()
+        talker = _room().talker_positions[0].id
+        audio.place_measurement_mic_at_talker_reference(talker)
+        audio.place_talker_simulator(talker)
+        _open_measurement(dsp, MeasurementRoute(RouteTarget.TALKER_SIMULATOR))
+        got = _record(audio, (LAYOUT.mic_input,))
+        assert np.allclose(got[:N_IR, 0], _paths().reference_from_talker.samples[0, 0], atol=EXACT)
+
+    def test_the_talker_reference_hears_the_outputs(self) -> None:
+        audio, dsp = _bench()
+        audio.place_measurement_mic_at_talker_reference(_room().talker_positions[0].id)
+        _open_measurement(dsp, MeasurementRoute(RouteTarget.OUTPUT, 2))
+        got = _record(audio, (LAYOUT.mic_input,))
+        expected = _paths().reference_from_output.samples[0, 1]
+        assert np.allclose(got[:N_IR, 0], expected, atol=EXACT)
+
+    def test_an_unknown_talker_reference_is_refused(self) -> None:
+        audio, _ = _bench()
+        with pytest.raises(InvalidSimulationParameterError):
+            audio.place_measurement_mic_at_talker_reference(TalkerPositionId(uuid.uuid4()))
+
     def test_speaker_level_and_mic_input_gain_apply(self) -> None:
         audio, dsp = _bench()
         audio.place_measurement_mic_at_seat(_room().seats[0].id)
