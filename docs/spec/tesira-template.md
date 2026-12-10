@@ -58,7 +58,7 @@ và `CL_GTestTap` mute.
 | `CL_ZoneLevel_<k>` | Level | Mức zone |
 | `CL_SpkPEQ_<j>`, `CL_SpkLevel_<j>` | PEQ, Level | EQ/mức từng kênh output loa; một kênh có thể nuôi một hoặc nhiều loa (§4, B18) |
 | `CL_MeasRouter` | Router/Matrix | Đưa kích thích tới zone, loa hoặc loa giả |
-| `CL_MeasMute` | Level | Mute mọi đầu ra của `CL_MeasRouter`; E-STOP mute cùng `CL_Master` (ADR-0017). Vận hành bình thường: mute |
+| `CL_MeasMute` | Level, K + n + 1 kênh | Một kênh cho mỗi đầu ra của `CL_MeasRouter` (quyết định L12 của task 2.6), theo thứ tự: kênh 1..K là zone 1..K (vào `CL_ZoneSum_<k>`); kênh K+1..K+n là output loa 1..n (line check; n = số output loa lớn nhất); kênh cuối là `CL_TalkerOut`. Khi đo chỉ mở kênh đang được route, qua ramp, và đóng lại ngay sau sweep. E-STOP và preset an toàn mute mọi kênh, cùng với `CL_Master` (ADR-0017). Vận hành bình thường: mute hết |
 | `CL_MeasIn` | Analog input | Gain, phantom, mute của M23 |
 | `CL_LoopbackRef` | Level | Tham chiếu loopback |
 | `CL_TalkerOut` | Level | Loa giả người nói |
