@@ -145,7 +145,13 @@ class RampExecutor:
         self._require_not_tripped("nothing is unmuted")
         levels = plan_ramp(SILENCE_FLOOR_DBFS, target_db)
         dsp.set_level(point, channel, SILENCE_FLOOR_DBFS)
+        # The E-STOP mutes on its own connection: check again right before unmuting, and mute
+        # again if it tripped meanwhile, so this unmute can never land after the E-STOP's mute.
+        self._require_not_tripped("nothing is unmuted")
         dsp.set_mute(point, channel, muted=False)
+        if self._guard.is_tripped():
+            dsp.set_mute(point, channel, muted=True)
+            self._require_not_tripped("the block was muted again")
         self.execute(levels, lambda level: dsp.set_level(point, channel, level), cancel=cancel)
         return levels
 

@@ -12,8 +12,9 @@ sent once, in that order, before any retry; then only the failed ones are retrie
 of task 2.3), so a failing first mute never delays the second. The report says whether the DSP
 confirmed both, so the UI can tell the engineer to switch the amplifiers off.
 
-Each trip episode (from one reset to the next, ``SafetyGuard.current_trip_episode``) is handled
-once. A trip and a reset that both happen while the watcher is busy sending leave the DSP muted
+Each trip episode (from one reset to the next) is handled once, also one that was reset before
+the watcher ran (``SafetyGuard.wait_for_trip_other_than``). Several episodes that pass while the
+watcher is busy sending are handled as one, by the next round of mutes; the DSP stays muted
 anyway: a reset unmutes nothing; unmuting is a separate, explicit, ramped step (P5).
 
 Times are wall-clock (``time.monotonic``) on purpose: the budget is about real time, and the
@@ -124,7 +125,11 @@ class EmergencyStop:
         self._thread.start()
 
     def close(self) -> None:
-        """Stop the watcher thread, waiting at most ``join_timeout_s``; repeatable."""
+        """Stop the watcher thread, waiting at most ``join_timeout_s``; repeatable.
+
+        If the thread is stuck in an adapter call past the timeout, it is left running and
+        ``is_alive`` stays True, so a later ``start()`` does not create a second watcher.
+        """
         self._stop.set()
         if self._thread is None:
             return
@@ -159,13 +164,10 @@ class EmergencyStop:
                 self._stop.wait(_ERROR_BACKOFF_S)
 
     def _step(self) -> None:
-        episode = self._guard.current_trip_episode()
+        # Every trip episode is handled, also one that was already reset: sending the mutes
+        # then is safe, a reset unmutes nothing (P5).
+        episode = self._guard.wait_for_trip_other_than(self._handled_episode, _IDLE_TIMEOUT_S)
         if episode is None:
-            self._guard.wait_until_tripped(_IDLE_TIMEOUT_S)
-            return
-        if episode == self._handled_episode:
-            # Handled already; trip() clears the armed flag, so this sleeps until a reset.
-            self._guard.wait_until_reset(_IDLE_TIMEOUT_S)
             return
         self._handled_episode = episode
         self._publish(self._mute_all())

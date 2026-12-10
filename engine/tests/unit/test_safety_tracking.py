@@ -175,3 +175,37 @@ def test_a_trip_between_the_check_and_the_write_keeps_the_path_silent() -> None:
     with pytest.raises(EmergencyStopActiveError):
         guard.record_applied(OutputPath.ZONE_STIMULUS, -30.0)
     assert guard.applied_dbfs(OutputPath.ZONE_STIMULUS) == SILENCE_FLOOR_DBFS
+
+
+def test_a_trip_inside_reset_on_the_same_thread_survives_it() -> None:
+    # Review N2: a signal handler runs on the thread it interrupts, also inside reset().
+    guard = SafetyGuard()
+    guard.trip("first")
+
+    class Interrupted(threading.Event):
+        fired = False
+
+        def clear(self) -> None:
+            if not Interrupted.fired:
+                Interrupted.fired = True
+                guard.trip("signal during reset")
+            super().clear()
+
+    interrupted = Interrupted()
+    interrupted.set()
+    guard._tripped = interrupted
+    guard.reset()
+    assert guard.is_tripped()
+    assert guard.trip_reason == "signal during reset"
+    assert not guard.wait_until_reset(0.0)
+
+
+def test_last_tripped_episode_survives_a_reset() -> None:
+    guard = SafetyGuard()
+    assert guard.last_tripped_episode is None
+    guard.trip("a")
+    first = guard.last_tripped_episode
+    guard.reset()
+    assert guard.last_tripped_episode == first
+    guard.trip("b")
+    assert guard.last_tripped_episode != first

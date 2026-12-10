@@ -259,12 +259,21 @@ class SafetyGuard:
         self._armed = threading.Event()
         self._armed.set()
         # Re-entrant: a signal handler (E-STOP key) runs on the thread it interrupts, which may
-        # already hold this lock; a plain Lock would deadlock that thread inside trip().
+        # already hold this lock; a plain Lock would deadlock that thread inside trip(). A trip
+        # that runs inside reset() this way is applied again when the reset ends.
         self._lock = threading.RLock()
         self._trip_reason: str | None = None
         self._applied_dbfs = dict.fromkeys(OutputPath, SILENCE_FLOOR_DBFS)
         # Incremented by every reset: one trip episode per reset cycle (see current_trip_episode).
         self._episode = 0
+        # The episode of the latest trip, kept after a reset so a watcher never misses one.
+        self._last_tripped_episode: int | None = None
+        # Notified when a trip is recorded; shares the lock.
+        self._trip_recorded = threading.Condition(self._lock)
+        # Set while reset() clears the state; a trip that runs inside it (a signal handler on
+        # this thread) is applied again when the reset ends.
+        self._resetting = False
+        self._trip_during_reset: str | None = None
 
     @property
     def ceilings(self) -> OutputCeilings:
@@ -297,17 +306,53 @@ class SafetyGuard:
         self._tripped.set()
         self._armed.clear()
         with self._lock:
-            self._tripped.set()
-            self._armed.clear()
-            first = self._trip_reason is None
-            if first:
-                self._trip_reason = reason
-            kept = self._trip_reason
-            self._applied_dbfs = dict.fromkeys(OutputPath, SILENCE_FLOOR_DBFS)
+            if self._resetting and self._trip_during_reset is None:
+                self._trip_during_reset = reason
+            first, kept = self._record_trip(reason)
         if first:
             _LOGGER.warning("E-STOP tripped: %s", reason)
         else:
             _LOGGER.warning("E-STOP trip while already tripped (%s): %s", kept, reason)
+
+    def _take_trip_during_reset(self) -> str | None:
+        """Return and clear a trip recorded during reset(); a re-entrant trip may set it."""
+        reason = self._trip_during_reset
+        self._trip_during_reset = None
+        return reason
+
+    def _record_trip(self, reason: str) -> tuple[bool, str]:
+        """Set the tripped state; call with the lock held. Returns (first, kept reason)."""
+        self._tripped.set()
+        self._armed.clear()
+        first = self._trip_reason is None
+        if first:
+            self._trip_reason = reason
+        self._applied_dbfs = dict.fromkeys(OutputPath, SILENCE_FLOOR_DBFS)
+        self._last_tripped_episode = self._episode
+        self._trip_recorded.notify_all()
+        return first, self._trip_reason or reason
+
+    @property
+    def last_tripped_episode(self) -> int | None:
+        """Episode of the latest trip, even after it was reset; None if never tripped."""
+        with self._lock:
+            return self._last_tripped_episode
+
+    def wait_for_trip_other_than(self, handled: int | None, timeout_s: float) -> int | None:
+        """Block until a trip of an episode other than ``handled`` is recorded.
+
+        For ``EmergencyStop``: wakes when the trip is recorded under the lock (not on the bare
+        flag, whose bookkeeping may lag), and sees a trip that was already reset.
+
+        Returns:
+            That episode, or None after ``timeout_s``.
+        """
+        with self._trip_recorded:
+            self._trip_recorded.wait_for(
+                lambda: self._last_tripped_episode not in (None, handled), timeout_s
+            )
+            episode = self._last_tripped_episode
+            return None if episode == handled else episode
 
     def current_trip_episode(self) -> int | None:
         """The episode of the current trip, or None if not tripped.
@@ -335,12 +380,22 @@ class SafetyGuard:
     def reset(self) -> None:
         """Clear the E-STOP. The only way to reopen the guard after a trip."""
         with self._lock:
+            self._resetting = True
+            self._trip_during_reset = None
             was_tripped = self._tripped.is_set()
             reason = self._trip_reason
             self._trip_reason = None
             self._episode += 1
             self._tripped.clear()
             self._armed.set()
+            self._resetting = False
+            interrupted_by = self._take_trip_during_reset()
+            if interrupted_by is not None:
+                # A trip ran inside this reset (signal handler on this thread): it wins.
+                self._record_trip(interrupted_by)
+        if interrupted_by is not None:
+            _LOGGER.warning("E-STOP tripped during the reset: %s", interrupted_by)
+            return
         if was_tripped:
             _LOGGER.warning("E-STOP reset (was tripped: %s)", reason)
         else:

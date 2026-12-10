@@ -240,12 +240,12 @@ def test_the_watcher_survives_an_unexpected_error(guard: SafetyGuard) -> None:
     class Broken(SafetyGuard):
         calls = 0
 
-        def current_trip_episode(self) -> int | None:
+        def wait_for_trip_other_than(self, handled: int | None, timeout_s: float) -> int | None:
             Broken.calls += 1
             if Broken.calls == 1:
                 msg = "unexpected"
                 raise RuntimeError(msg)
-            return super().current_trip_episode()
+            return super().wait_for_trip_other_than(handled, timeout_s)
 
     broken = Broken()
     muter = FakeMuter()
@@ -258,3 +258,15 @@ def test_the_watcher_survives_an_unexpected_error(guard: SafetyGuard) -> None:
 def test_the_port_timeout_is_within_the_budget() -> None:
     # Two mutes, each bounded, must fit the 100 ms budget.
     assert 2 * EMERGENCY_MUTE_TIMEOUT_S < ESTOP_MUTE_BUDGET_S
+
+
+def test_a_trip_reset_at_once_still_gets_its_mutes(guard: SafetyGuard) -> None:
+    # Review N1: a trip reset before the idle watcher runs must still be muted (ADR-0016/0017).
+    muter = FakeMuter()
+    for estop in _started(guard, muter):
+        for _ in range(50):
+            muter.sent.clear()
+            guard.trip("quick")
+            guard.reset()
+            assert _wait_report(estop).confirmed
+            assert [name for name, _ in muter.sent] == ["voice_lift", "measurement"]

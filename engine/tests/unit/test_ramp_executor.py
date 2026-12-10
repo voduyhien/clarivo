@@ -115,6 +115,40 @@ class TestUnmute:
             ("set_level", (master, 1, -94.0)),
         ]
 
+    def test_a_trip_before_the_unmute_leaves_the_block_muted(self) -> None:
+        # Review N3: a trip between the first check and the unmute must stop the unmute.
+        master = LevelPoint(LevelRole.MASTER)
+        guard = SafetyGuard()
+
+        class TripOnFloor(FakeDsp):
+            def set_level(self, point: LevelPoint, channel: int, level_db: float) -> None:
+                super().set_level(point, channel, level_db)
+                guard.trip("operator")
+
+        dsp = TripOnFloor()
+        with pytest.raises(EmergencyStopActiveError):
+            RampExecutor(guard, FakeClock()).unmute_ramped(
+                dsp, master, 1, target_db=-20.0, cancel=CancelToken()
+            )
+        assert ("set_mute", (master, 1, False)) not in dsp.calls
+
+    def test_a_trip_during_the_unmute_mutes_again(self) -> None:
+        master = LevelPoint(LevelRole.MASTER)
+        guard = SafetyGuard()
+
+        class TripOnUnmute(FakeDsp):
+            def set_mute(self, point: LevelPoint, channel: int, *, muted: bool) -> None:
+                super().set_mute(point, channel, muted=muted)
+                if not muted:
+                    guard.trip("operator")
+
+        dsp = TripOnUnmute()
+        with pytest.raises(EmergencyStopActiveError):
+            RampExecutor(guard, FakeClock()).unmute_ramped(
+                dsp, master, 1, target_db=-20.0, cancel=CancelToken()
+            )
+        assert dsp.calls[-1] == ("set_mute", (master, 1, True))
+
     def test_unmute_is_refused_while_tripped(self) -> None:
         guard, dsp = SafetyGuard(), FakeDsp()
         guard.trip("operator")
