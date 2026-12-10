@@ -7,6 +7,7 @@ and give each input's peak-to-noise ratio (decision task-1.3 Q3). No smoothing (
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Final
 
@@ -24,6 +25,8 @@ from clarivo.dsp.windowing import LinearIr, extract_linear_ir
 from clarivo.ports.audio import PlayRecordRequest
 from clarivo.ports.cancellation import CancelToken, ProgressCallback
 from clarivo.ports.dsp_controller import MeasurementMuteLayout, MeasurementRoute
+
+_LOGGER = logging.getLogger(__name__)
 
 # Proposal L5 of task 2.6: a 3 s sweep over 20 Hz-20 kHz.
 SWEEP_LOW_HZ: Final = 20.0
@@ -119,24 +122,31 @@ def measure_sweep(
     """
     channel = mute_layout.channel_for(route)
     rig.dsp.route_measurement(route)
-    rig.ramp.unmute_ramped(
-        rig.dsp, MEASUREMENT_MUTE, channel, target_db=MEASUREMENT_MUTE_OPEN_DB, cancel=cancel
-    )
     fs_hz = settings.sweep.fs_hz
     request = PlayRecordRequest(
         rig.layout.stimulus_output, (rig.layout.loopback_input, *inputs), fs_hz, settings.tail_s
     )
-    recording = play_guarded(
-        rig.audio,
-        rig.guard,
-        stimulus=generate_sweep(settings.sweep),
-        path=settings.path,
-        level_dbfs=settings.level_dbfs,
-        request=request,
-        cancel=cancel,
-        progress=progress,
-        extra_latency_s=rig.extra_latency_s,
-    )
+    # The channel is closed here on every path, not only by the caller's safe preset: a cancel
+    # does not trip, and the preset itself may fail (review of L12, S1). Muting is a step down,
+    # always allowed.
+    try:
+        rig.ramp.unmute_ramped(
+            rig.dsp, MEASUREMENT_MUTE, channel, target_db=MEASUREMENT_MUTE_OPEN_DB, cancel=cancel
+        )
+        recording = play_guarded(
+            rig.audio,
+            rig.guard,
+            stimulus=generate_sweep(settings.sweep),
+            path=settings.path,
+            level_dbfs=settings.level_dbfs,
+            request=request,
+            cancel=cancel,
+            progress=progress,
+            extra_latency_s=rig.extra_latency_s,
+        )
+    except BaseException:
+        _mute_quietly(rig, channel)
+        raise
     rig.dsp.set_mute(MEASUREMENT_MUTE, channel, muted=True)
     samples = recording.samples
     tf = transfer_function(samples[:, 1:], samples[:, 0], fs_hz, settings.regularisation)
@@ -150,3 +160,10 @@ def measure_sweep(
         for k in range(len(inputs))
     )
     return SweepResult(ir=linear, pnr_db=pnr)
+
+
+def _mute_quietly(rig: MeasurementRig, channel: int) -> None:
+    try:
+        rig.dsp.set_mute(MEASUREMENT_MUTE, channel, muted=True)
+    except Exception:  # reason: the original error is re-raised; the caller's preset follows
+        _LOGGER.exception("could not mute CL_MeasMute channel %d after a failed sweep", channel)

@@ -13,7 +13,7 @@ from clarivo.adapters.sim.virtual_room import (
     SurfaceAbsorption,
     VirtualRoomConfig,
 )
-from clarivo.application.measurement_rig import MEASUREMENT_MUTE, MeasurementRig
+from clarivo.application.measurement_rig import MeasurementRig
 from clarivo.application.noise_floor import MeasureNoiseFloor
 from clarivo.application.ramp import RampExecutor
 from clarivo.application.safety import SafetyGuard
@@ -21,6 +21,7 @@ from clarivo.bootstrap import SimulatedBench, build_simulated_bench
 from clarivo.domain.room import Room
 from clarivo.ports.audio import DvsLayout
 from clarivo.ports.cancellation import CancelToken, Progress, no_progress
+from clarivo.ports.dsp_controller import LevelPoint, LevelRole
 from clarivo.ports.errors import InvalidPortValueError, OperationCancelledError
 from clarivo.ports.measurement_store import MeasurementKind
 from clarivo.ports.placement import MicAtSeat
@@ -78,7 +79,10 @@ def test_the_planted_noise_floor_is_measured_in_every_band_and_receiver() -> Non
     assert record.ir.samples.shape == (int(DURATION_S * FS_HZ), len(result.receivers))
     assert steps[-1].fraction == 1.0
     # Nothing was played: the stimulus mute never opened.
-    assert bench.dsp.gain_db(MEASUREMENT_MUTE) is None
+    # Every CL_MeasMute channel muted again, not only channel 1 (L12 review T1).
+    meas_mute = LevelPoint(LevelRole.MEASUREMENT_MUTE)
+    n_channels = bench.dsp.measurement_mute_layout.n_channels
+    assert all(bench.dsp.is_muted(meas_mute, ch) for ch in range(1, n_channels + 1))
 
 
 def test_a_cancel_stores_nothing() -> None:

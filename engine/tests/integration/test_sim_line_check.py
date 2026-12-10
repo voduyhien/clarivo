@@ -176,7 +176,10 @@ def test_every_sweep_is_stored_and_the_bench_is_left_safe() -> None:
     assert {r.id for r in records} == {c.measurement_id for c in checks}
     assert all(r.meas_in_gain_db is not None for r in records)
     assert operator.placements == [MicAtSeat(room.seats[MIC_SEAT_INDEX].id)]
-    assert bench.dsp.gain_db(LevelPoint(LevelRole.MEASUREMENT_MUTE)) is None  # muted again
+    # Every CL_MeasMute channel muted again, not only channel 1 (L12 review T1).
+    meas_mute = LevelPoint(LevelRole.MEASUREMENT_MUTE)
+    n_channels = bench.dsp.measurement_mute_layout.n_channels
+    assert all(bench.dsp.is_muted(meas_mute, ch) for ch in range(1, n_channels + 1))
     assert all(not array.measurement_mode for array in bench.mic_arrays.values())
 
 

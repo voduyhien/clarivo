@@ -6,11 +6,13 @@ way a Tesira does: a channel, zone or output the project does not have is refuse
 or a route change acts on the next block.
 
 Modelling choices (decision doc of task 2.4, S3):
-- single-channel blocks: ``CL_Master``, ``CL_MeasMute``, ``CL_LoopbackRef``, ``CL_TalkerOut``,
-  ``CL_MeasIn``, and each ``CL_ZoneLevel_<k>`` and ``CL_SpkLevel_<j>``;
+- single-channel blocks: ``CL_Master``, ``CL_LoopbackRef``, ``CL_TalkerOut``, ``CL_MeasIn``,
+  and each ``CL_ZoneLevel_<k>`` and ``CL_SpkLevel_<j>``;
+- ``CL_MeasMute`` has one channel per router output (``MeasurementMuteLayout``, decision L12 of
+  task 2.6); the audio passes only through the channel of the current route;
 - ``CL_InGain`` has one channel per Tesira input up to the highest mapped lobe input;
 - PEQ bands and the band filter are kept, not applied to the audio (G has no EQ yet, task 4.1);
-- it starts in the safe preset: ``CL_Master`` and ``CL_MeasMute`` muted (ADR-0017).
+- it starts in the safe preset: ``CL_Master`` and every ``CL_MeasMute`` channel muted (ADR-0017).
 """
 
 from __future__ import annotations
@@ -270,9 +272,12 @@ class SimDsp:
         """Level of the ``CL_MeasMute`` channel of the current route; None if muted or unrouted."""
         with self._lock:
             route = self._state.route
-        if route.target is RouteTarget.NONE:
-            return None
-        return self.gain_db(_MEAS_MUTE, self._meas_mute.channel_for(route))
+            if route.target is RouteTarget.NONE:
+                return None
+            key = (_MEAS_MUTE, self._meas_mute.channel_for(route))
+            if key in self._state.muted:
+                return None
+            return self._state.levels_db.get(key, 0.0)
 
     @property
     def voice_lift_open(self) -> bool:
@@ -337,5 +342,5 @@ class SimEmergencyMute:
         self._mute(LevelRole.MASTER)
 
     def mute_measurement(self) -> None:
-        """Mute ``CL_MeasMute``."""
+        """Mute every channel of ``CL_MeasMute``."""
         self._mute(LevelRole.MEASUREMENT_MUTE)

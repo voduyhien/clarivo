@@ -198,7 +198,7 @@ class RunLineCheck:
         require_not_tripped(self._rig.guard)
         self._rig.operator.request_placement(mic, cancel=cancel)
         heard: dict[int, _Heard] = {}
-        with measuring(self._rig):
+        with measuring(self._rig, MeasurementMuteLayout.for_room(room)):
             meas_in_gain_db = self._rig.dsp.get_level(MEASUREMENT_INPUT, FIRST_CHANNEL)
             for index, channel in enumerate(single):
                 progress(Progress(index / max(len(single), 1), f"output {channel.tesira_output}"))

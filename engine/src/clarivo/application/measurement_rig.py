@@ -3,7 +3,8 @@
 ``measuring`` brings the bench into measurement state and back, in this order:
 
 1. ``CL_Master`` muted first, so nothing of the voice lift runs while measuring and no snapshot
-   restore can bring it back unmuted (unmuting it is a separate, ramped step, decision P5);
+   restore can bring it back unmuted (unmuting it is a separate, ramped step, decision P5),
+   then every ``CL_MeasMute`` channel;
 2. snapshot of the DSP (decision P9 of task 2.3);
 3. every MXA920 in measurement mode (B19: IntelliMix off on the voice-lift lobes).
 
@@ -31,7 +32,12 @@ from clarivo.application.measurement_session import SafeMeasurementSession
 from clarivo.application.ramp import RampExecutor
 from clarivo.application.safety import SafetyGuard
 from clarivo.ports.audio import AudioIO, DvsLayout
-from clarivo.ports.dsp_controller import DspController, LevelPoint, LevelRole
+from clarivo.ports.dsp_controller import (
+    DspController,
+    LevelPoint,
+    LevelRole,
+    MeasurementMuteLayout,
+)
 from clarivo.ports.measurement_store import MeasurementStore
 from clarivo.ports.mic_array import MicArrayController
 from clarivo.ports.operator import OperatorPrompts
@@ -77,11 +83,12 @@ class MeasurementRig:
 
 
 @contextmanager
-def measuring(rig: MeasurementRig) -> Iterator[None]:
+def measuring(rig: MeasurementRig, mute_layout: MeasurementMuteLayout) -> Iterator[None]:
     """Hold the bench in measurement state for the ``with`` block (see the module docstring).
 
     Args:
         rig: The bench.
+        mute_layout: The channels of ``CL_MeasMute``, all muted before the snapshot.
 
     Raises:
         EmergencyStopActiveError: If the guard is tripped; nothing is changed.
@@ -89,6 +96,10 @@ def measuring(rig: MeasurementRig) -> Iterator[None]:
     require_not_tripped(rig.guard)
     with SafeMeasurementSession(rig.guard, rig.dsp):
         rig.dsp.set_mute(MASTER, FIRST_CHANNEL, muted=True)
+        # A channel left open by an earlier failure must not be saved in the snapshot and
+        # reopened by its restore (review of L12, S2).
+        for channel in range(1, mute_layout.n_channels + 1):
+            rig.dsp.set_mute(MEASUREMENT_MUTE, channel, muted=True)
         snapshot = rig.dsp.take_snapshot()
         try:
             for array in rig.mic_arrays:

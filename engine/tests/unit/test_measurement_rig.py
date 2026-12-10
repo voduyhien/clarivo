@@ -8,6 +8,7 @@ import pytest
 from numpy.typing import NDArray
 
 from clarivo.adapters.memory_store.measurements import InMemoryMeasurementStore
+from clarivo.adapters.sim.sim_dsp import SimDsp
 from clarivo.application.errors import EmergencyStopActiveError
 from clarivo.application.measurement_rig import (
     MASTER,
@@ -31,6 +32,9 @@ from clarivo.ports.errors import (
 from clarivo.ports.placement import MicAtSeat
 from port_fakes import FakeAudioIO, FakeClock, FakeDsp, FakeMicArray
 from room_fixtures import valid_room
+
+# valid_room's layout: 2 zones, outputs 1-4, so CL_MeasMute channels 1-7.
+MUTE_LAYOUT = MeasurementMuteLayout(n_zones=2, n_outputs=4)
 
 
 class _NoOperator:
@@ -63,14 +67,15 @@ def _mutes(dsp: FakeDsp) -> list[tuple[object, bool]]:
 
 def test_the_bench_goes_into_measurement_state_and_back_in_order() -> None:
     dsp, array = FakeDsp(), FakeMicArray()
-    with measuring(_rig(SafetyGuard(), dsp, (array,))):
+    with measuring(_rig(SafetyGuard(), dsp, (array,)), MUTE_LAYOUT):
         inside = [name for name, _ in dsp.calls]
     names = [name for name, _ in dsp.calls]
-    # Master muted before the snapshot, so restoring it cannot bring the voice lift back.
-    assert names[:2] == ["set_mute", "take_snapshot"]
+    # Master, then every CL_MeasMute channel, muted before the snapshot: restoring it cannot
+    # bring the voice lift back nor reopen a channel left open earlier (L12 review S2).
+    snapshot_at = names.index("take_snapshot")
     assert _mutes(dsp)[0] == (MASTER, True)
-    # CL_MeasMute stays muted: each sweep opens its own channel (L12).
-    assert all(point != MEASUREMENT_MUTE for point, _ in _mutes(dsp))
+    assert _meas_mute_calls(dsp) == [(ch, True) for ch in range(1, 8)]
+    assert names[:snapshot_at] == ["set_mute"] * 8
     assert names[-1] == "restore_snapshot"
     assert "restore_snapshot" not in inside
     assert array.measurement_mode == [True, False]
@@ -80,7 +85,7 @@ def test_an_error_trips_restores_the_safe_preset_and_ends_measurement_mode() -> 
     guard, dsp, array = SafetyGuard(), FakeDsp(), FakeMicArray()
     with (
         pytest.raises(DeviceConnectionError),
-        measuring(_rig(guard, dsp, (array,))),
+        measuring(_rig(guard, dsp, (array,)), MUTE_LAYOUT),
     ):
         raise DeviceConnectionError("lost")
     assert guard.is_tripped()
@@ -92,7 +97,7 @@ def test_a_cancel_restores_the_safe_preset_without_tripping() -> None:
     guard, dsp = SafetyGuard(), FakeDsp()
     with (
         pytest.raises(OperationCancelledError),
-        measuring(_rig(guard, dsp, ())),
+        measuring(_rig(guard, dsp, ()), MUTE_LAYOUT),
     ):
         raise OperationCancelledError("stop")
     assert not guard.is_tripped()
@@ -109,7 +114,7 @@ def test_a_failing_array_does_not_hide_the_original_error() -> None:
     dsp = FakeDsp()
     with (
         pytest.raises(ValueError, match="original"),
-        measuring(_rig(SafetyGuard(), dsp, (_Broken(),))),
+        measuring(_rig(SafetyGuard(), dsp, (_Broken(),)), MUTE_LAYOUT),
     ):
         raise ValueError("original")
     assert dsp.calls[-1][0] == "restore_safe_state"
@@ -120,7 +125,7 @@ def test_a_tripped_guard_refuses_and_touches_nothing() -> None:
     guard.trip("test")
     with (
         pytest.raises(EmergencyStopActiveError),
-        measuring(_rig(guard, dsp, (array,))),
+        measuring(_rig(guard, dsp, (array,)), MUTE_LAYOUT),
     ):
         pass
     assert dsp.calls == []
@@ -137,7 +142,7 @@ def test_one_failing_array_on_exit_does_not_leave_the_others_in_measurement_mode
     guard, dsp, healthy = SafetyGuard(), FakeDsp(), FakeMicArray()
     with (
         pytest.raises(DeviceConnectionError, match="array gone"),
-        measuring(_rig(guard, dsp, (_Broken(), healthy))),
+        measuring(_rig(guard, dsp, (_Broken(), healthy)), MUTE_LAYOUT),
     ):
         pass
     assert healthy.measurement_mode == [True, False]
@@ -149,7 +154,7 @@ def test_a_trip_during_the_block_recalls_the_safe_preset_not_the_snapshot() -> N
     guard, dsp, array = SafetyGuard(), FakeDsp(), FakeMicArray()
     with (
         pytest.raises(EmergencyStopActiveError),
-        measuring(_rig(guard, dsp, (array,))),
+        measuring(_rig(guard, dsp, (array,)), MUTE_LAYOUT),
     ):
         guard.trip("E-STOP pressed")
     names = [name for name, _ in dsp.calls]
@@ -166,7 +171,6 @@ SHORT_SWEEP = SweepSettings(
     ir_length_s=0.2,
     noise_window_s=0.05,
 )
-MUTE_LAYOUT = MeasurementMuteLayout(n_zones=2, n_outputs=4)
 
 
 def _meas_mute_calls(dsp: FakeDsp) -> list[tuple[int, bool]]:
@@ -194,6 +198,50 @@ def test_a_sweep_opens_only_its_own_channel_and_closes_it_after() -> None:
     assert _meas_mute_calls(dsp) == [(5, False), (5, True)]
     names = [name for name, _ in dsp.calls]
     assert names.index("route_measurement") < names.index("set_mute")
+    # The ramp ends fully open (0 dB), not part-way (L12 review T3).
+    last_level = [v for n, v in dsp.calls if n == "set_level" and v[1] == 5][-1]  # type: ignore[index]
+    assert last_level == (MEASUREMENT_MUTE, 5, 0.0)
+
+
+def test_a_failed_sweep_closes_its_channel_itself() -> None:
+    # Even without measuring() around it (L12 review S1).
+    dsp = FakeDsp()
+    rig = dataclasses.replace(_rig(SafetyGuard(), dsp, ()), audio=FakeAudioIO(fail_after_blocks=3))
+    with pytest.raises(DeviceConnectionError):
+        measure_sweep(
+            rig,
+            SHORT_SWEEP,
+            MeasurementRoute(RouteTarget.ZONE, 2),
+            (1,),
+            mute_layout=MUTE_LAYOUT,
+            cancel=CancelToken(),
+            progress=no_progress,
+        )
+    assert _meas_mute_calls(dsp)[-1] == (2, True)
+
+
+def test_an_error_mid_sweep_leaves_every_channel_of_the_simulated_tesira_muted() -> None:
+    # Composition on SimDsp (L12 review T2): the sweep fails after its channel opened.
+    room = valid_room()
+    dsp = SimDsp(room)
+    guard = SafetyGuard()
+    rig = dataclasses.replace(
+        _rig(guard, FakeDsp(), ()), dsp=dsp, audio=FakeAudioIO(fail_after_blocks=3)
+    )
+    layout = MeasurementMuteLayout.for_room(room)
+    with pytest.raises(DeviceConnectionError), measuring(rig, layout):
+        measure_sweep(
+            rig,
+            SHORT_SWEEP,
+            MeasurementRoute(RouteTarget.OUTPUT, 2),
+            (1,),
+            mute_layout=layout,
+            cancel=CancelToken(),
+            progress=no_progress,
+        )
+    assert guard.is_tripped()
+    assert all(dsp.is_muted(MEASUREMENT_MUTE, ch) for ch in range(1, layout.n_channels + 1))
+    assert dsp.is_muted(MASTER, 1)
 
 
 def test_a_cancel_during_the_ramp_plays_nothing() -> None:

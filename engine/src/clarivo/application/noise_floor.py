@@ -28,6 +28,7 @@ from clarivo.dsp.bands import Band, third_octave_bands
 from clarivo.dsp.noise import noise_band_levels_dbfs
 from clarivo.dsp.windowing import LinearIr
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
+from clarivo.ports.dsp_controller import MeasurementMuteLayout
 from clarivo.ports.errors import DeviceConnectionError, InvalidPortValueError
 from clarivo.ports.measurement_store import (
     LobeReceiver,
@@ -113,7 +114,7 @@ class MeasureNoiseFloor:
         wanted = math.ceil(self._duration_s * fs_hz)
         require_not_tripped(rig.guard)
         rig.operator.request_placement(mic, cancel=cancel)
-        with measuring(rig):
+        with measuring(rig, MeasurementMuteLayout.for_room(room)):
             meas_in_gain_db = rig.dsp.get_level(MEASUREMENT_INPUT, FIRST_CHANNEL)
             samples = self._record(channels, wanted, cancel=cancel, progress=progress)
         receivers: tuple[Receiver, ...] = (mic, *(LobeReceiver(lid) for lid in lobe_ids))
