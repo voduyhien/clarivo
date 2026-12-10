@@ -1,0 +1,182 @@
+"""In-memory fakes of the ports, for application tests only (task 2.3).
+
+Not simulators: the TCP device simulators come with task 2.4 (``adapters/sim``). Each fake is
+assigned to its Protocol at the bottom of this file, so mypy checks that it conforms.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+
+from clarivo.domain.room import Project, ProjectId
+from clarivo.ports.cancellation import CancelToken
+from clarivo.ports.clock import Clock
+from clarivo.ports.dsp_controller import (
+    BandFilter,
+    CrosspointSetting,
+    DspController,
+    LevelPoint,
+    MeasurementRoute,
+    PeqBand,
+    TemplateReport,
+)
+from clarivo.ports.emergency import EmergencyMute
+from clarivo.ports.errors import DeviceConnectionError, ProjectNotFoundError
+from clarivo.ports.mic_array import LobeReading, MicArrayController
+from clarivo.ports.repository import ProjectRepository
+
+
+class FakeClock:
+    """Manual time: ``sleep_s`` advances it at once and records the duration."""
+
+    def __init__(self, start_s: float = 0.0) -> None:
+        self.now_s = start_s
+        self.sleeps_s: list[float] = []
+        self.on_sleep: list[object] = []
+
+    def monotonic_s(self) -> float:
+        return self.now_s
+
+    def sleep_s(self, duration_s: float, cancel: CancelToken) -> None:
+        cancel.raise_if_cancelled()
+        self.sleeps_s.append(duration_s)
+        self.now_s += duration_s
+
+
+class RealClock:
+    """The system monotonic clock, for timing tests."""
+
+    def monotonic_s(self) -> float:
+        return time.monotonic()
+
+    def sleep_s(self, duration_s: float, cancel: CancelToken) -> None:
+        if cancel.wait(duration_s):
+            cancel.raise_if_cancelled()
+
+
+@dataclass
+class FakeDsp:
+    """Records every call in order; ``fail_on`` makes one method raise a connection error."""
+
+    calls: list[tuple[str, object]] = field(default_factory=list)
+    levels: dict[tuple[LevelPoint, int], float] = field(default_factory=dict)
+    crosspoints: dict[tuple[int, int], CrosspointSetting] = field(default_factory=dict)
+    template: TemplateReport = field(default_factory=TemplateReport)
+    fail_on: str | None = None
+
+    def _record(self, name: str, value: object) -> None:
+        if self.fail_on == name:
+            msg = f"fake DSP lost while calling {name}"
+            raise DeviceConnectionError(msg)
+        self.calls.append((name, value))
+
+    def set_level(self, point: LevelPoint, channel: int, level_db: float) -> None:
+        self._record("set_level", (point, channel, level_db))
+        self.levels[(point, channel)] = level_db
+
+    def get_level(self, point: LevelPoint, channel: int) -> float:
+        self._record("get_level", (point, channel))
+        return self.levels.get((point, channel), 0.0)
+
+    def set_mute(self, point: LevelPoint, channel: int, *, muted: bool) -> None:
+        self._record("set_mute", (point, channel, muted))
+
+    def set_crosspoint(self, setting: CrosspointSetting) -> None:
+        self._record("set_crosspoint", setting)
+        self.crosspoints[(setting.tesira_input, setting.zone_output)] = setting
+
+    def read_crosspoints(self) -> tuple[CrosspointSetting, ...]:
+        self._record("read_crosspoints", None)
+        return tuple(self.crosspoints.values())
+
+    def set_peq_band(self, point: LevelPoint, band: PeqBand) -> None:
+        self._record("set_peq_band", (point, band))
+
+    def set_band_filter(self, band: BandFilter) -> None:
+        self._record("set_band_filter", band)
+
+    def route_measurement(self, route: MeasurementRoute) -> None:
+        self._record("route_measurement", route)
+
+    def restore_safe_state(self) -> None:
+        self._record("restore_safe_state", None)
+
+    def check_template(self) -> TemplateReport:
+        self._record("check_template", None)
+        return self.template
+
+
+class FakeMuter:
+    """Safety connection: records each mute with ``time.monotonic()``.
+
+    ``failures`` makes the next calls raise; ``delay_s`` simulates the network round trip.
+    """
+
+    def __init__(self, *, failures: int = 0, delay_s: float = 0.0) -> None:
+        self.sent: list[tuple[str, float]] = []
+        self.failures = failures
+        self.delay_s = delay_s
+        self.attempts = 0
+        self._lock = threading.Lock()
+
+    def _send(self, name: str) -> None:
+        if self.delay_s:
+            time.sleep(self.delay_s)
+        with self._lock:
+            self.attempts += 1
+            if self.failures > 0:
+                self.failures -= 1
+                msg = f"fake safety connection lost while sending {name}"
+                raise DeviceConnectionError(msg)
+            self.sent.append((name, time.monotonic()))
+
+    def mute_voice_lift(self) -> None:
+        self._send("voice_lift")
+
+    def mute_measurement(self) -> None:
+        self._send("measurement")
+
+
+@dataclass
+class FakeMicArray:
+    """Fixed lobes; records the measurement mode."""
+
+    lobes: tuple[LobeReading, ...] = ()
+    measurement_mode: list[bool] = field(default_factory=list)
+
+    def read_lobes(self) -> tuple[LobeReading, ...]:
+        return self.lobes
+
+    def set_measurement_mode(self, *, enabled: bool) -> None:
+        self.measurement_mode.append(enabled)
+
+
+@dataclass
+class InMemoryProjectRepository:
+    """Projects in a dict."""
+
+    projects: dict[ProjectId, Project] = field(default_factory=dict)
+
+    def load(self, project_id: ProjectId) -> Project:
+        try:
+            return self.projects[project_id]
+        except KeyError as error:
+            msg = f"no project {project_id}"
+            raise ProjectNotFoundError(msg) from error
+
+    def save(self, project: Project) -> None:
+        self.projects[project.id] = project
+
+    def list_projects(self) -> tuple[Project, ...]:
+        return tuple(self.projects.values())
+
+
+# mypy checks that each fake conforms to its port.
+_CLOCK: Clock = FakeClock()
+_REAL_CLOCK: Clock = RealClock()
+_DSP: DspController = FakeDsp()
+_MUTER: EmergencyMute = FakeMuter()
+_MIC: MicArrayController = FakeMicArray()
+_REPO: ProjectRepository = InMemoryProjectRepository()
