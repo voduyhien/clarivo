@@ -30,7 +30,7 @@ from clarivo.ports.dsp_controller import (
     TemplateReport,
 )
 from clarivo.ports.emergency import EmergencyMute
-from clarivo.ports.errors import DeviceConnectionError, ProjectNotFoundError
+from clarivo.ports.errors import DeviceCommandError, DeviceConnectionError, ProjectNotFoundError
 from clarivo.ports.mic_array import LobeReading, MicArrayController
 from clarivo.ports.repository import ProjectRepository
 
@@ -71,6 +71,9 @@ class FakeDsp:
     crosspoints: dict[tuple[int, int], CrosspointSetting] = field(default_factory=dict)
     template: TemplateReport = field(default_factory=TemplateReport)
     fail_on: str | None = None
+    snapshots: dict[
+        str, tuple[dict[tuple[LevelPoint, int], float], dict[tuple[int, int], CrosspointSetting]]
+    ] = field(default_factory=dict)
 
     def _record(self, name: str, value: object) -> None:
         if self.fail_on == name:
@@ -111,10 +114,17 @@ class FakeDsp:
 
     def take_snapshot(self) -> DspSnapshot:
         self._record("take_snapshot", None)
-        return DspSnapshot(f"snapshot-{len(self.calls)}")
+        snapshot = DspSnapshot(f"snapshot-{len(self.calls)}")
+        self.snapshots[snapshot.snapshot_id] = (dict(self.levels), dict(self.crosspoints))
+        return snapshot
 
     def restore_snapshot(self, snapshot: DspSnapshot) -> None:
         self._record("restore_snapshot", snapshot)
+        if snapshot.snapshot_id not in self.snapshots:
+            msg = f"fake DSP has no snapshot {snapshot.snapshot_id!r}"
+            raise DeviceCommandError(msg)
+        levels, crosspoints = self.snapshots[snapshot.snapshot_id]
+        self.levels, self.crosspoints = dict(levels), dict(crosspoints)
 
     def check_template(self) -> TemplateReport:
         self._record("check_template", None)
