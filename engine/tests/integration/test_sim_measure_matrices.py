@@ -7,6 +7,7 @@ MXA920 (six lobes each) and eight loudspeakers in four zones; a talker stands at
 """
 
 import dataclasses
+import datetime
 import functools
 import uuid
 
@@ -20,23 +21,37 @@ from clarivo.adapters.sim.virtual_room import (
     SurfaceAbsorption,
     VirtualRoomConfig,
 )
-from clarivo.application.errors import EmergencyStopActiveError
+from clarivo.application.errors import EmergencyStopActiveError, MeasurementQualityError
 from clarivo.application.feedback_paths import (
     H_REPEATS,
     REPEATABILITY_BANDS,
     FeedbackPaths,
     MeasureFeedbackPaths,
 )
+from clarivo.application.safety import MAX_TALKER_LEVEL_DBA_AT_1M, OutputPath, SafetyGuard
+from clarivo.application.sweep_measurement import SweepSettings
+from clarivo.application.talker_reference import (
+    FIRST_TALKER_LEVEL_DBFS,
+    TARGET_TALKER_LEVEL_DBA_AT_1M,
+    CalibrateTalkerSimulator,
+    TalkerReference,
+)
+from clarivo.domain.calibration import MicCalibration
+from clarivo.domain.errors import CalibrationMismatchError
 from clarivo.domain.geometry import Angle
 from clarivo.domain.heights import STANDING_MOUTH_HEIGHT
 from clarivo.domain.people import TalkerPosition, TalkerPositionId
 from clarivo.domain.plan import Point2D
 from clarivo.domain.room import Room
 from clarivo.dsp.bands import band_levels_db
+from clarivo.dsp.reference import sweep_leq_db, window_direct_sound
+from clarivo.dsp.weighting import a_weighting_db
 from clarivo.dsp.windowing import LinearIr
 from clarivo.ports.cancellation import CancelToken, Progress, no_progress
-from clarivo.ports.dsp_controller import LevelPoint, LevelRole
-from clarivo.ports.measurement_store import MeasurementKind
+from clarivo.model.constants import SPEED_OF_SOUND_M_S
+from clarivo.ports.dsp_controller import LevelPoint, LevelRole, RouteTarget
+from clarivo.ports.measurement_store import CalibrationId, MeasurementKind
+from clarivo.ports.placement import MicAtTalkerReference, TalkerAt
 from classroom_fixture import classroom
 from sim_rig import SimRig, sim_rig
 
@@ -177,3 +192,147 @@ class TestFeedbackPaths:
         assert sim.store.list_records(room.id) == ()
         assert sim.bench.dsp.is_muted(LevelPoint(LevelRole.MASTER), 1)
         assert sim.bench.dsp.is_muted(LevelPoint(LevelRole.MEASUREMENT_MASTER), 1)
+
+
+# The simulated talker simulator gives exactly 1 FS/FS at 1 m (virtual room convention), so a
+# calibration that reads 0 dBFS at this SPL makes the sweep at 0 dBFS peak about 100 dBA at 1 m.
+DBSPL_AT_FULL_SCALE = 106.0
+CALIBRATION = MicCalibration(
+    mic_id="M23 sim",
+    calibrator_level_dbspl=94.0,
+    reading_dbfs=94.0 - DBSPL_AT_FULL_SCALE,
+    preamp_gain_db=0.0,
+    calibrated_on=datetime.date(2026, 12, 11),
+)
+CALIBRATION_ID = CalibrationId("m23-sim-2026-12-11")
+# Speed of sound of the virtual room and the reference distance.
+ONE_METRE_S = 1.0 / SPEED_OF_SOUND_M_S
+
+
+@functools.cache
+def _calibrated() -> tuple[TalkerReference, SimRig, Room]:
+    room = _room()
+    sim = sim_rig(room, _config())
+    reference = CalibrateTalkerSimulator(sim.rig).run(
+        room,
+        TALKER_ID,
+        mic_calibration=CALIBRATION,
+        calibration_id=CALIBRATION_ID,
+        cancel=CancelToken(),
+        progress=no_progress,
+    )
+    return reference, sim, room
+
+
+def _true_sensitivity_dba(sim: SimRig, reference: TalkerReference) -> float:
+    """The virtual room's own R, cut with the same window, through the same calibration."""
+    paths = sim.bench.paths.reference_from_talker
+    true_r = paths.samples[paths.row_ids.index(TALKER_ID), paths.column_ids.index(TALKER_ID)]
+    windowed = window_direct_sound(
+        true_r,
+        fs_hz=FS_HZ,
+        time_zero_sample=0,
+        arrival_s=ONE_METRE_S,
+        length_after_arrival_s=reference.window_s,
+    )
+    sweep = SweepSettings.for_talker(FS_HZ, -30.0).sweep
+    return sweep_leq_db(windowed, sweep, a_weighting_db) + DBSPL_AT_FULL_SCALE
+
+
+class TestTalkerReference:
+    def test_the_sensitivity_is_the_free_field_level_at_1_m(self) -> None:
+
+        reference, sim, _ = _calibrated()
+        assert reference.sensitivity_dba_at_1m is not None
+        # The measurement sees 50 Hz-16 kHz only (two-channel regularisation): on an ideal
+        # impulse that and the window cost 0.04 dB A-weighted (computed on the task 2.6 branch).
+        assert reference.sensitivity_dba_at_1m == pytest.approx(
+            _true_sensitivity_dba(sim, reference), abs=0.1
+        )
+        # The room's 1 m direct sound is not exactly an ideal impulse (air absorption, the
+        # fractional-delay interpolator): about 0.1 dB under 100 dBA.
+        assert reference.sensitivity_dba_at_1m == pytest.approx(100.0, abs=0.5)
+
+    def test_r_is_measured_at_75_dba_and_the_ceiling_is_tightened(self) -> None:
+        reference, sim, _ = _calibrated()
+        sensitivity = reference.sensitivity_dba_at_1m
+        assert sensitivity is not None
+
+        # 75 dBA is under the default -20 dBFS ceiling for this sensitivity.
+        assert reference.level_dbfs == pytest.approx(TARGET_TALKER_LEVEL_DBA_AT_1M - sensitivity)
+        assert reference.level_dba_at_1m == pytest.approx(TARGET_TALKER_LEVEL_DBA_AT_1M)
+        assert sim.guard.ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR) == pytest.approx(
+            min(-20.0, MAX_TALKER_LEVEL_DBA_AT_1M - sensitivity)
+        )
+
+    def test_the_window_ends_before_the_wall_behind_the_talker(self) -> None:
+        reference, _, _ = _calibrated()
+
+        # Mouth at y = 0.8 m, its wall image at y = -0.8 m, the M23 at y = 1.8 m: 2.6 m of
+        # reflected path, 1.6 m more than the direct sound.
+        assert reference.window_s == pytest.approx(1.6 / SPEED_OF_SOUND_M_S - 0.5e-3)
+        assert not reference.reflection_in_window
+        # The simulator has no device latency: the direct sound arrives after 1 m.
+        assert reference.arrival_s == pytest.approx(ONE_METRE_S, abs=1.0 / FS_HZ)
+
+    def test_r_is_stored_with_its_level_gain_and_calibration(self) -> None:
+        reference, sim, room = _calibrated()
+
+        record = sim.store.get(reference.measurement_id)
+        assert record.kind is MeasurementKind.TALKER_REFERENCE
+        assert record.stimulus_level_dbfs == reference.level_dbfs
+        assert record.meas_in_gain_db == 0.0
+        assert record.calibration_id == CALIBRATION_ID
+        assert len(sim.store.list_records(room.id)) == 1
+        assert sim.operator.placements == [TalkerAt(TALKER_ID), MicAtTalkerReference(TALKER_ID)]
+
+    def test_without_a_calibration_r_is_the_safe_first_sweep(self) -> None:
+        room = _room()
+        sim = sim_rig(room, _config())
+
+        reference = CalibrateTalkerSimulator(sim.rig).run(
+            room,
+            TALKER_ID,
+            mic_calibration=None,
+            calibration_id=None,
+            cancel=CancelToken(),
+            progress=no_progress,
+        )
+
+        assert reference.level_dbfs == FIRST_TALKER_LEVEL_DBFS
+        assert reference.sensitivity_dba_at_1m is None
+        assert reference.level_dba_at_1m is None
+        assert sim.guard.ceilings == SafetyGuard().ceilings
+
+    def test_a_calibration_at_another_gain_is_refused_before_any_sound(self) -> None:
+        room = _room()
+        sim = sim_rig(room, _config())
+        other_gain = dataclasses.replace(CALIBRATION, preamp_gain_db=30.0)
+
+        with pytest.raises(CalibrationMismatchError):
+            CalibrateTalkerSimulator(sim.rig).run(
+                room,
+                TALKER_ID,
+                mic_calibration=other_gain,
+                calibration_id=CALIBRATION_ID,
+                cancel=CancelToken(),
+                progress=no_progress,
+            )
+        assert sim.operator.placements == []
+        assert sim.bench.dsp.route.target is RouteTarget.NONE
+
+    def test_a_silent_talker_simulator_is_reported(self) -> None:
+        room = _room()
+        sim = sim_rig(room, _config())
+        sim.bench.dsp.set_mute(LevelPoint(LevelRole.TALKER_OUTPUT), 1, muted=True)
+
+        with pytest.raises(MeasurementQualityError):
+            CalibrateTalkerSimulator(sim.rig).run(
+                room,
+                TALKER_ID,
+                mic_calibration=None,
+                calibration_id=None,
+                cancel=CancelToken(),
+                progress=no_progress,
+            )
+        assert sim.store.list_records(room.id) == ()

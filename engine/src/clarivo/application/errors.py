@@ -35,3 +35,7 @@ class LatencyBudgetError(SafetyError, ValueError):
 
 class FeedbackMonitorOverrunError(SafetyError):
     """The feedback detector fell behind the audio, so the loop was not watched."""
+
+
+class MeasurementQualityError(ApplicationError):
+    """A measurement cannot be used: too little signal, or no clear direct sound."""
