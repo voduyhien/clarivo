@@ -32,6 +32,7 @@ from clarivo.application.errors import (
     InvalidLevelError,
     LevelAboveCeilingError,
 )
+from clarivo.ports.emergency import EstopSignal
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -247,13 +248,21 @@ class SafetyGuard:
     block. ``plan_change_to`` plans from that tracked level.
     """
 
-    def __init__(self, ceilings: OutputCeilings = DEFAULT_OUTPUT_CEILINGS) -> None:
+    def __init__(
+        self,
+        ceilings: OutputCeilings = DEFAULT_OUTPUT_CEILINGS,
+        *,
+        signal: EstopSignal | None = None,
+    ) -> None:
         """Create a guard that is not tripped.
 
         Args:
             ceilings: Level ceiling of each output path.
+            signal: The safety process, told on every trip (ADR-0018); None without one
+                (unit tests, bench scripts).
         """
         self._ceilings = ceilings
+        self._signal = signal
         self._tripped = threading.Event()
         # Set while not tripped; lets a watcher sleep until a reset instead of polling.
         self._armed = threading.Event()
@@ -330,6 +339,8 @@ class SafetyGuard:
         """
         self._tripped.set()
         self._armed.clear()
+        # Before the lock: the Tesira mutes must not wait for another thread (ADR-0018 §2).
+        self._signal_safety_process()
         with self._lock:
             if self._resetting and self._trip_during_reset is None:
                 self._trip_during_reset = reason
@@ -338,6 +349,14 @@ class SafetyGuard:
             _LOGGER.warning("E-STOP tripped: %s", reason)
         else:
             _LOGGER.warning("E-STOP trip while already tripped (%s): %s", kept, reason)
+
+    def _signal_safety_process(self) -> None:
+        if self._signal is None:
+            return
+        try:
+            self._signal.signal()
+        except Exception:  # reason: the trip must complete; losing the process trips anyway
+            _LOGGER.critical("E-STOP: could not signal the safety process", exc_info=True)
 
     def _take_trip_during_reset(self) -> str | None:
         """Return and clear a trip recorded during reset(); a re-entrant trip may set it."""
@@ -366,7 +385,7 @@ class SafetyGuard:
     def wait_for_trip_other_than(self, handled: int | None, timeout_s: float) -> int | None:
         """Block until a trip of an episode other than ``handled`` is recorded.
 
-        For ``EmergencyStop``: wakes when the trip is recorded under the lock (not on the bare
+        For a watcher thread: wakes when the trip is recorded under the lock (not on the bare
         flag, whose bookkeeping may lag), and sees a trip that was already reset.
 
         Returns:
@@ -393,8 +412,7 @@ class SafetyGuard:
     def wait_until_tripped(self, timeout_s: float) -> bool:
         """Block until the E-STOP trips or ``timeout_s`` passes; return ``is_tripped()``.
 
-        For the thread that sends the Tesira mutes (``EmergencyStop``): it wakes on the trip
-        itself, not on a poll.
+        For a watcher thread: it wakes on the trip itself, not on a poll.
         """
         return self._tripped.wait(timeout_s)
 

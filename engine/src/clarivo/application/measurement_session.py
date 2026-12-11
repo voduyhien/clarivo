@@ -6,8 +6,8 @@ Wrap every measurement that touches the DSP or plays sound::
         ...
 
 - An unhandled error or a lost connection trips the E-STOP (stimulus silent, both Tesira mutes
-  sent by ``EmergencyStop``) and recalls the safe preset (decision P3 of task 2.3). The engineer
-  resets the E-STOP before measuring again.
+  sent by the safety process, ADR-0018) and recalls the safe preset (decision P3 of task 2.3).
+  The engineer resets the E-STOP before measuring again.
 - A cancel is not a fault: the safe preset is recalled without a trip.
 - A clean exit changes nothing; the use case leaves the DSP as it should be.
 

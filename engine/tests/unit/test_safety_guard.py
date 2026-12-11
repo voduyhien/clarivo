@@ -2,6 +2,7 @@
 
 import math
 import threading
+import time
 
 import pytest
 
@@ -226,3 +227,68 @@ class TestEmergencyStop:
     def test_errors_share_the_safety_base_class(self) -> None:
         for error in (EmergencyStopActiveError, LevelAboveCeilingError, InvalidLevelError):
             assert issubclass(error, SafetyError)
+
+
+class _RecordingSignal:
+    """``EstopSignal`` that records its calls, or fails like a broken pipe."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.calls = 0
+        self.fail = fail
+
+    def signal(self) -> None:
+        self.calls += 1
+        if self.fail:
+            msg = "pipe to the safety process is broken"
+            raise BrokenPipeError(msg)
+
+
+class TestEstopSignal:
+    """ADR-0018 §2: trip() tells the safety process at once, on the calling thread."""
+
+    def test_every_trip_signals_the_safety_process(self) -> None:
+        signal = _RecordingSignal()
+        guard = SafetyGuard(signal=signal)
+
+        guard.trip("operator")
+        guard.trip("again")
+        guard.reset()
+        guard.trip("after reset")
+
+        assert signal.calls == 3
+
+    def test_the_signal_does_not_wait_for_the_guard_s_lock(self) -> None:
+        # Another thread holds the lock (a long reset); the safety process is told anyway.
+        signal = _RecordingSignal()
+        guard = SafetyGuard(signal=signal)
+        held, release = threading.Event(), threading.Event()
+
+        def hold_the_lock() -> None:
+            with guard._lock:
+                held.set()
+                release.wait(5.0)
+
+        holder = threading.Thread(target=hold_the_lock)
+        holder.start()
+        held.wait(5.0)
+        tripper = threading.Thread(target=guard.trip, args=("operator",))
+        tripper.start()
+        deadline = time.monotonic() + 5.0
+        while signal.calls == 0 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        try:
+            assert signal.calls == 1
+            assert tripper.is_alive()  # still waiting for the lock, after signalling
+        finally:
+            release.set()
+            holder.join()
+            tripper.join()
+        assert guard.trip_reason == "operator"
+
+    def test_a_failing_signal_does_not_stop_the_trip(self) -> None:
+        guard = SafetyGuard(signal=_RecordingSignal(fail=True))
+
+        guard.trip("operator")
+
+        assert guard.is_tripped()
+        assert guard.trip_reason == "operator"
