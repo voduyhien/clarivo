@@ -7,7 +7,9 @@ and give each input's peak-to-noise ratio (decision task-1.3 Q3). No smoothing (
 
 from __future__ import annotations
 
+import dataclasses
 import logging
+import math
 from dataclasses import dataclass
 from typing import Final
 
@@ -25,6 +27,7 @@ from clarivo.dsp.windowing import LinearIr, extract_linear_ir
 from clarivo.ports.audio import PlayRecordRequest
 from clarivo.ports.cancellation import CancelToken, ProgressCallback
 from clarivo.ports.dsp_controller import MeasurementMuteLayout, MeasurementRoute
+from clarivo.ports.errors import InvalidPortValueError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +42,12 @@ DEFAULT_TAIL_S: Final = 2.0
 # Proposal L6: the linear IR is kept for at least 2 x RT60, and 1 s at least; before the first
 # H measurement gives RT60, 1.5 s covers rooms up to RT60 = 0.75 s.
 DEFAULT_IR_LENGTH_S: Final = 1.5
+# Decision L6: the IR lasts at least 2 x RT60 (CLAUDE.md §4), and never less than 1 s.
+MIN_IR_LENGTH_S: Final = 1.0
+RT60_WINDOW_FACTOR: Final = 2.0
+# The recording runs this much past the kept IR, so the IR's end is not cut by the circular
+# deconvolution (dsp.windowing keeps at most what precedes the harmonic region).
+TAIL_AFTER_IR_S: Final = 0.5
 # The last part of the kept IR is taken as noise (PNR, first arrival).
 DEFAULT_NOISE_WINDOW_S: Final = 0.5
 # Two-channel regularisation band (decision 1.1-Q3), inside the sweep band.
@@ -74,6 +83,24 @@ class SweepSettings:
         sweep = ExponentialSweep(SWEEP_LOW_HZ, SWEEP_HIGH_HZ, SWEEP_DURATION_S, fs_hz)
         return cls(sweep=sweep, level_dbfs=ZONE_SWEEP_LEVEL_DBFS, path=OutputPath.ZONE_STIMULUS)
 
+    @classmethod
+    def for_talker(cls, fs_hz: float, level_dbfs: float) -> SweepSettings:
+        """The L5 sweep on the talker simulator, at ``level_dbfs`` (from its calibration)."""
+        sweep = ExponentialSweep(SWEEP_LOW_HZ, SWEEP_HIGH_HZ, SWEEP_DURATION_S, fs_hz)
+        return cls(sweep=sweep, level_dbfs=level_dbfs, path=OutputPath.TALKER_SIMULATOR)
+
+    def with_ir_length(self, ir_length_s: float) -> SweepSettings:
+        """The same sweep, keeping ``ir_length_s`` of IR; the tail grows to hold it.
+
+        Raises:
+            InvalidPortValueError: If the length is not positive and finite.
+        """
+        if not (math.isfinite(ir_length_s) and ir_length_s > 0.0):
+            msg = f"ir_length_s must be finite and > 0, got {ir_length_s!r}"
+            raise InvalidPortValueError(msg)
+        tail_s = max(self.tail_s, ir_length_s + TAIL_AFTER_IR_S)
+        return dataclasses.replace(self, ir_length_s=ir_length_s, tail_s=tail_s)
+
 
 @dataclass(frozen=True, slots=True)
 class SweepResult:
@@ -86,6 +113,11 @@ class SweepResult:
 
     ir: LinearIr
     pnr_db: tuple[float, ...]
+
+
+def ir_length_for_rt60_s(rt60_s: float) -> float:
+    """IR length for a room of this RT60: ``2 x RT60``, at least ``MIN_IR_LENGTH_S`` (L6)."""
+    return max(RT60_WINDOW_FACTOR * rt60_s, MIN_IR_LENGTH_S)
 
 
 def measure_sweep(
