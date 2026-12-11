@@ -100,8 +100,6 @@ DEFAULT_LOBE_FLOOR_DB: Final = -15.0
 _BAND_MATCH_RATIO: Final = 1.01
 # A lobe aim shorter than this has no direction.
 _MIN_AIM_LENGTH_M: Final = 1e-3
-# The talker reference R is the talker simulator's direct sound 1 m in front, on axis (ADR-0010).
-TALKER_REFERENCE_DISTANCE_M: Final = 1.0
 _RECTANGLE_CORNERS: Final = 4
 _DISTINCT_COORDINATES: Final = 2
 
@@ -650,10 +648,7 @@ class VirtualRoom:
         # and every other path is simulated as usual.
         references = []
         for t in room.talker_positions:
-            facing = Direction3D.from_angles(t.facing, 0.0)
-            at = _xyz(t.mouth_point(floor)) + TALKER_REFERENCE_DISTANCE_M * np.array(
-                [facing.x, facing.y, facing.z]
-            )
+            at = _xyz(t.reference_point(floor))
             local = at - box.origin_m
             if np.all(local >= SURFACE_CLEARANCE_M) and np.all(
                 local <= box.size_m - SURFACE_CLEARANCE_M

@@ -57,6 +57,26 @@ class TestAuthoriseLevel:
             guard.authorise_level(OutputPath.ZONE_STIMULUS, -29.0)
         assert guard.ceilings is ceilings
 
+    def test_a_talker_calibration_tightens_the_guard_s_talker_ceiling(self) -> None:
+        # B15, 1.0-Q2: 115 dBA at 1 m per 0 dBFS -> 85 dBA is reached at -30 dBFS.
+        guard = SafetyGuard()
+
+        ceilings = guard.apply_talker_sensitivity(115.0)
+
+        assert guard.ceilings is ceilings
+        assert ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR) == -30.0
+        assert ceilings.ceiling_dbfs(OutputPath.ZONE_STIMULUS) == ZONE_CEILING
+        with pytest.raises(LevelAboveCeilingError):
+            guard.authorise_level(OutputPath.TALKER_SIMULATOR, -29.0)
+
+    def test_a_later_less_sensitive_calibration_does_not_loosen_it(self) -> None:
+        guard = SafetyGuard()
+        guard.apply_talker_sensitivity(115.0)
+
+        guard.apply_talker_sensitivity(95.0)
+
+        assert guard.ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR) == -30.0
+
     @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, SILENCE_FLOOR_DBFS - 1.0])
     def test_invalid_level_is_refused(self, bad: float) -> None:
         with pytest.raises(InvalidLevelError):
