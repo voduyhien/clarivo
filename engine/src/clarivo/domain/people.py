@@ -39,6 +39,9 @@ SEAT_FOOTPRINT_RADIUS: Final = Length.from_m(0.25)
 MIN_REPRESENTATIVE_POSITIONS: Final = 1
 MAX_REPRESENTATIVE_POSITIONS: Final = 9
 DEFAULT_REPRESENTATIVE_POSITIONS: Final = 3
+# The talker reference R is measured this far in front of the talker simulator, on its axis
+# (ADR-0010, glossary ``talker_reference_1m``).
+TALKER_REFERENCE_DISTANCE: Final = Length.from_m(1.0)
 
 
 def _on_floor(floor: FloorPlan, position: Point2D, height_above_floor: Length) -> Point3D:
@@ -146,6 +149,19 @@ class TalkerPosition:
     def mouth_point(self, floor: FloorPlan) -> Point3D:
         """Return the absolute mouth position."""
         return _on_floor(floor, self.position, self.mouth_height_above_floor)
+
+    def reference_point(self, floor: FloorPlan) -> Point3D:
+        """Where the M23 measures the talker reference R: 1 m ahead, at mouth height (ADR-0010).
+
+        The axis is horizontal, along ``facing``.
+        """
+        mouth = self.mouth_point(floor)
+        distance_m = TALKER_REFERENCE_DISTANCE.value_m
+        return Point3D(
+            Length.from_m(mouth.x.value_m + distance_m * math.cos(self.facing.rad)),
+            Length.from_m(mouth.y.value_m + distance_m * math.sin(self.facing.rad)),
+            mouth.z,
+        )
 
 
 def _interior_point(outline: Polygon2D) -> Point2D:

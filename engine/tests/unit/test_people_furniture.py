@@ -22,6 +22,7 @@ from clarivo.domain.geometry import Angle
 from clarivo.domain.heights import SEATED_EAR_HEIGHT, STANDING_MOUTH_HEIGHT, TABLE_TOP_HEIGHT
 from clarivo.domain.people import (
     MAX_REPRESENTATIVE_POSITIONS,
+    TALKER_REFERENCE_DISTANCE,
     MeasurementPoint,
     MeasurementPointId,
     Seat,
@@ -96,6 +97,17 @@ class TestTalkers:
         assert talker.mouth_point(STAGE_FLOOR).z.value_m == pytest.approx(
             0.6 + 1.6, abs=ROUNDING_TOLERANCE
         )
+
+    def test_talker_reference_point_is_1_m_ahead_at_mouth_height(self) -> None:
+        # ADR-0010: R is measured 1 m in front of the talker simulator, on its axis.
+        talker = TalkerPosition(TalkerPositionId(uuid.uuid4()), _p(1, 1), Angle.from_deg(90))
+
+        point = talker.reference_point(STAGE_FLOOR)
+
+        assert TALKER_REFERENCE_DISTANCE.value_m == 1.0
+        assert point.x.value_m == pytest.approx(1.0, abs=ROUNDING_TOLERANCE)
+        assert point.y.value_m == pytest.approx(2.0, abs=ROUNDING_TOLERANCE)
+        assert point.z == talker.mouth_point(STAGE_FLOOR).z
 
     def test_measurement_point_height(self) -> None:
         point = MeasurementPoint(MeasurementPointId(uuid.uuid4()), "P1", _p(10, 10))
