@@ -4,18 +4,17 @@ import math
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
-from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.bands import third_octave_bands
+from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.quality import (
-    repeatability,
     ir_peak_to_noise_db,
     level_spread_db,
     peak_dbfs,
+    repeatability,
     spread_summary_db,
 )
-from numpy.typing import NDArray
-
 from dsp_signals import bandlimited_pulse, white_noise
 
 FS_HZ = 48_000.0

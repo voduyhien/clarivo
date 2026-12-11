@@ -4,6 +4,9 @@ import math
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
+
+from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.reference import (
     FADE_IN_S,
     FADE_OUT_S,
@@ -15,9 +18,6 @@ from clarivo.dsp.reference import (
     sweep_leq_db,
     window_direct_sound,
 )
-from numpy.typing import NDArray
-
-from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.sweep import ExponentialSweep, generate_sweep
 from clarivo.dsp.transfer import Regularisation
 from clarivo.dsp.weighting import a_weighting_db

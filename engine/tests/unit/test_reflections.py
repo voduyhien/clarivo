@@ -3,9 +3,9 @@
 import math
 
 import pytest
-from clarivo.model.reflections import first_reflection_path
 
 from clarivo.domain.geometry import Point3D
+from clarivo.model.reflections import first_reflection_path
 from classroom_fixture import classroom
 from room_fixtures import m
 
