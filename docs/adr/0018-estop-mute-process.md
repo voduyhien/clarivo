@@ -77,3 +77,8 @@ Như vậy ngân sách an toàn phụ thuộc vào việc máy rảnh hay bận.
   - Nhưng phải viết lại phần TTP và logic thử lại bằng ngôn ngữ thứ hai, nên khó kiểm thử chung với contract test Python.
   - Có thể làm sau, cho riêng đoạn "bấm → báo E-STOP".
 - **Giảm `sys.setswitchinterval`** để luồng E-STOP được chạy sớm hơn. Chỉ giảm được độ trễ chứ không bảo đảm được, và làm chậm cả chương trình.
+
+## Đã thực hiện (2026-12-11)
+
+- Theo đúng quyết định trên; chi tiết, kết quả đo và các câu E1–E4 ở `docs/decisions/2026-12-11-adr-0018-safety-process.md`.
+- **Chờ anh chốt (E5):** §3 ghi "tiến trình chính thoát" thì mute. Code hiện đang làm theo đề xuất E5: đóng Clarivo **bình thường** không mute gì, để voice lift của phòng vẫn chạy sau khi kỹ sư tắt Clarivo. Chỉ khi engine mất (pipe đóng mà không có lệnh đóng sạch, hoặc mất heartbeat) thì mới mute. Nếu anh không đồng ý thì đổi lại rất đơn giản.
