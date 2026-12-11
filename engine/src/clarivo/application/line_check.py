@@ -32,6 +32,7 @@ from clarivo.application.measurement_rig import (
     FIRST_CHANNEL,
     MEASUREMENT_INPUT,
     MeasurementRig,
+    measured_mic_position,
     measuring,
     require_not_tripped,
 )
@@ -55,7 +56,6 @@ from clarivo.model.wiring import (
 )
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
 from clarivo.ports.dsp_controller import MeasurementMuteLayout, MeasurementRoute, RouteTarget
-from clarivo.ports.errors import InvalidPortValueError
 from clarivo.ports.measurement_store import (
     LobeReceiver,
     MeasurementId,
@@ -181,7 +181,7 @@ class RunLineCheck:
             EmergencyStopActiveError, OperationCancelledError, DeviceConnectionError: See
                 ``measuring`` and ``play_guarded``.
         """
-        mic_position = _mic_position(room, mic)
+        mic_position = measured_mic_position(room, mic)
         channels = sorted(
             (ch for zone in room.zones for ch in zone.output_channels),
             key=lambda ch: ch.tesira_output,
@@ -352,17 +352,3 @@ def read_direct_sounds(
                 samples, fs_hz=ir.fs_hz, arrival_s=arrival, time_zero_sample=zero
             )
     return arrivals, signs, mic_level
-
-
-def _mic_position(room: Room, mic: MicAtSeat | MicAtPoint) -> Point3D:
-    floor = room.floor
-    if isinstance(mic, MicAtSeat):
-        seat = next((s for s in room.seats if s.id == mic.seat_id), None)
-        if seat is not None:
-            return seat.ear_point(floor)
-    else:
-        point = next((p for p in room.measurement_points if p.id == mic.point_id), None)
-        if point is not None:
-            return point.mic_point(floor)
-    msg = f"{mic!r} is not in room {room.name!r}"
-    raise InvalidPortValueError(msg)

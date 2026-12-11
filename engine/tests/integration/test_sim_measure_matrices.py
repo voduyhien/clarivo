@@ -28,13 +28,16 @@ from clarivo.application.feedback_paths import (
     FeedbackPaths,
     MeasureFeedbackPaths,
 )
+from clarivo.application.point_measurement import MeasureAtPoint, PointMeasurement
 from clarivo.application.safety import MAX_TALKER_LEVEL_DBA_AT_1M, OutputPath, SafetyGuard
 from clarivo.application.sweep_measurement import SweepSettings
 from clarivo.application.talker_reference import (
     FIRST_TALKER_LEVEL_DBFS,
+    NORMALISATION,
     TARGET_TALKER_LEVEL_DBA_AT_1M,
     CalibrateTalkerSimulator,
     TalkerReference,
+    normalise_talker_path,
 )
 from clarivo.domain.calibration import MicCalibration
 from clarivo.domain.errors import CalibrationMismatchError
@@ -43,15 +46,16 @@ from clarivo.domain.heights import STANDING_MOUTH_HEIGHT
 from clarivo.domain.people import TalkerPosition, TalkerPositionId
 from clarivo.domain.plan import Point2D
 from clarivo.domain.room import Room
-from clarivo.dsp.bands import band_levels_db
-from clarivo.dsp.reference import sweep_leq_db, window_direct_sound
+from clarivo.dsp.bands import Band, band_levels_db, third_octave_bands
+from clarivo.dsp.reference import normalise_by_reference, sweep_leq_db, window_direct_sound
 from clarivo.dsp.weighting import a_weighting_db
 from clarivo.dsp.windowing import LinearIr
-from clarivo.ports.cancellation import CancelToken, Progress, no_progress
 from clarivo.model.constants import SPEED_OF_SOUND_M_S
+from clarivo.ports.cancellation import CancelToken, Progress, no_progress
 from clarivo.ports.dsp_controller import LevelPoint, LevelRole, RouteTarget
-from clarivo.ports.measurement_store import CalibrationId, MeasurementKind
-from clarivo.ports.placement import MicAtTalkerReference, TalkerAt
+from clarivo.ports.errors import InvalidPortValueError, MeasurementNotFoundError
+from clarivo.ports.measurement_store import CalibrationId, MeasurementKind, MeasurementRecord
+from clarivo.ports.placement import MicAtSeat, MicAtTalkerReference, TalkerAt
 from classroom_fixture import classroom
 from sim_rig import SimRig, sim_rig
 
@@ -336,3 +340,193 @@ class TestTalkerReference:
                 progress=no_progress,
             )
         assert sim.store.list_records(room.id) == ()
+
+
+# Above about 1 kHz the windowed R holds the talker simulator's whole direct sound, so D̂ there
+# is the ideal one (see TestPointMeasurement.test_above_1_khz_...).
+IDEAL_BANDS = third_octave_bands(1_000.0, 6_300.0)
+POINT_IR_LENGTH_S = 1.2
+POINT_SEAT_INDEX = 1  # R1C2
+
+
+@functools.cache
+def _measured_point() -> tuple[PointMeasurement, TalkerReference, SimRig, Room]:
+    reference, sim, room = _calibrated()
+    mic = MicAtSeat(room.seats[POINT_SEAT_INDEX].id)
+    result = MeasureAtPoint(sim.rig, ir_length_s=POINT_IR_LENGTH_S).run(
+        room, mic, talker=reference, cancel=CancelToken(), progress=no_progress
+    )
+    return result, reference, sim, room
+
+
+def _compare_in(
+    measured: NDArray[np.float64],
+    true: NDArray[np.float64],
+    bands: tuple[Band, ...],
+    band_hz: tuple[float, float],
+) -> tuple[float, float]:
+    n = min(measured.size, true.size)
+    a, b = measured[:n], true[:n]
+    freqs = np.fft.rfftfreq(n, d=1.0 / FS_HZ)
+    levels = band_levels_db(np.stack([np.fft.rfft(a), np.fft.rfft(b)], axis=1), freqs, bands)
+    sos = scipy.signal.butter(4, band_hz, btype="bandpass", fs=FS_HZ, output="sos")
+    fa, fb = scipy.signal.sosfiltfilt(sos, a), scipy.signal.sosfiltfilt(sos, b)
+    correlation = float(np.dot(fa, fb) / np.sqrt(np.dot(fa, fa) * np.dot(fb, fb)))
+    return float(np.max(np.abs(levels[:, 0] - levels[:, 1]))), correlation
+
+
+def _true_normalised(
+    sim: SimRig, reference: TalkerReference, true_paths: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """The virtual room's own paths divided by its own R, cut with the same window (L15).
+
+    The simulator renders every arrival, the direct sound included, through a 512-point octave
+    filter bank: its direct sound spreads over +-5.3 ms, longer than R's 4.2 ms window. Dividing
+    by the windowed R therefore differs from the ideal below about 1 kHz (up to 0.9 dB at
+    316 Hz), on the true paths as on the measured ones; the measurement is checked against the
+    true paths under the same definition.
+    """
+    paths = sim.bench.paths.reference_from_talker
+    true_r = paths.samples[paths.row_ids.index(TALKER_ID), paths.column_ids.index(TALKER_ID)]
+    n = true_paths.shape[-1]
+    windowed = window_direct_sound(
+        true_r[:n],
+        fs_hz=FS_HZ,
+        time_zero_sample=0,
+        arrival_s=reference.arrival_s,
+        length_after_arrival_s=reference.window_s,
+    )
+    normalised = normalise_by_reference(
+        LinearIr(np.atleast_2d(true_paths).T, 0, FS_HZ),
+        LinearIr(windowed[:, np.newaxis], 0, FS_HZ),
+        keep_delay_s=ONE_METRE_S,
+        gain_correction_db=0.0,
+        regularisation=NORMALISATION,
+    )
+    samples: NDArray[np.float64] = normalised.samples
+    return samples
+
+
+class TestPointMeasurement:
+    def test_s_matches_the_virtual_room(self) -> None:
+        result, _, sim, room = _measured_point()
+        true = sim.bench.paths.s
+        row = true.row_ids.index(room.seats[POINT_SEAT_INDEX].id)
+        s = _causal(result.s)
+        for k, zone_id in enumerate(result.zone_ids):
+            assert true.column_ids[k] == zone_id
+            level, correlation = _compare(s[:, k], true.samples[row, k])
+            assert level <= LEVEL_TOLERANCE_DB
+            assert correlation > MIN_CORRELATION
+
+    def test_d_normalised_by_r_matches_the_virtual_room(self) -> None:
+        result, reference, sim, room = _measured_point()
+        d_record = _one(sim, room, MeasurementKind.TALKER_TO_SEAT)
+        true = sim.bench.paths.d
+        row = true.row_ids.index(room.seats[POINT_SEAT_INDEX].id)
+
+        d_hat = _causal(normalise_talker_path(d_record, reference))[:, 0]
+
+        expected = _true_normalised(sim, reference, true.samples[row, 0])[:, 0]
+        level, correlation = _compare_in(d_hat, expected, REPEATABILITY_BANDS, COMPARISON_BAND_HZ)
+        assert level <= LEVEL_TOLERANCE_DB
+        assert correlation > MIN_CORRELATION
+        assert result.d is not None
+        assert np.array_equal(result.d.samples, d_record.ir.samples)
+
+    def test_above_1_khz_d_normalised_by_r_is_the_ideal_one(self) -> None:
+        # Decision L15 expected R to be only a smoothed version below about 250 Hz; on the
+        # simulator, whose direct sound lasts +-5.3 ms, the effect reaches about 1 kHz.
+        _, reference, sim, room = _measured_point()
+        d_record = _one(sim, room, MeasurementKind.TALKER_TO_SEAT)
+        true = sim.bench.paths.d
+        row = true.row_ids.index(room.seats[POINT_SEAT_INDEX].id)
+
+        d_hat = _causal(normalise_talker_path(d_record, reference))[:, 0]
+
+        level, _ = _compare_in(
+            d_hat,
+            true.samples[row, 0],
+            IDEAL_BANDS,
+            (IDEAL_BANDS[0].lower_hz, IDEAL_BANDS[-1].upper_hz),
+        )
+        assert level <= LEVEL_TOLERANCE_DB
+
+    def test_m_normalised_by_r_matches_the_virtual_room(self) -> None:
+        result, reference, sim, room = _measured_point()
+        m_record = _one(sim, room, MeasurementKind.TALKER_TO_LOBE)
+        true = sim.bench.paths.m
+
+        m_hat = _causal(normalise_talker_path(m_record, reference))
+
+        for column, lobe_id in enumerate(result.lobe_ids):
+            expected = _true_normalised(
+                sim, reference, true.samples[true.row_ids.index(lobe_id), 0]
+            )
+            level, correlation = _compare_in(
+                m_hat[:, column], expected[:, 0], REPEATABILITY_BANDS, COMPARISON_BAND_HZ
+            )
+            assert level <= LEVEL_TOLERANCE_DB
+            assert correlation > MIN_CORRELATION
+
+    def test_the_records_name_their_reference_and_gains(self) -> None:
+        result, reference, sim, room = _measured_point()
+
+        s_records = sim.store.list_records(room.id, MeasurementKind.ZONE_TO_SEAT)
+        d_record = _one(sim, room, MeasurementKind.TALKER_TO_SEAT)
+        m_record = _one(sim, room, MeasurementKind.TALKER_TO_LOBE)
+        assert len(s_records) == len(room.zones)
+        assert all(r.meas_in_gain_db == result.meas_in_gain_db for r in s_records)
+        assert d_record.talker_reference_id == reference.measurement_id
+        assert m_record.talker_reference_id == reference.measurement_id
+        assert d_record.meas_in_gain_db == result.meas_in_gain_db
+        assert m_record.meas_in_gain_db is None
+        assert d_record.stimulus_level_dbfs == reference.level_dbfs
+        assert set(result.measurement_ids) == {r.id for r in (*s_records, d_record, m_record)}
+
+    def test_without_a_talker_only_s_is_measured(self) -> None:
+        room = _room()
+        sim = sim_rig(room, _config())
+        mic = MicAtSeat(room.seats[0].id)
+
+        result = MeasureAtPoint(sim.rig, ir_length_s=POINT_IR_LENGTH_S).run(
+            room, mic, talker=None, cancel=CancelToken(), progress=no_progress
+        )
+
+        assert result.d is None
+        assert result.m is None
+        kinds = {r.kind for r in sim.store.list_records(room.id)}
+        assert kinds == {MeasurementKind.ZONE_TO_SEAT}
+        assert sim.operator.placements == [mic]
+
+    def test_a_reference_that_is_not_stored_here_is_refused_before_anything_moves(self) -> None:
+        reference, _, room = _calibrated()
+        other = sim_rig(room, _config())
+
+        with pytest.raises(MeasurementNotFoundError):
+            MeasureAtPoint(other.rig).run(
+                room,
+                MicAtSeat(room.seats[0].id),
+                talker=reference,
+                cancel=CancelToken(),
+                progress=no_progress,
+            )
+        assert other.operator.placements == []
+
+    def test_a_reference_of_another_level_is_refused(self) -> None:
+        reference, sim, room = _calibrated()
+        louder = dataclasses.replace(reference, level_dbfs=reference.level_dbfs + 3.0)
+
+        with pytest.raises(InvalidPortValueError):
+            MeasureAtPoint(sim.rig).run(
+                room,
+                MicAtSeat(room.seats[0].id),
+                talker=louder,
+                cancel=CancelToken(),
+                progress=no_progress,
+            )
+
+
+def _one(sim: SimRig, room: Room, kind: MeasurementKind) -> MeasurementRecord:
+    (record,) = sim.store.list_records(room.id, kind)
+    return record
