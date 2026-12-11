@@ -33,6 +33,9 @@ ADR-0005 chỉ dự đoán biên hồi tiếp. Để voice lift "xuất sắc" c
 - **Chuẩn hoá theo loa giả** (quyết định Q1): đo R = đáp ứng trực tiếp 1 m của loa giả (M23 trên trục, cắt cửa sổ).
   - Dùng `D̂ = D / R`, `M̂ = M / R`, `T̂ = T / R` cho EAD và lift.
   - Trước khi chia, bỏ độ trễ thuần của R (độ trễ hệ thống + 1 m truyền âm), để trục thời gian của IR chuẩn hoá không bị dời.
+    - **Sửa đổi 2026-12-11** (quyết định L8/V8, anh duyệt trong `docs/decisions/2026-12-10-task-2.6-open-questions.md`):
+      chỉ bỏ trễ của chuỗi thiết bị, **giữ** trễ truyền 1 m. Trục thời gian của D̂ và M̂ là thời gian âm học tính từ lúc
+      nguồn phát.
   - Phép chia chỉ làm trong băng voice lift (125 Hz – 8 kHz) và có điều chuẩn, vì loa giả phát yếu ngoài dải đó.
     Ngưỡng điều chuẩn TO VERIFY, chốt ở Phase 1.
   - Mỗi loa giả và mỗi mức phát có R riêng; mỗi phép đo D/M ghi id của R đã dùng.
