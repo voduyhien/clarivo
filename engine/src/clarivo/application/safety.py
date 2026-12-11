@@ -280,6 +280,31 @@ class SafetyGuard:
         """The ceilings this guard enforces."""
         return self._ceilings
 
+    def apply_talker_sensitivity(self, sensitivity_dba_at_1m_per_dbfs: float) -> OutputCeilings:
+        """Tighten the talker-simulator ceiling with a calibrated sensitivity (B15, 1.0-Q2).
+
+        See ``OutputCeilings.with_talker_sensitivity``: the ceiling only ever goes down, so a
+        later calibration cannot loosen what an earlier one set.
+
+        Args:
+            sensitivity_dba_at_1m_per_dbfs: Sensitivity of the talker simulator now in use.
+
+        Returns:
+            The ceilings now enforced.
+
+        Raises:
+            InvalidLevelError: If the sensitivity is invalid; the ceilings are left unchanged.
+        """
+        with self._lock:
+            self._ceilings = self._ceilings.with_talker_sensitivity(sensitivity_dba_at_1m_per_dbfs)
+            ceilings = self._ceilings
+        _LOGGER.info(
+            "talker-simulator ceiling now %.1f dBFS (sensitivity %.1f dBA at 1 m per 0 dBFS)",
+            ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR),
+            sensitivity_dba_at_1m_per_dbfs,
+        )
+        return ceilings
+
     @property
     def trip_reason(self) -> str | None:
         """Reason given by the first ``trip()`` since the last reset, or None if not tripped.
