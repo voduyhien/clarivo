@@ -22,13 +22,24 @@ from clarivo.ports.errors import DeviceCommandError, DeviceConnectionError
 from room_fixtures import valid_room
 
 MASTER = LevelPoint(LevelRole.MASTER)
+MEAS_MASTER = LevelPoint(LevelRole.MEASUREMENT_MASTER)
 MEAS_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 INPUT_GAIN = LevelPoint(LevelRole.INPUT_GAIN)
 
 
+# valid_room: 2 zones on Tesira outputs 1-4, so CL_MeasMute has 2 + 4 + 1 channels (L12).
+MEAS_MUTE_CHANNELS = range(1, 8)
+
+
 def _open(dsp: SimDsp) -> None:
     dsp.set_mute(MASTER, 1, muted=False)
-    dsp.set_mute(MEAS_MUTE, 1, muted=False)
+    dsp.set_mute(MEAS_MASTER, 1, muted=False)
+    for channel in MEAS_MUTE_CHANNELS:
+        dsp.set_mute(MEAS_MUTE, channel, muted=False)
+
+
+def _all_meas_muted(dsp: SimDsp) -> bool:
+    return all(dsp.is_muted(MEAS_MUTE, channel) for channel in MEAS_MUTE_CHANNELS)
 
 
 class TestSafeState:
@@ -37,7 +48,8 @@ class TestSafeState:
         # mutes CL_Master.
         dsp = SimDsp(valid_room())
         assert dsp.is_muted(MASTER, 1)
-        assert dsp.is_muted(MEAS_MUTE, 1)
+        assert dsp.is_muted(MEAS_MASTER, 1)
+        assert _all_meas_muted(dsp)
         assert dsp.route == MeasurementRoute(RouteTarget.NONE)
 
     def test_restore_safe_state_mutes_both(self) -> None:
@@ -45,7 +57,26 @@ class TestSafeState:
         _open(dsp)
         dsp.restore_safe_state()
         assert dsp.is_muted(MASTER, 1)
-        assert dsp.is_muted(MEAS_MUTE, 1)
+        assert dsp.is_muted(MEAS_MASTER, 1)
+        assert _all_meas_muted(dsp)
+
+    def test_cl_meas_mute_has_one_channel_per_router_output(self) -> None:
+        dsp = SimDsp(valid_room())
+        assert dsp.measurement_mute_layout.n_channels == len(MEAS_MUTE_CHANNELS)
+        with pytest.raises(DeviceCommandError):
+            dsp.set_mute(MEAS_MUTE, len(MEAS_MUTE_CHANNELS) + 1, muted=True)
+
+    def test_only_the_routed_channel_reaches_the_audio_path(self) -> None:
+        dsp = SimDsp(valid_room())
+        assert dsp.measurement_gain_db() is None  # nothing routed
+        dsp.route_measurement(MeasurementRoute(RouteTarget.ZONE, 2))
+        dsp.set_mute(MEAS_MASTER, 1, muted=False)
+        dsp.set_mute(MEAS_MUTE, 1, muted=False)  # zone 1's channel: not the routed one
+        assert dsp.measurement_gain_db() is None
+        dsp.set_mute(MEAS_MUTE, 2, muted=False)
+        assert dsp.measurement_gain_db() == 0.0
+        dsp.set_mute(MEAS_MASTER, 1, muted=True)  # ADR-0019: the master closes every route
+        assert dsp.measurement_gain_db() is None
 
 
 class TestBlocks:
@@ -147,9 +178,11 @@ class TestEmergencyMute:
         muter = SimEmergencyMute(dsp)
         muter.mute_voice_lift()
         assert dsp.is_muted(MASTER, 1)
-        assert not dsp.is_muted(MEAS_MUTE, 1)
+        assert not dsp.is_muted(MEAS_MASTER, 1)
         muter.mute_measurement()
-        assert dsp.is_muted(MEAS_MUTE, 1)
+        # One command: CL_MeasMaster (ADR-0019); the CL_MeasMute channels are left as they were.
+        assert dsp.is_muted(MEAS_MASTER, 1)
+        assert dsp.measurement_gain_db() is None
 
     def test_a_lost_safety_connection_raises(self) -> None:
         muter = SimEmergencyMute(SimDsp(valid_room()), connected=False)

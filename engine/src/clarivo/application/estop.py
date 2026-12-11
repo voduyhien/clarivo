@@ -5,7 +5,7 @@ of ``EmergencyStop`` wakes on that flag and sends, on the ``EmergencyMute`` port
 connection, never the normal command queue):
 
 1. ``mute_voice_lift()``: ``CL_Master``, the voice-lift branch and the G test path;
-2. ``mute_measurement()``: ``CL_MeasMute``, every measurement path.
+2. ``mute_measurement()``: ``CL_MeasMaster``, every measurement path (ADR-0019).
 
 ADR-0017 fixes this order and the budget: both sent at most 100 ms after the press. Both are
 sent once, in that order, before any retry; then only the failed ones are retried (decision P2
@@ -59,7 +59,8 @@ class EstopReport:
         reason: Reason of the trip.
         noticed_at_s: Monotonic time the thread woke on the trip.
         voice_lift_muted_at_s: Monotonic time ``CL_Master`` was muted; None if it never was.
-        measurement_muted_at_s: Monotonic time ``CL_MeasMute`` was muted; None if never.
+        measurement_muted_at_s: Monotonic time ``CL_MeasMaster`` was muted (ADR-0019); None if
+            never.
         errors: One message per failed attempt.
     """
 

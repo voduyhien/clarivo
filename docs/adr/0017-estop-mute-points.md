@@ -1,6 +1,6 @@
 # ADR-0017: Điểm mute của E-STOP phía Tesira
 
-- Trạng thái: Đã chấp nhận
+- Trạng thái: Đã chấp nhận; một phần được thay bởi ADR-0019 (lệnh E-STOP cho đường đo gửi tới `CL_MeasMaster`; `CL_MeasMute` mỗi đầu ra router một kênh)
 - Ngày: 2026-12-04
 - Người quyết định: Hiển
 - Bổ sung cho ADR-0016 (chỉ phần "kết nối TTP an toàn gửi mute `CL_Master`"); phần còn lại của ADR-0016 giữ nguyên.

@@ -97,7 +97,7 @@ SOLID in practice:
 - `AudioIO` has `play_and_record(...)` (blocking, cancellable) and `monitor(channels, on_block, cancel)`.
 - E-STOP: `SafetyGuard.trip()` is thread-safe (`threading.Event`, allowed in `application`). Audio adapters
   check the flag on **every block** and output silence; a **dedicated safety TTP connection** (not the normal
-  command queue) mutes `CL_Master` and `CL_MeasMute` (ADR-0017). Budget: stimulus silent ≤ 50 ms, Tesira mute command sent ≤ 100 ms after the press.
+  command queue) mutes `CL_Master` and `CL_MeasMaster` (ADR-0017, ADR-0019). Budget: stimulus silent ≤ 50 ms, Tesira mute command sent ≤ 100 ms after the press.
 
 ### `spike/` (Phase 1 only)
 

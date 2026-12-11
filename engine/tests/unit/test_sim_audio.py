@@ -10,7 +10,6 @@ from numpy.typing import NDArray
 
 from clarivo.adapters.sim.errors import InvalidSimulationParameterError
 from clarivo.adapters.sim.sim_audio import (
-    DvsLayout,
     NoiseFloor,
     SimAudioIO,
     SimWiring,
@@ -33,7 +32,7 @@ from clarivo.domain.people import (
 )
 from clarivo.domain.room import Room
 from clarivo.model.dsp_matrix import lobe_to_zone
-from clarivo.ports.audio import PlayRecordRequest
+from clarivo.ports.audio import DvsLayout, PlayRecordRequest
 from clarivo.ports.cancellation import CancelToken, no_progress
 from clarivo.ports.dsp_controller import (
     CrosspointSetting,
@@ -48,6 +47,7 @@ from room_fixtures import p, valid_room
 FS_HZ = 48_000.0
 BLOCK = 256
 IR_S = 0.15
+MEAS_MASTER = LevelPoint(LevelRole.MEASUREMENT_MASTER)
 MEAS_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 MASTER = LevelPoint(LevelRole.MASTER)
 
@@ -126,8 +126,10 @@ def _record(
 
 
 def _open_measurement(dsp: SimDsp, route: MeasurementRoute) -> None:
-    dsp.set_mute(MEAS_MUTE, 1, muted=False)
     dsp.route_measurement(route)
+    channel = dsp.measurement_mute_layout.channel_for(route)
+    dsp.set_mute(MEAS_MASTER, 1, muted=False)
+    dsp.set_mute(MEAS_MUTE, channel, muted=False)
 
 
 # An impulse through the simulator is the room's IR itself; only rounding differs (fftconvolve).
@@ -205,7 +207,8 @@ class TestMeasurementRoutes:
         ],
     )
     def test_the_measurement_mute_silences_every_route(self, route: MeasurementRoute) -> None:
-        # ADR-0017: the E-STOP silences the talker simulator only through CL_MeasMute.
+        # ADR-0017/0019: the E-STOP silences the talker simulator only through the measurement
+        # mutes (CL_MeasMaster).
         audio, dsp = _bench()
         audio.place_measurement_mic_at_seat(_room().seats[0].id)
         audio.place_talker_simulator(_room().talker_positions[0].id)
@@ -297,7 +300,7 @@ class TestWiring:
 
 class TestSafety:
     def test_a_mute_mid_run_stops_the_drive_from_the_next_block(self) -> None:
-        # The E-STOP mutes CL_MeasMute from another thread; here from inside the source, at
+        # The E-STOP mutes CL_MeasMaster from another thread; here from inside the source, at
         # block 3. What was already played keeps decaying; nothing new is driven.
         audio, dsp = _bench()
         audio.place_measurement_mic_at_seat(_room().seats[0].id)

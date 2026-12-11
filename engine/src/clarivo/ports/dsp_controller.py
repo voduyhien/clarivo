@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
 
+from clarivo.domain.room import Room
 from clarivo.ports.checks import (
     require_device_number,
     require_finite,
@@ -35,8 +36,10 @@ class LevelRole(Enum):
     """``CL_ZoneLevel_<k>``: numbered by zone."""
     SPEAKER_LEVEL = "speaker_level"
     """``CL_SpkLevel_<j>``: numbered by output channel (B18)."""
+    MEASUREMENT_MASTER = "measurement_master"
+    """``CL_MeasMaster``: one channel before the router outputs; the E-STOP mute (ADR-0019)."""
     MEASUREMENT_MUTE = "measurement_mute"
-    """``CL_MeasMute``: every output of the measurement router (ADR-0017)."""
+    """``CL_MeasMute``: one channel per router output (``MeasurementMuteLayout``, ADR-0019)."""
     LOOPBACK_REFERENCE = "loopback_reference"
     """``CL_LoopbackRef``."""
     TALKER_OUTPUT = "talker_output"
@@ -230,6 +233,58 @@ class MeasurementRoute:
 
 
 @dataclass(frozen=True, slots=True)
+class MeasurementMuteLayout:
+    """Which channel of ``CL_MeasMute`` sits on which output of ``CL_MeasRouter``.
+
+    ``CL_MeasMute`` has one channel per router output (ADR-0019, decision L12 of task 2.6),
+    in this order: zones ``1..K`` (into ``CL_ZoneSum_<k>``), then Tesira output channels
+    ``1..n`` (line check), then ``CL_TalkerOut``. Only the routed channel is opened, and only
+    while its sweep plays; the safe preset mutes every channel, the E-STOP mutes
+    ``CL_MeasMaster`` in front of them.
+
+    Attributes:
+        n_zones: Zones K of the project.
+        n_outputs: Highest Tesira output channel number of the project.
+    """
+
+    n_zones: int
+    n_outputs: int
+
+    def __post_init__(self) -> None:
+        require_device_number(self.n_zones, "n_zones")
+        require_device_number(self.n_outputs, "n_outputs")
+
+    @classmethod
+    def for_room(cls, room: Room) -> MeasurementMuteLayout:
+        """The layout the template asks for in ``room``."""
+        outputs = [ch.tesira_output for zone in room.zones for ch in zone.output_channels]
+        return cls(len(room.zones), max(outputs, default=0))
+
+    @property
+    def n_channels(self) -> int:
+        """Channels of ``CL_MeasMute``: every zone, every output and the talker simulator."""
+        return self.n_zones + self.n_outputs + 1
+
+    def channel_for(self, route: MeasurementRoute) -> int:
+        """The ``CL_MeasMute`` channel (1-based) that carries ``route``.
+
+        Raises:
+            InvalidPortValueError: If the route selects nothing or a zone or output the
+                project does not have.
+        """
+        match route.target:
+            case RouteTarget.ZONE if route.index is not None and route.index <= self.n_zones:
+                return route.index
+            case RouteTarget.OUTPUT if route.index is not None and route.index <= self.n_outputs:
+                return self.n_zones + route.index
+            case RouteTarget.TALKER_SIMULATOR:
+                return self.n_channels
+            case _:
+                msg = f"{route} has no CL_MeasMute channel in {self}"
+                raise InvalidPortValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelMismatch:
     """A template block whose channel count differs from the project.
 
@@ -317,7 +372,11 @@ class DspSafeState(Protocol):
     """Return the DSP to its safe state (CLAUDE.md §6)."""
 
     def restore_safe_state(self) -> None:
-        """Recall the safe preset: ``CL_Master`` and ``CL_MeasMute`` muted (ADR-0017, E1)."""
+        """Recall the safe preset (E1).
+
+        ``CL_Master``, ``CL_MeasMaster`` and every ``CL_MeasMute`` channel muted (ADR-0017,
+        ADR-0019).
+        """
         ...
 
 

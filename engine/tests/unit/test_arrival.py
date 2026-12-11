@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from clarivo.dsp.arrival import Polarity, direct_polarity, first_arrival_s
+from clarivo.dsp.arrival import (
+    Polarity,
+    direct_polarity,
+    direct_sound_level_db,
+    first_arrival_s,
+)
 from clarivo.dsp.errors import (
     InsufficientDynamicRangeError,
     InvalidParameterError,
@@ -225,3 +230,24 @@ class TestDirectPolarity:
     def test_polarity_value_checks_its_sign(self) -> None:
         with pytest.raises(InvalidParameterError):
             Polarity(sign=0, dominance_db=1.0)
+
+
+class TestDirectLevel:
+    def test_a_louder_pulse_is_louder_by_its_gain(self) -> None:
+        quiet = direct_sound_level_db(_pulse(1000.0, 0.25), fs_hz=FS_HZ, arrival_s=1000 / FS_HZ)
+        loud = direct_sound_level_db(_pulse(1000.0), fs_hz=FS_HZ, arrival_s=1000 / FS_HZ)
+        assert loud - quiet == pytest.approx(20 * math.log10(4), abs=1e-9)
+
+    def test_a_reflection_after_the_window_does_not_count(self) -> None:
+        alone = direct_sound_level_db(_pulse(1000.0), fs_hz=FS_HZ, arrival_s=1000 / FS_HZ)
+        ir = _pulse(1000.0) + _pulse(1000.0 + 0.004 * FS_HZ)
+        with_reflection = direct_sound_level_db(ir, fs_hz=FS_HZ, arrival_s=1000 / FS_HZ)
+        # The reflection's band-passed tail leaks into the window a little: under 0.1 dB.
+        assert with_reflection == pytest.approx(alone, abs=0.1)
+
+    def test_silence_has_no_level(self) -> None:
+        assert direct_sound_level_db(np.zeros(N), fs_hz=FS_HZ, arrival_s=0.01) == -math.inf
+
+    def test_arrival_outside_the_ir_is_refused(self) -> None:
+        with pytest.raises(InvalidParameterError):
+            direct_sound_level_db(_pulse(1000.0), fs_hz=FS_HZ, arrival_s=-1.0)

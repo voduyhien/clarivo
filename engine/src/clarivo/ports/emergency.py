@@ -31,7 +31,7 @@ class EmergencyMute(Protocol):
         ...
 
     def mute_measurement(self) -> None:
-        """Mute ``CL_MeasMute``: every output of the measurement router.
+        """Mute ``CL_MeasMaster``: every measurement stimulus, one command (ADR-0019).
 
         Raises:
             DeviceConnectionError: If the safety connection is down.

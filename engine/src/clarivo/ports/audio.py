@@ -10,18 +10,23 @@ DVS channel numbers here are **0-based** indices of the sound card, not Tesira c
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from types import MappingProxyType
+from typing import Final, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 
+from clarivo.domain.devices import LobeId
+from clarivo.domain.room import Room
 from clarivo.ports.cancellation import CancelToken, ProgressCallback
 from clarivo.ports.checks import require_non_negative, require_positive
 from clarivo.ports.errors import InvalidPortValueError
 
 _RECORDING_NDIM = 2
+# Default layout (decision S1 of task 2.4): loopback on input 0, the M23 on 1, lobes from 2.
+_FIRST_LOBE_INPUT: Final = 2
 
 
 def _require_channel_index(value: int, what: str) -> None:
@@ -160,3 +165,34 @@ class AudioIO(Protocol):
             DeviceConnectionError: If the device stopped delivering blocks.
         """
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class DvsLayout:
+    """Which DVS channel (0-based) carries what (ADR-0002; default from decision S1 of 2.4).
+
+    Attributes:
+        lobe_inputs: DVS input of each lobe (the MXA920's Dante outputs, B17).
+        stimulus_output: DVS output carrying the stimulus into Tesira.
+        loopback_input: DVS input of ``CL_LoopbackRef``.
+        mic_input: DVS input of the M23 (``CL_MeasIn``).
+    """
+
+    lobe_inputs: Mapping[LobeId, int]
+    stimulus_output: int = 0
+    loopback_input: int = 0
+    mic_input: int = 1
+
+    def __post_init__(self) -> None:
+        _require_channel_index(self.stimulus_output, "stimulus_output")
+        inputs = [self.loopback_input, self.mic_input, *self.lobe_inputs.values()]
+        if min(inputs) < 0 or len(set(inputs)) != len(inputs):
+            msg = f"every DVS input must be >= 0 and carry one signal, got {inputs}"
+            raise InvalidPortValueError(msg)
+        object.__setattr__(self, "lobe_inputs", MappingProxyType(dict(self.lobe_inputs)))
+
+    @classmethod
+    def default_for(cls, room: Room) -> DvsLayout:
+        """Loopback on 0, M23 on 1, then the mapped lobes in channel-map order."""
+        lobes = (entry.lobe_id for entry in room.channel_map.lobe_inputs)
+        return cls({lobe: i for i, lobe in enumerate(lobes, start=_FIRST_LOBE_INPUT)})

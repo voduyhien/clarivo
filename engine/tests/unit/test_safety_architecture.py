@@ -15,7 +15,9 @@ SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "clarivo"
 # Method name -> the only modules (relative to clarivo/) allowed to call it.
 ALLOWED_CALLERS = {
     "play_and_record": {"application/guarded_audio.py"},
-    "monitor": {"application/feedback_watch.py"},
+    # Records only, plays nothing; the noise floor runs with CL_MeasMaster, CL_MeasMute and
+    # CL_Master muted.
+    "monitor": {"application/feedback_watch.py", "application/noise_floor.py"},
 }
 # set_mute(..., muted=False) is a step change; only the ramped unmute may do it.
 UNMUTE_ALLOWED = {"application/ramp.py"}

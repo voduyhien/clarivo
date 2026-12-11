@@ -31,7 +31,7 @@ ports/: AudioIO (`play_and_record(...)` chặn, huỷ được; `monitor(channel
 MicArrayController (đọc lobe, chế độ đo), Clock, ProjectRepository (khai báo). Kiểu trao đổi là value object, không dict tự do.
 application/SafetyGuard: mở rộng bản tối thiểu của Phase 1 (task 1.0: giới hạn mức, ramp, E-STOP) — thêm dò hồi tiếp chạy trên các block
 thu được (gọi `trip()` khi phát hiện) và tích hợp ports: adapter âm thanh kiểm cờ E-STOP ở mỗi block và phát im lặng; DspController có
-kết nối TTP riêng cho an toàn (không qua hàng đợi lệnh thường) để mute `CL_Master` và `CL_MeasMute` (ADR-0017). Ngân sách: kích thích im ≤ 50 ms; lệnh mute
+kết nối TTP riêng cho an toàn (không qua hàng đợi lệnh thường) để mute `CL_Master` và `CL_MeasMaster` (ADR-0017, ADR-0019). Ngân sách: kích thích im ≤ 50 ms; lệnh mute
 Tesira gửi đi ≤ 100 ms kể từ lúc bấm — có test đo thời gian trên bộ giả lập. Mọi đường phát âm đi qua SafetyGuard. Test đầy đủ.
 ```
 

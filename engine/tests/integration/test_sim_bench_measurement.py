@@ -14,7 +14,7 @@ import pytest
 import scipy.signal
 from numpy.typing import NDArray
 
-from clarivo.adapters.sim.sim_audio import DvsLayout, NoiseFloor
+from clarivo.adapters.sim.sim_audio import NoiseFloor
 from clarivo.adapters.sim.virtual_room import (
     OctaveAbsorption,
     SurfaceAbsorption,
@@ -29,7 +29,7 @@ from clarivo.domain.room import Room
 from clarivo.dsp.bands import third_octave_bands
 from clarivo.dsp.sweep import ExponentialSweep, generate_sweep
 from clarivo.dsp.transfer import Regularisation, transfer_function
-from clarivo.ports.audio import PlayRecordRequest
+from clarivo.ports.audio import DvsLayout, PlayRecordRequest
 from clarivo.ports.cancellation import CancelToken, no_progress
 from clarivo.ports.dsp_controller import LevelPoint, LevelRole, MeasurementRoute, RouteTarget
 from room_fixtures import p, valid_room
@@ -72,8 +72,10 @@ def _measure(
     bench: SimulatedBench, route: MeasurementRoute, path: OutputPath, inputs: tuple[int, ...]
 ) -> tuple[NDArray[np.float64], NDArray[np.complex128]]:
     layout = DvsLayout.default_for(_room())
-    bench.dsp.set_mute(LevelPoint(LevelRole.MEASUREMENT_MUTE), 1, muted=False)
     bench.dsp.route_measurement(route)
+    channel = bench.dsp.measurement_mute_layout.channel_for(route)
+    bench.dsp.set_mute(LevelPoint(LevelRole.MEASUREMENT_MASTER), 1, muted=False)
+    bench.dsp.set_mute(LevelPoint(LevelRole.MEASUREMENT_MUTE), channel, muted=False)
     request = PlayRecordRequest(0, (layout.loopback_input, *inputs), FS_HZ, tail_s=IR_S)
     recording = play_guarded(
         bench.audio,
