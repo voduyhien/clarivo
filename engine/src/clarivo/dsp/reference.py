@@ -41,7 +41,8 @@ REFLECTION_GUARD_S: Final = 0.5e-3
 MIN_WINDOW_AFTER_ARRIVAL_S: Final = 2e-3
 MAX_WINDOW_AFTER_ARRIVAL_S: Final = 5e-3
 # Half-Hann tapers at the two ends (L15). The rise ends half-way to the arrival, so the direct
-# sound itself is untouched; the fall takes the reflection guard.
+# sound itself is untouched; the fall lasts as long as the reflection guard and ends with the
+# window, itself that guard before the reflection.
 FADE_IN_S: Final = 0.5 * WINDOW_BEFORE_ARRIVAL_S
 FADE_OUT_S: Final = REFLECTION_GUARD_S
 
@@ -140,7 +141,7 @@ def normalise_by_reference(
     and scaled by ``gain_correction_db`` (``CL_MeasIn`` gain of R minus that of D, ADR-0010).
 
     Args:
-        measured: Talker paths, one column each, FS/FS against the loopback.
+        measured: Talker paths, one column each, FS/FS against the DVS stimulus.
         reference: Windowed R, one column; same sample rate and time 0 as ``measured``. Shorter
             is zero-padded; longer must be silent past ``measured``'s length.
         keep_delay_s: Delay put back, >= 0 (the reference distance over the speed of sound).

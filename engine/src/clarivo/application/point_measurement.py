@@ -9,27 +9,29 @@ With the M23 at a seat or measurement point (ADR-0011):
 
 Each path is measured once by default; more repeats can be asked for and are averaged (decision
 L4). The IR window is the one H set (2 x RT60, decision L6). Records are stored raw, FS/FS
-against the loopback (ADR-0010); D and M name their R, and ``normalise_talker_path`` and
+against the DVS stimulus (ADR-0010); D and M name their R, and ``normalise_talker_path`` and
 ``refer_to_reference_gain`` give D̂, M̂ and S on R's scale.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from dataclasses import dataclass
+from typing import Final
 
 import numpy as np
 
 from clarivo.application.measurement_rig import (
     FIRST_CHANNEL,
     MEASUREMENT_INPUT,
+    TALKER_OUTPUT,
     MeasurementRig,
     measured_mic_position,
     measuring,
     require_not_tripped,
 )
 from clarivo.application.sweep_measurement import (
-    DEFAULT_IR_LENGTH_S,
     SweepResult,
     SweepSettings,
     measure_sweep,
@@ -51,6 +53,10 @@ from clarivo.ports.measurement_store import (
     ZoneSource,
 )
 from clarivo.ports.placement import MicAtPoint, MicAtSeat, TalkerAt
+
+# Two gains closer than this are the same setting (as PREAMP_GAIN_MATCH_TOLERANCE_DB: TTP gives
+# decimals, any real change is far larger).
+TALKER_GAIN_MATCH_TOLERANCE_DB: Final = 0.01
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,14 +89,13 @@ class PointMeasurement:
 class MeasureAtPoint:
     """Measures S at the M23's place, and D and M when a talker reference is given."""
 
-    def __init__(
-        self, rig: MeasurementRig, *, ir_length_s: float = DEFAULT_IR_LENGTH_S, repeats: int = 1
-    ) -> None:
+    def __init__(self, rig: MeasurementRig, *, ir_length_s: float, repeats: int = 1) -> None:
         """Create the use case.
 
         Args:
             rig: The bench.
-            ir_length_s: Causal IR kept, ``FeedbackPaths.ir_length_s`` (2 x RT60, L6).
+            ir_length_s: Causal IR kept, ``FeedbackPaths.ir_length_s`` (2 x RT60, L6);
+                required, so no caller falls back to a window shorter than the room needs.
             repeats: Sweeps per path, averaged; 1 by default (L4).
 
         Raises:
@@ -140,6 +145,7 @@ class MeasureAtPoint:
             raise InvalidPortValueError(msg)
         if talker is not None:
             _require_stored_reference(rig, room, talker)
+            _require_same_talker_gain(rig, talker)
         lobe_ids = tuple(lobe.id for _, lobe in room.lobes if lobe.id in rig.layout.lobe_inputs)
         mute_layout = MeasurementMuteLayout.for_room(room)
         n_paths = len(zone_ids) + (talker is not None)
@@ -195,7 +201,6 @@ class MeasureAtPoint:
                 receivers=(mic,),
                 result=run,
                 repeat=repeat,
-                level_dbfs=self._zones.level_dbfs,
                 meas_in_gain_db=meas_in_gain_db,
             )
             for zone_id, runs in zip(zone_ids, zone_runs, strict=True)
@@ -214,7 +219,6 @@ class MeasureAtPoint:
                         receivers=(mic,),
                         result=d_part,
                         repeat=repeat,
-                        level_dbfs=talker.level_dbfs,
                         meas_in_gain_db=meas_in_gain_db,
                         reference=talker.measurement_id,
                     )
@@ -228,7 +232,6 @@ class MeasureAtPoint:
                             receivers=tuple(LobeReceiver(i) for i in lobe_ids),
                             result=m_part,
                             repeat=repeat,
-                            level_dbfs=talker.level_dbfs,
                             meas_in_gain_db=None,
                             reference=talker.measurement_id,
                         )
@@ -267,7 +270,6 @@ class MeasureAtPoint:
         receivers: tuple[MicAtSeat | MicAtPoint, ...] | tuple[LobeReceiver, ...],
         result: SweepResult,
         repeat: int,
-        level_dbfs: float,
         meas_in_gain_db: float | None,
         reference: MeasurementId | None = None,
     ) -> MeasurementRecord:
@@ -279,7 +281,8 @@ class MeasureAtPoint:
             receivers=receivers,
             ir=result.ir,
             pnr_db=result.pnr_db,
-            stimulus_level_dbfs=level_dbfs,
+            # The level really played (PR 3 review S3).
+            stimulus_level_dbfs=result.level_dbfs,
             measured_at=self._rig.now(),
             repeat_index=repeat,
             meas_in_gain_db=meas_in_gain_db,
@@ -303,12 +306,29 @@ def _require_stored_reference(rig: MeasurementRig, room: Room, talker: TalkerRef
         raise InvalidPortValueError(msg)
 
 
+def _require_same_talker_gain(rig: MeasurementRig, talker: TalkerReference) -> None:
+    """``CL_TalkerOut`` must be where R was measured (PR 3 review S2).
+
+    R's level and the guard's talker ceiling are dBFS at the DVS output; the sensitivity they
+    come from holds ``CL_TalkerOut``'s gain. Another gain plays D and M at another acoustic level.
+    """
+    gain_db = rig.dsp.get_level(TALKER_OUTPUT, FIRST_CHANNEL)
+    if abs(gain_db - talker.talker_out_gain_db) > TALKER_GAIN_MATCH_TOLERANCE_DB:
+        msg = (
+            f"CL_TalkerOut is at {gain_db:g} dB, R was measured at {talker.talker_out_gain_db:g} "
+            "dB: set it back, or calibrate the talker simulator again"
+        )
+        raise InvalidPortValueError(msg)
+
+
 def _split(result: SweepResult, n_first: int) -> tuple[SweepResult, SweepResult]:
     """The first ``n_first`` columns and the rest, as two results."""
     ir = result.ir
     return (
-        SweepResult(_columns(ir, 0, n_first), result.pnr_db[:n_first]),
-        SweepResult(_columns(ir, n_first, ir.samples.shape[1]), result.pnr_db[n_first:]),
+        dataclasses.replace(result, ir=_columns(ir, 0, n_first), pnr_db=result.pnr_db[:n_first]),
+        dataclasses.replace(
+            result, ir=_columns(ir, n_first, ir.samples.shape[1]), pnr_db=result.pnr_db[n_first:]
+        ),
     )
 
 

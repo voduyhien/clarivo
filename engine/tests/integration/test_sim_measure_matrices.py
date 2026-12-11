@@ -29,7 +29,12 @@ from clarivo.application.feedback_paths import (
     MeasureFeedbackPaths,
 )
 from clarivo.application.point_measurement import MeasureAtPoint, PointMeasurement
-from clarivo.application.safety import MAX_TALKER_LEVEL_DBA_AT_1M, OutputPath, SafetyGuard
+from clarivo.application.safety import (
+    MAX_TALKER_LEVEL_DBA_AT_1M,
+    SILENCE_FLOOR_DBFS,
+    OutputPath,
+    SafetyGuard,
+)
 from clarivo.application.sweep_measurement import SweepSettings
 from clarivo.application.talker_reference import (
     FIRST_TALKER_LEVEL_DBFS,
@@ -70,6 +75,8 @@ LEVEL_TOLERANCE_DB = 0.5
 MIN_CORRELATION = 0.999
 COMPARISON_BAND_HZ = (125.0, 8_000.0)
 TALKER_ID = TalkerPositionId(uuid.UUID(int=900))
+# IR kept for R, S, D and M: above 2 x RT60 of the classroom (H measures 0.57 s).
+IR_LENGTH_S = 1.2
 
 
 def _config() -> VirtualRoomConfig:
@@ -217,7 +224,7 @@ ONE_METRE_S = 1.0 / SPEED_OF_SOUND_M_S
 def _calibrated() -> tuple[TalkerReference, SimRig, Room]:
     room = _room()
     sim = sim_rig(room, _config())
-    reference = CalibrateTalkerSimulator(sim.rig).run(
+    reference = CalibrateTalkerSimulator(sim.rig, ir_length_s=IR_LENGTH_S).run(
         room,
         TALKER_ID,
         mic_calibration=CALIBRATION,
@@ -294,7 +301,7 @@ class TestTalkerReference:
         room = _room()
         sim = sim_rig(room, _config())
 
-        reference = CalibrateTalkerSimulator(sim.rig).run(
+        reference = CalibrateTalkerSimulator(sim.rig, ir_length_s=IR_LENGTH_S).run(
             room,
             TALKER_ID,
             mic_calibration=None,
@@ -314,7 +321,7 @@ class TestTalkerReference:
         other_gain = dataclasses.replace(CALIBRATION, preamp_gain_db=30.0)
 
         with pytest.raises(CalibrationMismatchError):
-            CalibrateTalkerSimulator(sim.rig).run(
+            CalibrateTalkerSimulator(sim.rig, ir_length_s=IR_LENGTH_S).run(
                 room,
                 TALKER_ID,
                 mic_calibration=other_gain,
@@ -331,7 +338,7 @@ class TestTalkerReference:
         sim.bench.dsp.set_mute(LevelPoint(LevelRole.TALKER_OUTPUT), 1, muted=True)
 
         with pytest.raises(MeasurementQualityError):
-            CalibrateTalkerSimulator(sim.rig).run(
+            CalibrateTalkerSimulator(sim.rig, ir_length_s=IR_LENGTH_S).run(
                 room,
                 TALKER_ID,
                 mic_calibration=None,
@@ -345,7 +352,7 @@ class TestTalkerReference:
 # Above about 1 kHz the windowed R holds the talker simulator's whole direct sound, so D̂ there
 # is the ideal one (see TestPointMeasurement.test_above_1_khz_...).
 IDEAL_BANDS = third_octave_bands(1_000.0, 6_300.0)
-POINT_IR_LENGTH_S = 1.2
+POINT_IR_LENGTH_S = IR_LENGTH_S
 POINT_SEAT_INDEX = 1  # R1C2
 
 
@@ -504,7 +511,7 @@ class TestPointMeasurement:
         other = sim_rig(room, _config())
 
         with pytest.raises(MeasurementNotFoundError):
-            MeasureAtPoint(other.rig).run(
+            MeasureAtPoint(other.rig, ir_length_s=IR_LENGTH_S).run(
                 room,
                 MicAtSeat(room.seats[0].id),
                 talker=reference,
@@ -518,7 +525,7 @@ class TestPointMeasurement:
         louder = dataclasses.replace(reference, level_dbfs=reference.level_dbfs + 3.0)
 
         with pytest.raises(InvalidPortValueError):
-            MeasureAtPoint(sim.rig).run(
+            MeasureAtPoint(sim.rig, ir_length_s=IR_LENGTH_S).run(
                 room,
                 MicAtSeat(room.seats[0].id),
                 talker=louder,
@@ -530,3 +537,176 @@ class TestPointMeasurement:
 def _one(sim: SimRig, room: Room, kind: MeasurementKind) -> MeasurementRecord:
     (record,) = sim.store.list_records(room.id, kind)
     return record
+
+
+class _SpyGuard(SafetyGuard):
+    """Records the levels applied on the talker path: what was really played."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.talker_levels: list[float] = []
+
+    def record_applied(self, path: OutputPath, level_dbfs: float) -> None:
+        # play_guarded records the level when the sweep starts and silence when it ends.
+        if path is OutputPath.TALKER_SIMULATOR and level_dbfs > SILENCE_FLOOR_DBFS:
+            self.talker_levels.append(level_dbfs)
+        super().record_applied(path, level_dbfs)
+
+
+def _calibration(dbspl_at_full_scale: float) -> MicCalibration:
+    return dataclasses.replace(CALIBRATION, reading_dbfs=94.0 - dbspl_at_full_scale)
+
+
+def _calibrate(
+    sim: SimRig,
+    room: Room,
+    calibration: MicCalibration = CALIBRATION,
+    cancel: CancelToken | None = None,
+) -> TalkerReference:
+    return CalibrateTalkerSimulator(sim.rig, ir_length_s=IR_LENGTH_S).run(
+        room,
+        TALKER_ID,
+        mic_calibration=calibration,
+        calibration_id=CALIBRATION_ID,
+        cancel=cancel or CancelToken(),
+        progress=no_progress,
+    )
+
+
+class TestReviewFixes:
+    @pytest.mark.parametrize("loopback_db", [-6.0, 12.0])
+    def test_s_does_not_depend_on_the_loopback_gain(self, loopback_db: float) -> None:
+        # Review B1 (as task 1.5 Q9): the loopback's own gain is not on the measured path.
+        room = _room()
+        sim = sim_rig(room, _config())
+        sim.bench.dsp.set_level(LevelPoint(LevelRole.LOOPBACK_REFERENCE), 1, loopback_db)
+        mic = MicAtSeat(room.seats[POINT_SEAT_INDEX].id)
+
+        result = MeasureAtPoint(sim.rig, ir_length_s=IR_LENGTH_S).run(
+            room, mic, talker=None, cancel=CancelToken(), progress=no_progress
+        )
+
+        true = sim.bench.paths.s
+        row = true.row_ids.index(mic.seat_id)
+        s = _causal(result.s)
+        for k in range(len(result.zone_ids)):
+            level, _ = _compare(s[:, k], true.samples[row, k])
+            assert level <= LEVEL_TOLERANCE_DB
+
+    def test_the_sensitivity_does_not_depend_on_the_loopback_gain(self) -> None:
+        # Review S9.
+        room = _room()
+        sim = sim_rig(room, _config())
+        sim.bench.dsp.set_level(LevelPoint(LevelRole.LOOPBACK_REFERENCE), 1, 12.0)
+
+        reference = _calibrate(sim, room)
+
+        expected, _, _ = _calibrated()
+        assert reference.sensitivity_dba_at_1m == pytest.approx(
+            expected.sensitivity_dba_at_1m, abs=0.05
+        )
+
+    def test_a_loud_talker_simulator_tightens_the_ceiling_and_r_follows_it(self) -> None:
+        # Review B2: about 110 dBA at 1 m per 0 dBFS, so 85 dBA is reached at -25 dBFS, under the
+        # default -20 dBFS ceiling. R plays at 75 dBA, -35 dBFS.
+        room = _room()
+        guard = _SpyGuard()
+        sim = sim_rig(room, _config(), guard=guard)
+
+        reference = _calibrate(sim, room, _calibration(116.0))
+
+        sensitivity = reference.sensitivity_dba_at_1m
+        assert sensitivity is not None
+        assert sensitivity == pytest.approx(110.0, abs=0.5)
+        ceiling = guard.ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR)
+        assert ceiling == pytest.approx(MAX_TALKER_LEVEL_DBA_AT_1M - sensitivity)
+        assert ceiling < -20.0
+        assert guard.talker_levels == [
+            FIRST_TALKER_LEVEL_DBFS,
+            pytest.approx(TARGET_TALKER_LEVEL_DBA_AT_1M - sensitivity),
+        ]
+        assert (
+            sim.store.get(reference.measurement_id).stimulus_level_dbfs == guard.talker_levels[-1]
+        )
+
+    def test_a_quiet_talker_simulator_plays_r_at_the_ceiling(self) -> None:
+        # About 90 dBA per 0 dBFS: 75 dBA would need -15 dBFS, above the -20 dBFS ceiling, so R
+        # plays at -20 dBFS (70 dBA) and says so.
+        room = _room()
+        guard = _SpyGuard()
+        sim = sim_rig(room, _config(), guard=guard)
+
+        reference = _calibrate(sim, room, _calibration(96.0))
+
+        assert reference.level_dbfs == -20.0
+        assert guard.talker_levels == [FIRST_TALKER_LEVEL_DBFS, -20.0]
+        assert reference.level_dba_at_1m == pytest.approx(70.0, abs=0.5)
+
+    def test_d_and_m_are_played_at_r_s_level(self) -> None:
+        # Review S3.
+        room = _room()
+        guard = _SpyGuard()
+        sim = sim_rig(room, _config(), guard=guard)
+        reference = _calibrate(sim, room)
+        guard.talker_levels.clear()
+
+        MeasureAtPoint(sim.rig, ir_length_s=IR_LENGTH_S).run(
+            room,
+            MicAtSeat(room.seats[0].id),
+            talker=reference,
+            cancel=CancelToken(),
+            progress=no_progress,
+        )
+
+        assert guard.talker_levels == [reference.level_dbfs]
+
+    def test_an_e_stop_during_the_calibration_stores_nothing_and_keeps_the_ceiling(self) -> None:
+        # Review S4: tripped as the second sweep starts, after the sensitivity was applied.
+        room = _room()
+        sim = sim_rig(room, _config())
+        steps: list[Progress] = []
+
+        def trip_on_the_second_sweep(step: Progress) -> None:
+            steps.append(step)
+            if len(steps) == 2:
+                sim.guard.trip("E-STOP pressed during the calibration")
+
+        with pytest.raises(EmergencyStopActiveError):
+            CalibrateTalkerSimulator(sim.rig, ir_length_s=IR_LENGTH_S).run(
+                room,
+                TALKER_ID,
+                mic_calibration=_calibration(116.0),
+                calibration_id=CALIBRATION_ID,
+                cancel=CancelToken(),
+                progress=trip_on_the_second_sweep,
+            )
+        assert sim.store.list_records(room.id) == ()
+        # About 110 dBA per 0 dBFS: the tightened ceiling (about -25 dBFS) stays after the trip.
+        assert sim.guard.ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR) < -20.0
+        assert sim.bench.dsp.is_muted(LevelPoint(LevelRole.MASTER), 1)
+        assert sim.bench.dsp.is_muted(LevelPoint(LevelRole.MEASUREMENT_MASTER), 1)
+
+    def test_an_e_stop_during_the_talker_sweep_at_a_point_stores_nothing(self) -> None:
+        room = _room()
+        sim = sim_rig(room, _config())
+        reference = _calibrate(sim, room)
+        before = sim.store.list_records(room.id)
+        n_zones = len(room.zones)
+        steps: list[Progress] = []
+
+        def trip_on_the_talker_sweep(step: Progress) -> None:
+            steps.append(step)
+            if len(steps) == n_zones + 1:
+                sim.guard.trip("E-STOP pressed during D and M")
+
+        with pytest.raises(EmergencyStopActiveError):
+            MeasureAtPoint(sim.rig, ir_length_s=IR_LENGTH_S).run(
+                room,
+                MicAtSeat(room.seats[0].id),
+                talker=reference,
+                cancel=CancelToken(),
+                progress=trip_on_the_talker_sweep,
+            )
+        assert sim.store.list_records(room.id) == before
+        assert sim.bench.dsp.is_muted(LevelPoint(LevelRole.MASTER), 1)
+        assert sim.bench.dsp.is_muted(LevelPoint(LevelRole.MEASUREMENT_MASTER), 1)

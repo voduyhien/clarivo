@@ -37,6 +37,7 @@ from clarivo.application.errors import MeasurementQualityError
 from clarivo.application.measurement_rig import (
     FIRST_CHANNEL,
     MEASUREMENT_INPUT,
+    TALKER_OUTPUT,
     MeasurementRig,
     measuring,
     require_not_tripped,
@@ -45,6 +46,7 @@ from clarivo.application.safety import OutputPath
 from clarivo.application.sweep_measurement import SweepResult, SweepSettings, measure_sweep
 from clarivo.domain.calibration import MicCalibration
 from clarivo.domain.people import TALKER_REFERENCE_DISTANCE, TalkerPosition, TalkerPositionId
+from clarivo.domain.plan import Point2D
 from clarivo.domain.room import Room
 from clarivo.dsp.arrival import first_arrival_s
 from clarivo.dsp.errors import InsufficientDynamicRangeError
@@ -62,8 +64,6 @@ from clarivo.model.constants import SPEED_OF_SOUND_M_S
 from clarivo.model.reflections import first_reflection_path
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
 from clarivo.ports.dsp_controller import (
-    LevelPoint,
-    LevelRole,
     MeasurementMuteLayout,
     MeasurementRoute,
     RouteTarget,
@@ -96,7 +96,6 @@ MIN_REFERENCE_PNR_DB: Final = 20.0
 REFERENCE_DELAY_S: Final = TALKER_REFERENCE_DISTANCE.value_m / SPEED_OF_SOUND_M_S
 
 _DB_AMPLITUDE: Final = 20.0
-_LOOPBACK = LevelPoint(LevelRole.LOOPBACK_REFERENCE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +107,9 @@ class TalkerReference:
         measurement_id: The stored R record.
         level_dbfs: Peak level R was measured at; D and M are measured at the same level.
         meas_in_gain_db: ``CL_MeasIn`` gain of R; other M23 paths are referred to it.
-        ir: The windowed R, one column, FS/FS against the loopback.
+        talker_out_gain_db: ``CL_TalkerOut`` gain of R; the sensitivity holds it, so D and M are
+            measured only at the same gain (PR 3 review S2).
+        ir: The windowed R, one column, FS/FS against the DVS stimulus.
         arrival_s: First arrival of the direct sound after time 0.
         window_s: Length of the window after the arrival (L15).
         reflection_in_window: True when the room's first reflection falls inside the window
@@ -122,6 +123,7 @@ class TalkerReference:
     measurement_id: MeasurementId
     level_dbfs: float
     meas_in_gain_db: float
+    talker_out_gain_db: float
     ir: LinearIr
     arrival_s: float
     window_s: float
@@ -140,9 +142,19 @@ class TalkerReference:
 class CalibrateTalkerSimulator:
     """Measures the talker reference R and, with a calibrated M23, the sensitivity."""
 
-    def __init__(self, rig: MeasurementRig) -> None:
-        """Create the use case on ``rig``."""
+    def __init__(self, rig: MeasurementRig, *, ir_length_s: float) -> None:
+        """Create the use case.
+
+        Args:
+            rig: The bench.
+            ir_length_s: Causal IR kept, ``FeedbackPaths.ir_length_s`` (2 x RT60, L6), so the
+                noise window at its end holds no reverberation.
+        """
         self._rig = rig
+        self._ir_length_s = ir_length_s
+        SweepSettings.for_talker(rig.audio.fs_hz, FIRST_TALKER_LEVEL_DBFS).with_ir_length(
+            ir_length_s
+        )
 
     def run(
         self,
@@ -168,8 +180,9 @@ class CalibrateTalkerSimulator:
             The talker reference, already stored.
 
         Raises:
-            InvalidPortValueError: If the talker is not in the room, or the calibration and its
-                id are not given together.
+            InvalidPortValueError: If the talker is not in the room, its point 1 m ahead is not
+                inside the room, or the calibration and its id are not given together; checked
+                before any sound.
             CalibrationMismatchError: If the M23 was calibrated at another gain; checked before
                 any sound.
             MeasurementQualityError: If R has too little signal or no clear direct sound.
@@ -178,11 +191,13 @@ class CalibrateTalkerSimulator:
         """
         rig = self._rig
         talker = _talker(room, talker_id)
+        window_s, inside = _reference_window(room, talker)
         if (mic_calibration is None) != (calibration_id is None):
             msg = "give the M23 calibration and its id together, or neither"
             raise InvalidPortValueError(msg)
         require_not_tripped(rig.guard)
         meas_in_gain_db = rig.dsp.get_level(MEASUREMENT_INPUT, FIRST_CHANNEL)
+        talker_out_gain_db = rig.dsp.get_level(TALKER_OUTPUT, FIRST_CHANNEL)
         if mic_calibration is not None:
             mic_calibration.offset_db(preamp_gain_db=meas_in_gain_db)
         rig.operator.request_placement(TalkerAt(talker_id), cancel=cancel)
@@ -197,7 +212,9 @@ class CalibrateTalkerSimulator:
             progress(Progress(step / n_sweeps, f"talker simulator at {level_dbfs:.1f} dBFS"))
             return measure_sweep(
                 rig,
-                SweepSettings.for_talker(rig.audio.fs_hz, level_dbfs),
+                SweepSettings.for_talker(rig.audio.fs_hz, level_dbfs).with_ir_length(
+                    self._ir_length_s
+                ),
                 MeasurementRoute(RouteTarget.TALKER_SIMULATOR),
                 (rig.layout.mic_input,),
                 mute_layout=mute_layout,
@@ -205,25 +222,24 @@ class CalibrateTalkerSimulator:
                 progress=lambda _: None,
             )
 
+        noise_window_s = SweepSettings.for_talker(rig.audio.fs_hz, first_level).noise_window_s
         with measuring(rig, mute_layout, cancel=cancel):
-            level_dbfs = first_level
-            result = sweep(level_dbfs, 0)
+            result = sweep(first_level, 0)
             sensitivity: float | None = None
             if mic_calibration is not None:
-                loopback_db = rig.dsp.get_level(_LOOPBACK, FIRST_CHANNEL)
-                first = _windowed(room, talker, result, self._noise_window_s())
+                first, _ = _windowed(result, window_s, noise_window_s)
                 sensitivity = _sensitivity_dba(
-                    first[0], loopback_db, mic_calibration, meas_in_gain_db, rig.audio.fs_hz
+                    first, mic_calibration, meas_in_gain_db, rig.audio.fs_hz
                 )
                 ceilings = rig.guard.apply_talker_sensitivity(sensitivity)
-                level_dbfs = min(
+                target_dbfs = min(
                     TARGET_TALKER_LEVEL_DBA_AT_1M - sensitivity,
                     ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR),
                 )
-                result = sweep(level_dbfs, 1)
-            windowed, arrival_s, window_s, inside = _windowed(
-                room, talker, result, self._noise_window_s()
-            )
+                result = sweep(target_dbfs, 1)
+            windowed, arrival_s = _windowed(result, window_s, noise_window_s)
+        # The level R was really played at, not the one meant (PR 3 review S3).
+        level_dbfs = result.level_dbfs
         record = MeasurementRecord(
             id=MeasurementId(uuid.uuid4()),
             room_id=room.id,
@@ -248,6 +264,7 @@ class CalibrateTalkerSimulator:
             measurement_id=record.id,
             level_dbfs=level_dbfs,
             meas_in_gain_db=meas_in_gain_db,
+            talker_out_gain_db=talker_out_gain_db,
             ir=windowed,
             arrival_s=arrival_s,
             window_s=window_s,
@@ -255,11 +272,6 @@ class CalibrateTalkerSimulator:
             sensitivity_dba_at_1m=sensitivity,
             calibration_id=calibration_id,
         )
-
-    def _noise_window_s(self) -> float:
-        return SweepSettings.for_talker(
-            self._rig.audio.fs_hz, FIRST_TALKER_LEVEL_DBFS
-        ).noise_window_s
 
 
 def normalise_talker_path(record: MeasurementRecord, reference: TalkerReference) -> LinearIr:
@@ -323,12 +335,40 @@ def _talker(room: Room, talker_id: TalkerPositionId) -> TalkerPosition:
     return talker
 
 
-def _windowed(
-    room: Room, talker: TalkerPosition, result: SweepResult, noise_window_s: float
-) -> tuple[LinearIr, float, float, bool]:
-    """R's direct sound (L15).
+def _reference_window(room: Room, talker: TalkerPosition) -> tuple[float, bool]:
+    """R's window after the arrival (L15), and whether the first reflection falls inside.
 
-    Returns the windowed IR, the arrival, the window and whether a reflection falls inside it.
+    Computed from the drawing before any sound (PR 3 review S1).
+
+    Raises:
+        InvalidPortValueError: If the point 1 m in front of the talker is not inside the room.
+    """
+    floor = room.floor
+    mouth, point = talker.mouth_point(floor), talker.reference_point(floor)
+    plan_point = Point2D(point.x, point.y)
+    if not (
+        room.outline.contains_strictly(plan_point)
+        and floor.floor_height_at(plan_point).value_m < point.z.value_m
+        and point.z.value_m < room.ceiling_height.value_m
+    ):
+        msg = (
+            f"talker {talker.name or talker.id}: the point 1 m in front, where the M23 measures "
+            "R, is not inside the room; turn the talker simulator or move it from the wall"
+        )
+        raise InvalidPortValueError(msg)
+    reflection_m = first_reflection_path(mouth, point, room).value_m
+    reflection_delay_s = (reflection_m - TALKER_REFERENCE_DISTANCE.value_m) / SPEED_OF_SOUND_M_S
+    window_s = reference_window_s(reflection_delay_s)
+    return window_s, reflection_delay_s - REFLECTION_GUARD_S < window_s
+
+
+def _windowed(
+    result: SweepResult, window_s: float, noise_window_s: float
+) -> tuple[LinearIr, float]:
+    """R's direct sound (L15): the windowed IR and its first arrival.
+
+    Raises:
+        MeasurementQualityError: If R has too little signal or no clear direct sound.
     """
     ir = result.ir
     if result.pnr_db[0] < MIN_REFERENCE_PNR_DB:
@@ -348,13 +388,6 @@ def _windowed(
     except InsufficientDynamicRangeError as error:
         msg = f"R has no clear direct sound: {error}"
         raise MeasurementQualityError(msg) from error
-    floor = room.floor
-    reflection_m = first_reflection_path(
-        talker.mouth_point(floor), talker.reference_point(floor), room
-    ).value_m
-    reflection_delay_s = (reflection_m - TALKER_REFERENCE_DISTANCE.value_m) / SPEED_OF_SOUND_M_S
-    window_s = reference_window_s(reflection_delay_s)
-    inside = reflection_delay_s - REFLECTION_GUARD_S < window_s
     windowed = window_direct_sound(
         samples,
         fs_hz=ir.fs_hz,
@@ -362,25 +395,20 @@ def _windowed(
         arrival_s=arrival_s,
         length_after_arrival_s=window_s,
     )
-    reference = LinearIr(windowed[:, np.newaxis], ir.time_zero_sample, ir.fs_hz)
-    return reference, arrival_s, window_s, inside
+    return LinearIr(windowed[:, np.newaxis], ir.time_zero_sample, ir.fs_hz), arrival_s
 
 
 def _sensitivity_dba(
-    reference: LinearIr,
-    loopback_db: float,
-    calibration: MicCalibration,
-    meas_in_gain_db: float,
-    fs_hz: float,
+    reference: LinearIr, calibration: MicCalibration, meas_in_gain_db: float, fs_hz: float
 ) -> float:
     """DBA at 1 m of the Clarivo sweep at 0 dBFS peak at the DVS output (1.0-Q2, L16).
 
-    R is relative to the loopback, which passes ``CL_LoopbackRef``; times that gain it is
-    relative to the DVS stimulus, the level the guard authorises.
+    R is relative to the DVS stimulus (``measure_sweep`` takes the loopback gain out), the level
+    the guard authorises.
     """
     sweep = SweepSettings.for_talker(fs_hz, FIRST_TALKER_LEVEL_DBFS).sweep
     causal = reference.samples[reference.time_zero_sample :, 0]
-    level_db = sweep_leq_db(causal, sweep, a_weighting_db) + loopback_db
+    level_db = sweep_leq_db(causal, sweep, a_weighting_db)
     sensitivity = level_db + calibration.offset_db(preamp_gain_db=meas_in_gain_db)
     if not math.isfinite(sensitivity):
         msg = "R is silent: no sensitivity can be computed"

@@ -53,7 +53,9 @@ MASTER = LevelPoint(LevelRole.MASTER)
 MEASUREMENT_MASTER = LevelPoint(LevelRole.MEASUREMENT_MASTER)
 MEASUREMENT_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 MEASUREMENT_INPUT = LevelPoint(LevelRole.MEASUREMENT_INPUT)
-# CL_Master, CL_MeasMaster and CL_MeasIn are single-channel blocks.
+LOOPBACK_REFERENCE = LevelPoint(LevelRole.LOOPBACK_REFERENCE)
+TALKER_OUTPUT = LevelPoint(LevelRole.TALKER_OUTPUT)
+# CL_Master, CL_MeasMaster, CL_MeasIn, CL_LoopbackRef and CL_TalkerOut are single-channel blocks.
 FIRST_CHANNEL = 1
 # CL_MeasMaster and CL_MeasMute are gates, not gains: open means 0 dB.
 MEASUREMENT_GATE_OPEN_DB = 0.0

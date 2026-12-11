@@ -1,7 +1,7 @@
 """Use case: measure H, every zone to every lobe (workflow step ④, ADR-0010, task 2.6).
 
 Each zone is excited at ``CL_ZoneSum_<k>`` (``RouteTarget.ZONE``) and every lobe records, as a
-linear IR against the loopback. The whole set is measured ``H_REPEATS`` times, one round of all
+linear IR against the DVS stimulus. The whole set is measured ``H_REPEATS`` times, one round of all
 zones after the other, so the repeats are spread over the measurement time (decision L4).
 
 The IR window must hold at least 2 x RT60 (CLAUDE.md §4, decision L6), and RT60 is not known
@@ -40,7 +40,7 @@ from clarivo.domain.channels import ZoneId
 from clarivo.domain.devices import LobeId
 from clarivo.domain.room import Room
 from clarivo.dsp.bands import octave_bands, third_octave_bands
-from clarivo.dsp.quality import Repeatability, repeatability
+from clarivo.dsp.quality import MIN_RUNS, Repeatability, repeatability
 from clarivo.dsp.room_acoustics import analyse_ir
 from clarivo.dsp.windowing import LinearIr
 from clarivo.ports.cancellation import CancelToken, Progress, ProgressCallback
@@ -66,6 +66,10 @@ REPEATABILITY_BANDS: Final = third_octave_bands(125.0, 8_000.0)
 RT60_BANDS: Final = octave_bands(125.0, 4_000.0)
 # IR kept by the RT60 probe: enough for T30 of rooms up to RT60 = 1.5 s at 2 x RT60.
 PROBE_IR_LENGTH_S: Final = 3.0
+# A T30 above this cannot be read from the probe (its decay would not fit twice); one band of one
+# lobe reading longer is capped here with a warning, so the window cannot run away
+# (PR 3 review S6).
+MAX_RT60_S: Final = PROBE_IR_LENGTH_S / 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +79,7 @@ class FeedbackPaths:
     Attributes:
         lobe_ids: The lobes, one IR column each, in this order.
         zone_ids: The zones, in Tesira order.
-        ir: Per zone, the mean IR of the repeats (FS/FS against the loopback).
+        ir: Per zone, the mean IR of the repeats (FS/FS against the DVS stimulus).
         repeatability: Per (zone, lobe) path, the spread between the repeats.
         rt60_s: Largest T30 found by the probe; None if none could be read.
         ir_length_s: Causal IR length kept (2 x RT60, at least 1 s).
@@ -117,7 +121,7 @@ class MeasureFeedbackPaths:
         Raises:
             InvalidPortValueError: If ``repeats`` is under 2.
         """
-        if repeats < 2:  # noqa: PLR2004 - a spread needs two runs (dsp.quality.MIN_RUNS)
+        if repeats < MIN_RUNS:
             msg = f"H is measured at least twice, got repeats={repeats}"
             raise InvalidPortValueError(msg)
         self._rig = rig
@@ -171,7 +175,7 @@ class MeasureFeedbackPaths:
         records: list[MeasurementRecord] = []
         with measuring(rig, mute_layout, cancel=cancel):
             probe = sweep(self._settings.with_ir_length(PROBE_IR_LENGTH_S), 1)
-            rt60_s = _largest_t30_s(probe.ir)
+            rt60_s = largest_t30_s(probe.ir)
             ir_length_s = (
                 ir_length_for_rt60_s(rt60_s) if rt60_s is not None else self._settings.ir_length_s
             )
@@ -217,14 +221,17 @@ class MeasureFeedbackPaths:
             receivers=tuple(LobeReceiver(lobe_id) for lobe_id in lobe_ids),
             ir=result.ir,
             pnr_db=result.pnr_db,
-            stimulus_level_dbfs=self._settings.level_dbfs,
+            stimulus_level_dbfs=result.level_dbfs,
             measured_at=self._rig.now(),
             repeat_index=repeat,
         )
 
 
-def _largest_t30_s(ir: LinearIr) -> float | None:
-    """Largest valid T30 over the probe's lobes and ``RT60_BANDS``; None if there is none."""
+def largest_t30_s(ir: LinearIr) -> float | None:
+    """Largest valid T30 over the probe's lobes and ``RT60_BANDS``; None if there is none.
+
+    Capped at ``MAX_RT60_S``, with a warning.
+    """
     causal = ir.samples[ir.time_zero_sample :]
     found = [
         band.t30_s.value
@@ -233,7 +240,17 @@ def _largest_t30_s(ir: LinearIr) -> float | None:
         for band in analyse_ir(causal[:, column], fs_hz=ir.fs_hz, bands=RT60_BANDS).bands
         if band.t30_s.value is not None
     ]
-    return max(found) if found else None
+    if not found:
+        return None
+    largest = max(found)
+    if largest > MAX_RT60_S:
+        _LOGGER.warning(
+            "T30 of %.2f s is longer than the probe can measure; H keeps 2 x %.2f s",
+            largest,
+            MAX_RT60_S,
+        )
+        return MAX_RT60_S
+    return largest
 
 
 def _mean(results: list[SweepResult]) -> LinearIr:

@@ -1,4 +1,4 @@
-"""One sweep from one source to several DVS inputs, as linear IRs against the loopback.
+"""One sweep from one source to several DVS inputs, as linear IRs against the DVS stimulus.
 
 Route, play through the guard (``play_guarded``), divide every input by the loopback
 (``dsp.transfer``, ADR-0002: two-channel measurement), cut the linear IR (``dsp.windowing``)
@@ -15,6 +15,8 @@ from typing import Final
 
 from clarivo.application.guarded_audio import play_guarded
 from clarivo.application.measurement_rig import (
+    FIRST_CHANNEL,
+    LOOPBACK_REFERENCE,
     MEASUREMENT_GATE_OPEN_DB,
     MEASUREMENT_MUTE,
     MeasurementRig,
@@ -53,6 +55,7 @@ DEFAULT_NOISE_WINDOW_S: Final = 0.5
 # Two-channel regularisation band (decision 1.1-Q3), inside the sweep band.
 REGULARISATION_BAND_HZ: Final = (50.0, 16_000.0)
 _DEFAULT_REGULARISATION: Final = Regularisation(band_hz=REGULARISATION_BAND_HZ)
+_DB_AMPLITUDE: Final = 20.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,12 +110,17 @@ class SweepResult:
     """Linear IRs of one sweep, one column per requested input.
 
     Attributes:
-        ir: The IRs, FS/FS against the loopback.
+        ir: The IRs, FS/FS against the DVS stimulus: the loopback with ``CL_LoopbackRef``'s gain
+            taken out (review of PR 3, as in task 1.5 Q9).
         pnr_db: Peak-to-noise ratio of each column.
+        level_dbfs: Peak level the sweep was played at.
+        loopback_gain_db: ``CL_LoopbackRef`` gain during the sweep.
     """
 
     ir: LinearIr
     pnr_db: tuple[float, ...]
+    level_dbfs: float
+    loopback_gain_db: float
 
 
 def ir_length_for_rt60_s(rt60_s: float) -> float:
@@ -153,6 +161,9 @@ def measure_sweep(
         See also ``play_guarded``.
     """
     channel = mute_layout.channel_for(route)
+    # The loopback passes CL_LoopbackRef, which is not on the measured path: its gain is taken
+    # out, or a loopback 6 dB low would read every path 6 dB high (task 1.5 Q9, PR 3 review B1).
+    loopback_gain_db = rig.dsp.get_level(LOOPBACK_REFERENCE, FIRST_CHANNEL)
     rig.dsp.route_measurement(route)
     fs_hz = settings.sweep.fs_hz
     request = PlayRecordRequest(
@@ -182,8 +193,13 @@ def measure_sweep(
     rig.dsp.set_mute(MEASUREMENT_MUTE, channel, muted=True)
     samples = recording.samples
     tf = transfer_function(samples[:, 1:], samples[:, 0], fs_hz, settings.regularisation)
-    linear = extract_linear_ir(
+    referred = extract_linear_ir(
         impulse_response(tf), settings.sweep, max_length_s=settings.ir_length_s
+    )
+    linear = LinearIr(
+        referred.samples * 10.0 ** (loopback_gain_db / _DB_AMPLITUDE),
+        time_zero_sample=referred.time_zero_sample,
+        fs_hz=referred.fs_hz,
     )
     pnr = tuple(
         ir_peak_to_noise_db(
@@ -191,7 +207,9 @@ def measure_sweep(
         )
         for k in range(len(inputs))
     )
-    return SweepResult(ir=linear, pnr_db=pnr)
+    return SweepResult(
+        ir=linear, pnr_db=pnr, level_dbfs=settings.level_dbfs, loopback_gain_db=loopback_gain_db
+    )
 
 
 def _mute_quietly(rig: MeasurementRig, channel: int) -> None:
