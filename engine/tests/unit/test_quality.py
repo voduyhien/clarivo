@@ -6,13 +6,17 @@ import numpy as np
 import pytest
 
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
+from clarivo.dsp.bands import third_octave_bands
 from clarivo.dsp.quality import (
+    repeatability,
     ir_peak_to_noise_db,
     level_spread_db,
     peak_dbfs,
     spread_summary_db,
 )
-from dsp_signals import white_noise
+from numpy.typing import NDArray
+
+from dsp_signals import bandlimited_pulse, white_noise
 
 FS_HZ = 48_000.0
 
@@ -118,3 +122,56 @@ class TestPeakDbfs:
     def test_non_finite_is_refused(self) -> None:
         with pytest.raises(InvalidSignalError):
             peak_dbfs(np.array([0.0, math.nan]))
+
+
+class TestRepeatability:
+    FS = 48_000.0
+    N = 16_384
+    BANDS = third_octave_bands(125.0, 8_000.0)
+
+    def _run(self, delay_samples: float, gain: float = 1.0) -> NDArray[np.float64]:
+        pulse: NDArray[np.float64] = gain * bandlimited_pulse(
+            self.N, delay_samples, self.FS, (50.0, 16_000.0)
+        )
+        return pulse
+
+    def test_identical_runs_have_no_spread(self) -> None:
+        runs = np.stack([self._run(100.0), self._run(100.0)], axis=0)
+
+        result = repeatability(runs, fs_hz=self.FS, bands=self.BANDS)
+
+        assert result.max_spread_db == pytest.approx(0.0, abs=1e-9)
+        assert result.p95_spread_db == pytest.approx(0.0, abs=1e-9)
+        assert result.delay_spread_s == pytest.approx(0.0, abs=1e-9)
+
+    def test_a_run_1_db_louder_spreads_every_band_by_1_db(self) -> None:
+        runs = np.stack(
+            [self._run(100.0), self._run(100.0, 10 ** (1.0 / 20.0)), self._run(100.0)], axis=0
+        )
+
+        result = repeatability(runs, fs_hz=self.FS, bands=self.BANDS)
+
+        # A pure gain: every band moves by exactly 1 dB (float rounding only).
+        assert result.max_spread_db == pytest.approx(1.0, abs=1e-9)
+        assert result.p95_spread_db == pytest.approx(1.0, abs=1e-9)
+
+    def test_a_run_shifted_by_a_quarter_sample_shows_in_the_delay_spread(self) -> None:
+        # Shifted in the frequency domain: same magnitude (the pulse helper is peak-normalised,
+        # which a fractional delay would change).
+        first = self._run(100.0)
+        freqs = np.fft.rfftfreq(self.N, d=1.0 / self.FS)
+        shifted = np.fft.irfft(
+            np.fft.rfft(first) * np.exp(-2j * np.pi * freqs * 0.25 / self.FS), self.N
+        )
+        runs = np.stack([first, shifted], axis=0)
+
+        result = repeatability(runs, fs_hz=self.FS, bands=self.BANDS)
+
+        # dsp.delay interpolates the peak to well under 0.01 sample on such a pulse.
+        assert result.delay_spread_s == pytest.approx(0.25 / self.FS, abs=0.01 / self.FS)
+        # A delay leaves the band levels alone.
+        assert result.max_spread_db == pytest.approx(0.0, abs=1e-6)
+
+    def test_one_run_is_refused(self) -> None:
+        with pytest.raises(InvalidSignalError):
+            repeatability(self._run(100.0)[np.newaxis, :], fs_hz=self.FS, bands=self.BANDS)
