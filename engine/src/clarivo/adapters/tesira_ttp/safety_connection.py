@@ -229,17 +229,17 @@ def _enable_keepalive(sock: socket.socket) -> None:
                 keepalive_vals,
                 (1, KEEPALIVE_IDLE_S * _MS_PER_S, KEEPALIVE_INTERVAL_S * _MS_PER_S),
             )
-        return
-    # macOS names the idle time TCP_KEEPALIVE, Linux TCP_KEEPIDLE.
-    for name, value in (
-        ("TCP_KEEPIDLE", KEEPALIVE_IDLE_S),
-        ("TCP_KEEPALIVE", KEEPALIVE_IDLE_S),
-        ("TCP_KEEPINTVL", KEEPALIVE_INTERVAL_S),
-        ("TCP_KEEPCNT", KEEPALIVE_PROBES),
-    ):
-        option = getattr(socket, name, None)
-        if option is not None:
-            sock.setsockopt(socket.IPPROTO_TCP, option, value)
+    else:
+        # macOS names the idle time TCP_KEEPALIVE, Linux TCP_KEEPIDLE.
+        for name, value in (
+            ("TCP_KEEPIDLE", KEEPALIVE_IDLE_S),
+            ("TCP_KEEPALIVE", KEEPALIVE_IDLE_S),
+            ("TCP_KEEPINTVL", KEEPALIVE_INTERVAL_S),
+            ("TCP_KEEPCNT", KEEPALIVE_PROBES),
+        ):
+            option = getattr(socket, name, None)
+            if option is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
 
 
 def _left(deadline_s: float) -> float:

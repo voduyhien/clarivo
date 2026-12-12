@@ -38,11 +38,12 @@ import dataclasses
 import logging
 import multiprocessing
 import signal
+import sys
 import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from multiprocessing.connection import Connection, wait
+from multiprocessing.connection import wait
 from typing import Final
 
 from clarivo.adapters.tesira_ttp.safety_connection import TTP_TELNET_PORT, TesiraSafetyConnection
@@ -57,6 +58,12 @@ from clarivo.application.safety import SafetyGuard
 from clarivo.ports.errors import DeviceConnectionError
 
 _LOGGER = logging.getLogger(__name__)
+
+# multiprocessing.Pipe() gives a PipeConnection on Windows and a Connection elsewhere.
+if sys.platform == "win32":
+    from multiprocessing.connection import PipeConnection as PipeEnd
+else:
+    from multiprocessing.connection import Connection as PipeEnd
 
 # Decision E1 (ADR-0018 §3): a heartbeat every 100 ms. Ten missed (1 s) mute: Hiển, 2026-12-12,
 # after review B4 measured one C call holding the GIL for 237 ms (pow) to 860 ms (sorted), enough
@@ -122,7 +129,7 @@ class SafetyProcessConfig:
 
 
 def run_safety_process(
-    config: SafetyProcessConfig, signals: Connection, heartbeats: Connection, reports: Connection
+    config: SafetyProcessConfig, signals: PipeEnd, heartbeats: PipeEnd, reports: PipeEnd
 ) -> None:
     """Entry point of the safety process (see the module docstring)."""
     # Ctrl+C reaches the whole process group; the engine decides what happens.
@@ -151,9 +158,9 @@ class _SafetyLoop:
         self,
         config: SafetyProcessConfig,
         connection: TesiraSafetyConnection,
-        signals: Connection,
-        heartbeats: Connection,
-        reports: Connection,
+        signals: PipeEnd,
+        heartbeats: PipeEnd,
+        reports: PipeEnd,
     ) -> None:
         self._config = config
         self._connection = connection
@@ -249,7 +256,7 @@ class _SafetyLoop:
             self._reports.send(message)
 
 
-def _drain(conn: Connection) -> tuple[list[bytes], bool]:
+def _drain(conn: PipeEnd) -> tuple[list[bytes], bool]:
     """Every message waiting on ``conn``, and whether it is closed (EOF or broken).
 
     Trips that arrive together get one round of mutes; messages read before a close are kept.
@@ -272,9 +279,9 @@ class SafetyProcess:
         self._config = config
         self._context = multiprocessing.get_context("spawn")
         self._process: multiprocessing.process.BaseProcess | None = None
-        self._signals: Connection | None = None
-        self._heartbeats: Connection | None = None
-        self._reports: Connection | None = None
+        self._signals: PipeEnd | None = None
+        self._heartbeats: PipeEnd | None = None
+        self._reports: PipeEnd | None = None
         self._signal_lock = threading.Lock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []

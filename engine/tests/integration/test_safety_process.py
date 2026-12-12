@@ -311,7 +311,7 @@ class TestReviewFixes:
         # B5: with the process stopped, 20 000 trips used to fill the pipe and block trip().
         process = system.process._process
         assert process is not None and process.pid is not None
-        os.kill(process.pid, signal.SIGSTOP)
+        os.kill(process.pid, signal.Signals["SIGSTOP"])  # by name: Windows has none
         try:
 
             def trip_many() -> None:
@@ -328,7 +328,7 @@ class TestReviewFixes:
             with pytest.raises(SafetyProcessNotReadyError):
                 system.guard.reset()
         finally:
-            os.kill(process.pid, signal.SIGCONT)
+            os.kill(process.pid, signal.Signals["SIGCONT"])
 
 
 def test_draining_returns_every_waiting_message() -> None:
