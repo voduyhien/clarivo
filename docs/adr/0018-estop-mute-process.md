@@ -81,4 +81,6 @@ Như vậy ngân sách an toàn phụ thuộc vào việc máy rảnh hay bận.
 ## Đã thực hiện (2026-12-11)
 
 - Theo đúng quyết định trên; chi tiết, kết quả đo và các câu E1–E4 ở `docs/decisions/2026-12-11-adr-0018-safety-process.md`.
-- **Chờ anh chốt (E5):** §3 ghi "tiến trình chính thoát" thì mute. Code hiện đang làm theo đề xuất E5: đóng Clarivo **bình thường** không mute gì, để voice lift của phòng vẫn chạy sau khi kỹ sư tắt Clarivo. Chỉ khi engine mất (pipe đóng mà không có lệnh đóng sạch, hoặc mất heartbeat) thì mới mute. Nếu anh không đồng ý thì đổi lại rất đơn giản.
+- **Sửa đổi §3 (E5, anh đồng ý 2026-12-11):** đóng Clarivo **bình thường** không mute gì, để voice lift của phòng vẫn chạy sau khi kỹ sư tắt Clarivo. Chỉ khi engine mất (pipe đóng mà không có lệnh đóng sạch, hoặc mất heartbeat) thì mới mute.
+- **Sửa đổi §6 (2026-12-11):** CI chỉ còn chạy trên macOS và Windows (anh Hiển quyết, PR #41), nên "ba hệ điều hành" đổi thành hai.
+- Sau review (2026-12-12): `reset()` bị từ chối khi tiến trình an toàn không sẵn sàng; tiến trình an toàn theo dõi cả phiên TTP (mất phiên thì trip và mở lại phiên). Chi tiết ở file quyết định.
