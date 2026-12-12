@@ -2,6 +2,7 @@
 
 import math
 import threading
+import time
 
 import pytest
 
@@ -11,6 +12,7 @@ from clarivo.application.errors import (
     InvalidLevelError,
     LevelAboveCeilingError,
     SafetyError,
+    SafetyProcessNotReadyError,
 )
 from clarivo.application.safety import (
     DEFAULT_OUTPUT_CEILINGS,
@@ -56,6 +58,26 @@ class TestAuthoriseLevel:
         with pytest.raises(LevelAboveCeilingError):
             guard.authorise_level(OutputPath.ZONE_STIMULUS, -29.0)
         assert guard.ceilings is ceilings
+
+    def test_a_talker_calibration_tightens_the_guard_s_talker_ceiling(self) -> None:
+        # B15, 1.0-Q2: 115 dBA at 1 m per 0 dBFS -> 85 dBA is reached at -30 dBFS.
+        guard = SafetyGuard()
+
+        ceilings = guard.apply_talker_sensitivity(115.0)
+
+        assert guard.ceilings is ceilings
+        assert ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR) == -30.0
+        assert ceilings.ceiling_dbfs(OutputPath.ZONE_STIMULUS) == ZONE_CEILING
+        with pytest.raises(LevelAboveCeilingError):
+            guard.authorise_level(OutputPath.TALKER_SIMULATOR, -29.0)
+
+    def test_a_later_less_sensitive_calibration_does_not_loosen_it(self) -> None:
+        guard = SafetyGuard()
+        guard.apply_talker_sensitivity(115.0)
+
+        guard.apply_talker_sensitivity(95.0)
+
+        assert guard.ceilings.ceiling_dbfs(OutputPath.TALKER_SIMULATOR) == -30.0
 
     @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, SILENCE_FLOOR_DBFS - 1.0])
     def test_invalid_level_is_refused(self, bad: float) -> None:
@@ -206,3 +228,89 @@ class TestEmergencyStop:
     def test_errors_share_the_safety_base_class(self) -> None:
         for error in (EmergencyStopActiveError, LevelAboveCeilingError, InvalidLevelError):
             assert issubclass(error, SafetyError)
+
+
+class _RecordingSignal:
+    """``EstopSignal`` that records its calls, or fails like a broken pipe."""
+
+    def __init__(self, *, fail: bool = False, ready: bool = True) -> None:
+        self.calls = 0
+        self.fail = fail
+        self.ready = ready
+
+    def is_ready(self) -> bool:
+        return self.ready
+
+    def signal(self) -> None:
+        self.calls += 1
+        if self.fail:
+            msg = "pipe to the safety process is broken"
+            raise BrokenPipeError(msg)
+
+
+class TestEstopSignal:
+    """ADR-0018 §2: trip() tells the safety process at once, on the calling thread."""
+
+    def test_every_trip_signals_the_safety_process(self) -> None:
+        signal = _RecordingSignal()
+        guard = SafetyGuard(signal=signal)
+
+        guard.trip("operator")
+        guard.trip("again")
+        guard.reset()
+        guard.trip("after reset")
+
+        assert signal.calls == 3
+
+    def test_the_signal_does_not_wait_for_the_guard_s_lock(self) -> None:
+        # Another thread holds the lock (a long reset); the safety process is told anyway.
+        signal = _RecordingSignal()
+        guard = SafetyGuard(signal=signal)
+        held, release = threading.Event(), threading.Event()
+
+        def hold_the_lock() -> None:
+            with guard._lock:
+                held.set()
+                release.wait(5.0)
+
+        holder = threading.Thread(target=hold_the_lock)
+        holder.start()
+        held.wait(5.0)
+        tripper = threading.Thread(target=guard.trip, args=("operator",))
+        tripper.start()
+        deadline = time.monotonic() + 5.0
+        while signal.calls == 0 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        try:
+            assert signal.calls == 1
+            assert tripper.is_alive()  # still waiting for the lock, after signalling
+        finally:
+            release.set()
+            holder.join()
+            tripper.join()
+        assert guard.trip_reason == "operator"
+
+    def test_a_failing_signal_does_not_stop_the_trip(self) -> None:
+        guard = SafetyGuard(signal=_RecordingSignal(fail=True))
+
+        guard.trip("operator")
+
+        assert guard.is_tripped()
+        assert guard.trip_reason == "operator"
+
+    def test_no_reset_while_the_safety_process_is_not_ready(self) -> None:
+        # Review B1: after the process is lost, a reset must not re-arm a guard whose E-STOP
+        # can no longer mute the Tesira.
+        signal = _RecordingSignal()
+        guard = SafetyGuard(signal=signal)
+        guard.trip("safety process lost")
+        signal.ready = False
+
+        with pytest.raises(SafetyProcessNotReadyError):
+            guard.reset()
+
+        assert guard.is_tripped()
+        assert guard.trip_reason == "safety process lost"
+        signal.ready = True
+        guard.reset()
+        assert not guard.is_tripped()

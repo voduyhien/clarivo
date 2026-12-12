@@ -8,11 +8,14 @@ check of the raw recordings.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
 
+from clarivo.dsp.bands import Band, band_levels_db
+from clarivo.dsp.delay import estimate_delay_s
 from clarivo.dsp.errors import InvalidParameterError, InvalidSignalError
 from clarivo.dsp.signals import (
     require_finite_1d,
@@ -129,3 +132,55 @@ def peak_dbfs(recording: NDArray[np.float64]) -> NDArray[np.float64]:
     with np.errstate(divide="ignore"):
         levels: NDArray[np.float64] = 20.0 * np.log10(np.max(np.abs(recording), axis=0))
     return levels
+
+
+@dataclass(frozen=True, slots=True)
+class Repeatability:
+    """How much repeated measurements of one path differ (decision L10 of task 2.6).
+
+    Attributes:
+        max_spread_db: Largest band-level spread (``max - min`` over the runs) over the bands.
+        p95_spread_db: 95th percentile of that spread over the bands.
+        delay_spread_s: Spread of the IR-peak delay (decision 1.1-Q4) over the runs.
+    """
+
+    max_spread_db: float
+    p95_spread_db: float
+    delay_spread_s: float
+
+
+def repeatability(
+    runs: NDArray[np.float64], *, fs_hz: float, bands: tuple[Band, ...]
+) -> Repeatability:
+    """Band-level and delay spread of repeated IRs of one path.
+
+    Levels per band come from the IR's spectrum (``band_levels_db``), unsmoothed; the delay is
+    the interpolated IR peak (``dsp.delay``). The IRs start at time 0.
+
+    Args:
+        runs: The IRs, shape ``(n_runs, n_samples)``, at least two runs.
+        fs_hz: Sample rate.
+        bands: Bands the level spread is taken over (e.g. one-third octaves 125 Hz-8 kHz).
+
+    Returns:
+        The spreads.
+
+    Raises:
+        InvalidSignalError: If there are fewer than two runs, or a run is silent or not finite.
+        InvalidParameterError: If a band holds no frequency bin of the IRs.
+    """
+    require_finite_non_empty(runs, "runs")
+    if runs.ndim != _MIN_RUNS_NDIM or runs.shape[0] < MIN_RUNS:
+        msg = f"need at least two runs of one IR, shape (n_runs, n_samples), got {runs.shape}"
+        raise InvalidSignalError(msg)
+    require_valid_sample_rate(fs_hz)
+    freqs_hz = np.fft.rfftfreq(runs.shape[1], d=1.0 / fs_hz)
+    levels = band_levels_db(np.fft.rfft(runs, axis=1).T, freqs_hz, bands).T
+    spread = level_spread_db(levels)
+    max_db, p95_db = spread_summary_db(spread)
+    delays = [estimate_delay_s(run, fs_hz) for run in runs]
+    return Repeatability(
+        max_spread_db=float(max_db),
+        p95_spread_db=float(p95_db),
+        delay_spread_s=float(np.ptp(delays)),
+    )

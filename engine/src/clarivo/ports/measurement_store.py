@@ -1,7 +1,8 @@
 """Measurement store port: every measured path, with what is needed to use it later (task 2.6).
 
 A record holds the linear IR of one sweep from one source to one or more receivers, as a
-dimensionless FS/FS ratio against the loopback (ADR-0010: calibration is stored separately and
+dimensionless FS/FS ratio against the DVS stimulus, measured over the loopback with the
+``CL_LoopbackRef`` gain taken out (ADR-0010: calibration is stored separately and
 never multiplied into stored data). Together with the record go the figures ADR-0010 requires:
 the stimulus level, the ``CL_MeasIn`` gain of an M23 measurement, and, for talker paths, the id
 of the talker reference R they are normalised by.
@@ -116,8 +117,8 @@ class MeasurementRecord:
         kind: What was measured.
         source: What was played; None for a noise recording.
         receivers: The receivers, one per IR column.
-        ir: Linear IR of every receiver, FS/FS against the loopback; for a noise recording the
-            recorded noise itself, in FS.
+        ir: Linear IR of every receiver, FS/FS against the DVS stimulus (loopback gain taken
+            out); for a noise recording the recorded noise itself, in FS.
         pnr_db: Peak-to-noise ratio of each receiver's IR (decision task-1.3 Q3); ``+inf`` for a
             noiseless (simulated) path; ``-inf`` for every receiver of a noise recording, and
             only there.

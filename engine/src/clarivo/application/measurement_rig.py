@@ -31,6 +31,8 @@ from clarivo.application.errors import EmergencyStopActiveError
 from clarivo.application.measurement_session import SafeMeasurementSession
 from clarivo.application.ramp import RampExecutor
 from clarivo.application.safety import SafetyGuard
+from clarivo.domain.geometry import Point3D
+from clarivo.domain.room import Room
 from clarivo.ports.audio import AudioIO, DvsLayout
 from clarivo.ports.cancellation import CancelToken
 from clarivo.ports.dsp_controller import (
@@ -39,9 +41,11 @@ from clarivo.ports.dsp_controller import (
     LevelRole,
     MeasurementMuteLayout,
 )
+from clarivo.ports.errors import InvalidPortValueError
 from clarivo.ports.measurement_store import MeasurementStore
 from clarivo.ports.mic_array import MicArrayController
 from clarivo.ports.operator import OperatorPrompts
+from clarivo.ports.placement import MicAtPoint, MicAtSeat
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +53,9 @@ MASTER = LevelPoint(LevelRole.MASTER)
 MEASUREMENT_MASTER = LevelPoint(LevelRole.MEASUREMENT_MASTER)
 MEASUREMENT_MUTE = LevelPoint(LevelRole.MEASUREMENT_MUTE)
 MEASUREMENT_INPUT = LevelPoint(LevelRole.MEASUREMENT_INPUT)
-# CL_Master, CL_MeasMaster and CL_MeasIn are single-channel blocks.
+LOOPBACK_REFERENCE = LevelPoint(LevelRole.LOOPBACK_REFERENCE)
+TALKER_OUTPUT = LevelPoint(LevelRole.TALKER_OUTPUT)
+# CL_Master, CL_MeasMaster, CL_MeasIn, CL_LoopbackRef and CL_TalkerOut are single-channel blocks.
 FIRST_CHANNEL = 1
 # CL_MeasMaster and CL_MeasMute are gates, not gains: open means 0 dB.
 MEASUREMENT_GATE_OPEN_DB = 0.0
@@ -169,3 +175,22 @@ def _mute_quietly(dsp: DspController, point: LevelPoint) -> None:
         dsp.set_mute(point, FIRST_CHANNEL, muted=True)
     except Exception:  # reason: the original error is re-raised; the safe preset follows
         _LOGGER.exception("could not mute %s after a failed measurement", point)
+
+
+def measured_mic_position(room: Room, mic: MicAtSeat | MicAtPoint) -> Point3D:
+    """Where the M23 is for a seat or measurement point of ``room``.
+
+    Raises:
+        InvalidPortValueError: If the seat or point is not in the room.
+    """
+    floor = room.floor
+    if isinstance(mic, MicAtSeat):
+        seat = next((s for s in room.seats if s.id == mic.seat_id), None)
+        if seat is not None:
+            return seat.ear_point(floor)
+    else:
+        point = next((p for p in room.measurement_points if p.id == mic.point_id), None)
+        if point is not None:
+            return point.mic_point(floor)
+    msg = f"{mic!r} is not in room {room.name!r}"
+    raise InvalidPortValueError(msg)

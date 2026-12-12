@@ -21,6 +21,10 @@ class EmergencyStopActiveError(SafetyError):
     """The E-STOP is tripped; nothing may be authorised until an explicit reset."""
 
 
+class SafetyProcessNotReadyError(SafetyError):
+    """The safety process is lost or has no session to the DSP; the E-STOP cannot mute it."""
+
+
 class InvalidDetectorInputError(ApplicationError, ValueError):
     """Feedback detector settings are out of range, or an audio block has the wrong shape."""
 
@@ -35,3 +39,7 @@ class LatencyBudgetError(SafetyError, ValueError):
 
 class FeedbackMonitorOverrunError(SafetyError):
     """The feedback detector fell behind the audio, so the loop was not watched."""
+
+
+class MeasurementQualityError(ApplicationError):
+    """A measurement cannot be used: too little signal, or no clear direct sound."""
