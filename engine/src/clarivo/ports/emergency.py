@@ -1,8 +1,10 @@
-"""Emergency mute port: the dedicated safety connection to the DSP (ADR-0016, ADR-0017).
+"""E-STOP ports: the safety process signal and its safety connection (ADR-0016 to ADR-0019).
 
-Separate from ``DspController`` so that an E-STOP never waits behind the normal command queue.
-The two mutes are separate calls so that the application, not the adapter, keeps the order of
-ADR-0017: the voice-lift branch first, then every measurement path.
+``EstopSignal`` tells the safety process that the E-STOP tripped (ADR-0018). ``EmergencyMute`` is
+the dedicated safety connection that process uses: separate from ``DspController`` so that an
+E-STOP never waits behind the normal command queue. The two mutes are separate calls so that the
+application, not the adapter, keeps the order of ADR-0017: the voice-lift branch first, then
+every measurement path.
 """
 
 from __future__ import annotations
@@ -36,5 +38,26 @@ class EmergencyMute(Protocol):
         Raises:
             DeviceConnectionError: If the safety connection is down.
             DeviceCommandError: If the DSP refused the command.
+        """
+        ...
+
+
+class EstopSignal(Protocol):
+    """Tells the safety process that the E-STOP tripped (ADR-0018 §2).
+
+    Contract: ``signal()`` writes a few bytes to a local pipe and returns; it never waits for the
+    network, a lock held by another thread or the safety process's answer. It may raise if the
+    pipe is broken (the process is gone); ``SafetyGuard.trip()`` logs that and goes on.
+    """
+
+    def signal(self) -> None:
+        """Tell the safety process to send both E-STOP mutes now."""
+        ...
+
+    def is_ready(self) -> bool:
+        """True while the safety process runs and its safety session to the DSP is open.
+
+        ``SafetyGuard.reset()`` refuses to re-arm otherwise: without it the DSP cannot be muted
+        (ADR-0018 "Hệ quả").
         """
         ...

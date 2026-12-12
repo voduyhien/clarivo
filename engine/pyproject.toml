@@ -139,6 +139,7 @@ forbidden_modules = [
     "websockets",
     "telnetlib",
     "subprocess",
+    "multiprocessing",
 ]
 
 [[tool.importlinter.contracts]]
