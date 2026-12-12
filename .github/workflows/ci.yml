@@ -16,7 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Clarivo ships on macOS and Windows only (Hiển, 2026-12-11).
+        os: [macos-latest, windows-latest]
     defaults:
       run:
         working-directory: engine
@@ -28,16 +29,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # sounddevice wheels bundle PortAudio on macOS and Windows; Linux needs the system library (C21).
-      # The headless runner has no sound server, and PortAudio fails to initialise without one, so
-      # start a PulseAudio daemon (no real device; nothing ever plays in CI).
-      - name: Install PortAudio (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libportaudio2 pulseaudio
-          pulseaudio --start --exit-idle-time=-1
-
+      # sounddevice wheels bundle PortAudio on macOS and Windows (C21).
       - name: Install dependencies
         run: uv sync --all-extras
 
@@ -92,7 +84,7 @@ jobs:
 
   ui:
     name: UI
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Detect UI
