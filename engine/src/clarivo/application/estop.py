@@ -13,10 +13,12 @@ of task 2.3), so a failing first mute never delays the second. The report says w
 confirmed both, so the UI can tell the engineer to switch the amplifiers off. A reset unmutes
 nothing; unmuting is a separate, explicit, ramped step (P5).
 
-Times are wall-clock (``time.monotonic``) on purpose: the budget is about real time, and the
-``Clock`` port exists for logic that tests drive with a fake clock. ``time.monotonic`` is one
-system-wide clock on macOS and Windows, so times taken in the safety process compare with the
-press in the engine.
+Times are wall-clock (``estop_clock_s``, ``time.perf_counter``) on purpose: the budget is about
+real time, and the ``Clock`` port exists for logic that tests drive with a fake clock.
+``time.perf_counter`` is one system-wide clock on macOS (``mach_absolute_time``) and Windows
+(``QueryPerformanceCounter``), so times taken in the safety process compare with the press in the
+engine. ``time.monotonic`` is not used: on Windows, Python 3.12 reads it from a 15.6 ms tick
+(review of the safety process B8).
 """
 
 from __future__ import annotations
@@ -38,6 +40,9 @@ ESTOP_MUTE_BUDGET_S: Final = 0.100
 MUTE_ATTEMPTS: Final = 3
 MUTE_RETRY_INTERVAL_S: Final = 0.100
 
+# The E-STOP timing clock (see the module docstring).
+estop_clock_s: Final = time.perf_counter
+
 _VOICE_LIFT: Final = "voice_lift"
 _MEASUREMENT: Final = "measurement"
 
@@ -48,13 +53,13 @@ class EstopReport:
 
     Attributes:
         reason: Reason of the trip.
-        noticed_at_s: Monotonic time the safety process started sending.
-        voice_lift_muted_at_s: Monotonic time the DSP confirmed the ``CL_Master`` mute; None if
-            it never did.
+        noticed_at_s: Time (``estop_clock_s``) the safety process started sending.
+        voice_lift_muted_at_s: Time the DSP confirmed the ``CL_Master`` mute; None if it
+            never did.
         measurement_muted_at_s: Same for ``CL_MeasMaster`` (ADR-0019).
         errors: One message per failed attempt.
-        voice_lift_sent_at_s: Monotonic time the confirmed ``CL_Master`` mute left the safety
-            process; None if none was confirmed.
+        voice_lift_sent_at_s: Time the confirmed ``CL_Master`` mute left the safety process;
+            None if none was confirmed.
         measurement_sent_at_s: Same for ``CL_MeasMaster``; the 100 ms budget ends here (ADR-0018
             §6).
     """
@@ -94,7 +99,7 @@ def send_mutes(
     Returns:
         The report; ``confirmed`` is False if a mute failed every attempt.
     """
-    noticed_at_s = time.monotonic()
+    noticed_at_s = estop_clock_s()
     errors: list[str] = []
     mutes: dict[str, Callable[[], None]] = {
         _VOICE_LIFT: muter.mute_voice_lift,
@@ -108,7 +113,7 @@ def send_mutes(
         for name, mute in mutes.items():
             if name in confirmed_at:
                 continue
-            started_s = time.monotonic()
+            started_s = estop_clock_s()
             try:
                 mute()
             except Exception as error:
@@ -117,7 +122,7 @@ def send_mutes(
                 errors.append(message)
             else:
                 sent_at[name] = started_s
-                confirmed_at[name] = time.monotonic()
+                confirmed_at[name] = estop_clock_s()
         if len(confirmed_at) == len(mutes):
             break
     report = EstopReport(

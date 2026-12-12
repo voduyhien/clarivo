@@ -31,6 +31,7 @@ from clarivo.application.errors import (
     EmergencyStopActiveError,
     InvalidLevelError,
     LevelAboveCeilingError,
+    SafetyProcessNotReadyError,
 )
 from clarivo.ports.emergency import EstopSignal
 
@@ -421,7 +422,18 @@ class SafetyGuard:
         return self._armed.wait(timeout_s)
 
     def reset(self) -> None:
-        """Clear the E-STOP. The only way to reopen the guard after a trip."""
+        """Clear the E-STOP. The only way to reopen the guard after a trip.
+
+        Raises:
+            SafetyProcessNotReadyError: If the safety process is lost or has no session to the
+                DSP; the guard stays tripped (ADR-0018, review of the safety process B1).
+        """
+        if self._signal is not None and not self._signal.is_ready():
+            msg = (
+                "the safety process is not ready, so the Tesira cannot be muted: the E-STOP "
+                "stays tripped until it runs again"
+            )
+            raise SafetyProcessNotReadyError(msg)
         with self._lock:
             self._resetting = True
             self._trip_during_reset = None

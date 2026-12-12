@@ -17,6 +17,9 @@ WILL: Final = 251
 SB: Final = 250  # subnegotiation begin, RFC 855
 SE: Final = 240  # subnegotiation end
 _REFUSAL: Final = {DO: WONT, WILL: DONT}
+# An unfinished subnegotiation longer than this is dropped, so a broken peer cannot grow the
+# buffer without limit. Clarivo accepts no option, so no real subnegotiation comes near it.
+MAX_PENDING_BYTES: Final = 4096
 
 
 class TelnetFilter:
@@ -62,7 +65,8 @@ class TelnetFilter:
             elif command == SB:
                 end = data.find(bytes((IAC, SE)), i + 2)
                 if end < 0:
-                    self._pending = data[i:]
+                    if len(data) - i <= MAX_PENDING_BYTES:
+                        self._pending = data[i:]
                     break
                 i = end + 2
             else:  # a two-byte command (NOP, GA ...): nothing to do

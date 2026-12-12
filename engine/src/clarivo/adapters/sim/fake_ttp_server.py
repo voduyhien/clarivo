@@ -62,6 +62,7 @@ class _Server(socketserver.ThreadingTCPServer):
         self.on_mute = on_mute
         self.lock = threading.Lock()
         self.received: list[tuple[str, float]] = []
+        self.clients: list[socket.socket] = []
 
 
 class _Handler(socketserver.BaseRequestHandler):
@@ -72,13 +73,21 @@ class _Handler(socketserver.BaseRequestHandler):
         # Small answers in quick succession: without this, Nagle holds the second "+OK" until
         # the first is acknowledged, and delayed ACKs make that about 40 ms.
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        with self.server.lock:
+            self.server.clients.append(sock)
+        try:
+            self._serve(sock)
+        except OSError:
+            return  # the client went away, or drop_sessions() closed it
+
+    def _serve(self, sock: socket.socket) -> None:
         sock.sendall(_GREETING)
         telnet, text = TelnetFilter(), ""
         while True:
             data = sock.recv(_READ_SIZE)
             if not data:
                 return
-            received_s = time.monotonic()
+            received_s = time.perf_counter()
             plain, _ = telnet.feed(data)
             text += plain.decode("ascii", errors="replace")
             while "\n" in text:
@@ -117,9 +126,18 @@ class FakeTtpServer:
 
     @property
     def received(self) -> list[tuple[str, float]]:
-        """Every command line received, with its monotonic arrival time."""
+        """Every command line received, with its arrival time (``estop_clock_s``)."""
         with self._server.lock:
             return list(self._server.received)
+
+    def drop_sessions(self) -> None:
+        """Close every open session, as a rebooting Tesira would; new ones are accepted."""
+        with self._server.lock:
+            clients, self._server.clients = self._server.clients, []
+        for client in clients:
+            with contextlib.suppress(OSError):
+                client.shutdown(socket.SHUT_RDWR)
+            client.close()
 
     def start(self) -> FakeTtpServer:
         """Serve on a background thread; returns self."""
@@ -192,7 +210,7 @@ class FakeTtpServerProcess:
         return self
 
     def received(self) -> list[tuple[str, float]]:
-        """Every command line received so far, with its monotonic arrival time."""
+        """Every command line received so far, with its arrival time (``estop_clock_s``)."""
         self._conn.send(_RECEIVED)
         return [(str(line), float(at_s)) for line, at_s in self._conn.recv()]
 

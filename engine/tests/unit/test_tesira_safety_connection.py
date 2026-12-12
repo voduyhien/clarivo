@@ -1,7 +1,9 @@
 """TesiraSafetyConnection, its Telnet filter and the fake TTP server (ADR-0016, ADR-0018)."""
 
+import contextlib
 import socket
 import threading
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -9,7 +11,17 @@ import pytest
 from clarivo.adapters.sim.fake_ttp_server import FakeTtpServer, sim_dsp_mute_handler
 from clarivo.adapters.sim.sim_dsp import SimDsp
 from clarivo.adapters.tesira_ttp.safety_connection import TesiraSafetyConnection
-from clarivo.adapters.tesira_ttp.telnet import DO, DONT, IAC, SB, SE, WILL, WONT, TelnetFilter
+from clarivo.adapters.tesira_ttp.telnet import (
+    DO,
+    DONT,
+    IAC,
+    MAX_PENDING_BYTES,
+    SB,
+    SE,
+    WILL,
+    WONT,
+    TelnetFilter,
+)
 from clarivo.ports.dsp_controller import LevelPoint, LevelRole
 from clarivo.ports.errors import DeviceCommandError, DeviceConnectionError
 from room_fixtures import valid_room
@@ -179,3 +191,81 @@ class _OneShotServer:
                 client.recv(4096)
             except OSError:
                 return
+
+
+def test_connect_answers_the_telnet_negotiation_before_any_mute() -> None:
+    # Review M11 and B9: the refusals go back at connect time, not inside the first E-STOP.
+    listener = socket.create_server(("127.0.0.1", 0))
+    received = bytearray()
+    done = threading.Event()
+
+    def serve() -> None:
+        client, _ = listener.accept()
+        with client:
+            client.sendall(bytes((IAC, WILL, 1, IAC, DO, 3)) + b"Welcome\r\n")
+            client.settimeout(TEST_TIMEOUT_S)
+            while len(received) < 6:
+                data = client.recv(64)
+                if not data:
+                    break
+                received.extend(data)
+            done.set()
+            with contextlib.suppress(OSError):
+                client.recv(64)  # keep the session open until the client closes it
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+    host, port = listener.getsockname()[:2]
+    connection = TesiraSafetyConnection(str(host), int(port), timeout_s=TEST_TIMEOUT_S)
+    try:
+        connection.connect(TEST_TIMEOUT_S)
+        assert done.wait(TEST_TIMEOUT_S)
+    finally:
+        connection.close()
+        listener.close()
+        server.join(TEST_TIMEOUT_S)
+    assert bytes(received) == bytes((IAC, DONT, 1, IAC, WONT, 3))
+
+
+def test_a_session_the_tesira_closes_while_idle_is_noticed(server: FakeTtpServer) -> None:
+    # Review B3: service() on the readable socket closes our side at once.
+    connection = _connection(server)
+    connection.connect(TEST_TIMEOUT_S)
+    waitable = connection.waitable()
+    assert waitable is not None
+    server.drop_sessions()
+
+    waitable.settimeout(TEST_TIMEOUT_S)
+    deadline = time.monotonic() + TEST_TIMEOUT_S
+    while connection.is_open and time.monotonic() < deadline:
+        connection.service()
+        time.sleep(0.005)
+
+    assert not connection.is_open
+    assert connection.waitable() is None
+
+
+def test_service_without_data_keeps_the_session(server: FakeTtpServer) -> None:
+    connection = _connection(server)
+    connection.connect(TEST_TIMEOUT_S)
+    try:
+        connection.service()
+        assert connection.is_open
+    finally:
+        connection.close()
+    connection.service()  # closed: nothing to do
+
+
+def test_a_nul_after_cr_does_not_hide_the_answer() -> None:
+    with _OneShotServer([b"\x00+OK\r\n"]) as address:
+        connection = TesiraSafetyConnection(*address, timeout_s=TEST_TIMEOUT_S)
+        try:
+            connection.mute_voice_lift()
+        finally:
+            connection.close()
+
+
+def test_an_unfinished_subnegotiation_cannot_grow_without_limit() -> None:
+    telnet = TelnetFilter()
+    telnet.feed(bytes((IAC, SB)) + b"x" * (MAX_PENDING_BYTES + 10))
+    assert telnet.feed(b"ok") == (b"ok", b"")

@@ -2,8 +2,12 @@
 
 Implements ``EmergencyMute``. Runs inside the safety process (ADR-0018), never shares the normal
 command queue, and keeps every call within ``EMERGENCY_MUTE_TIMEOUT_S``: a call that cannot
-connect, send or get an answer in time raises, and the caller (``send_mutes``) retries. A lost
-socket is reopened on the next call, within that call's time.
+connect, send or get an answer in time raises, and the caller (``send_mutes``) retries.
+
+Between E-STOPs the safety process waits on the socket too (``waitable``) and calls ``service``
+when it is readable, so Telnet negotiation and a session the Tesira closes are handled at once,
+not inside the next E-STOP's 40 ms (review of the safety process B3, B9). TCP keepalive finds a
+session that died without a word (a cable pulled) within ``KEEPALIVE_DETECT_S``.
 
 Whether the Tesira accepts this second TTP session next to the normal one is TO VERIFY on the
 bench (ADR-0016).
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import socket
+import sys
 import time
 from typing import Final
 
@@ -32,8 +37,19 @@ _LOGGER = logging.getLogger(__name__)
 
 # TTP listens on Telnet, TCP 23 (device-protocols.md).
 TTP_TELNET_PORT: Final = 23
+# After connecting, Telnet negotiation and the greeting are read for this long, so the first
+# E-STOP does not have to (review B9). A Tesira on the LAN answers within milliseconds.
+NEGOTIATION_SETTLE_S: Final = 0.2
+# TCP keepalive: first probe after 1 s idle, then every 1 s, 3 unanswered = dead, so a session
+# that died silently is found in about 4 s. Engineering choice; a TTP probe command would be
+# better but needs one listed in device-protocols.md.
+KEEPALIVE_IDLE_S: Final = 1
+KEEPALIVE_INTERVAL_S: Final = 1
+KEEPALIVE_PROBES: Final = 3
+KEEPALIVE_DETECT_S: Final = KEEPALIVE_IDLE_S + KEEPALIVE_INTERVAL_S * KEEPALIVE_PROBES
 _READ_SIZE: Final = 4096
 _ENCODING: Final = "ascii"
+_MS_PER_S: Final = 1000
 
 
 class TesiraSafetyConnection:
@@ -59,17 +75,69 @@ class TesiraSafetyConnection:
         self._telnet = TelnetFilter()
         self._text = ""
 
+    @property
+    def is_open(self) -> bool:
+        """True while the session is open, as far as this side knows."""
+        return self._socket is not None
+
+    def waitable(self) -> socket.socket | None:
+        """The open socket, to wait on between commands; None while closed."""
+        return self._socket
+
     def connect(self, timeout_s: float | None = None) -> None:
-        """Open the session now (at start-up, so the first E-STOP does not have to).
+        """Open the session now and read the Telnet negotiation and greeting.
+
+        Args:
+            timeout_s: Time to connect; default the mute timeout.
 
         Raises:
-            DeviceConnectionError: If the Tesira cannot be reached within ``timeout_s``
-                (default: the mute timeout).
+            DeviceConnectionError: If the Tesira cannot be reached in time.
         """
-        self._open(time.monotonic() + (timeout_s or self._timeout_s))
+        connect_s = self._timeout_s if timeout_s is None else timeout_s
+        sock = self._open(time.monotonic() + connect_s)
+        settle_until_s = time.monotonic() + NEGOTIATION_SETTLE_S
+        try:
+            while (left_s := settle_until_s - time.monotonic()) > 0.0:
+                sock.settimeout(left_s)
+                try:
+                    data = sock.recv(_READ_SIZE)
+                except TimeoutError:
+                    break
+                if not data:
+                    msg = "the Tesira closed the session right after connecting"
+                    raise ConnectionResetError(msg)
+                self._take(sock, data)
+        except OSError as error:
+            self.close()
+            msg = f"safety connection to the Tesira at {self._address[0]} failed: {error}"
+            raise DeviceConnectionError(msg) from error
+        self._discard_unsolicited()
+
+    def service(self) -> None:
+        """Handle what arrived between commands; close the session if the Tesira did.
+
+        Call when ``waitable()`` is readable. Never blocks.
+        """
+        sock = self._socket
+        if sock is None:
+            return
+        try:
+            sock.setblocking(False)
+            data = sock.recv(_READ_SIZE)
+            if not data:
+                msg = "the Tesira closed the safety session"
+                raise ConnectionResetError(msg)
+            self._take(sock, data)
+        except BlockingIOError:
+            return
+        except OSError as error:
+            _LOGGER.warning("safety connection: %s", error)
+            self.close()
+            return
+        self._discard_unsolicited()
 
     def close(self) -> None:
-        """Close the session; a later mute reopens it."""
+        """Close the session; a later mute or ``connect`` reopens it."""
         if self._socket is not None:
             try:
                 self._socket.close()
@@ -95,6 +163,7 @@ class TesiraSafetyConnection:
             msg = f"safety connection to the Tesira at {self._address[0]} failed: {error}"
             raise DeviceConnectionError(msg) from error
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        _enable_keepalive(sock)
         self._socket = sock
         return sock
 
@@ -113,12 +182,26 @@ class TesiraSafetyConnection:
             msg = f"Tesira refused {line!r}: {answer}"
             raise DeviceCommandError(msg)
 
+    def _take(self, sock: socket.socket, data: bytes) -> None:
+        text, reply = self._telnet.feed(data)
+        if reply:
+            sock.settimeout(self._timeout_s)
+            sock.sendall(reply)
+        self._text += text.decode(_ENCODING, errors="replace")
+
+    def _discard_unsolicited(self) -> None:
+        """Drop complete lines that arrived between commands (greeting, publish lines)."""
+        while "\n" in self._text:
+            raw, self._text = self._text.split("\n", 1)
+            if line := _clean(raw):
+                _LOGGER.debug("safety connection skipped %r", line)
+
     def _read_answer(self, sock: socket.socket, deadline_s: float) -> str:
-        """The first "+OK" or "-ERR" line; the banner, echoes and publish lines are skipped."""
+        """The first "+OK" or "-ERR" line; echoes and publish lines are skipped."""
         while True:
             while "\n" in self._text:
                 raw, self._text = self._text.split("\n", 1)
-                answer = raw.strip()
+                answer = _clean(raw)
                 if answer.startswith((OK_PREFIX, ERROR_PREFIX)):
                     return answer
                 if answer:
@@ -128,10 +211,35 @@ class TesiraSafetyConnection:
             if not data:
                 msg = "the Tesira closed the safety connection"
                 raise ConnectionResetError(msg)
-            text, reply = self._telnet.feed(data)
-            if reply:
-                sock.sendall(reply)
-            self._text += text.decode(_ENCODING, errors="replace")
+            self._take(sock, data)
+
+
+def _clean(raw: str) -> str:
+    """A line without CR, the NUL of a Telnet CR NUL, and surrounding spaces."""
+    return raw.replace("\x00", "").strip()
+
+
+def _enable_keepalive(sock: socket.socket) -> None:
+    """TCP keepalive with the short timing above, where the OS lets us set it."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    if sys.platform == "win32":
+        keepalive_vals = getattr(socket, "SIO_KEEPALIVE_VALS", None)
+        if keepalive_vals is not None:
+            sock.ioctl(  # type: ignore[attr-defined,unused-ignore]
+                keepalive_vals,
+                (1, KEEPALIVE_IDLE_S * _MS_PER_S, KEEPALIVE_INTERVAL_S * _MS_PER_S),
+            )
+        return
+    # macOS names the idle time TCP_KEEPALIVE, Linux TCP_KEEPIDLE.
+    for name, value in (
+        ("TCP_KEEPIDLE", KEEPALIVE_IDLE_S),
+        ("TCP_KEEPALIVE", KEEPALIVE_IDLE_S),
+        ("TCP_KEEPINTVL", KEEPALIVE_INTERVAL_S),
+        ("TCP_KEEPCNT", KEEPALIVE_PROBES),
+    ):
+        option = getattr(socket, name, None)
+        if option is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, option, value)
 
 
 def _left(deadline_s: float) -> float:

@@ -53,3 +53,11 @@ class EstopSignal(Protocol):
     def signal(self) -> None:
         """Tell the safety process to send both E-STOP mutes now."""
         ...
+
+    def is_ready(self) -> bool:
+        """True while the safety process runs and its safety session to the DSP is open.
+
+        ``SafetyGuard.reset()`` refuses to re-arm otherwise: without it the DSP cannot be muted
+        (ADR-0018 "Hệ quả").
+        """
+        ...

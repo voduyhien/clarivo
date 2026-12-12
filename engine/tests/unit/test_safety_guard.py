@@ -12,6 +12,7 @@ from clarivo.application.errors import (
     InvalidLevelError,
     LevelAboveCeilingError,
     SafetyError,
+    SafetyProcessNotReadyError,
 )
 from clarivo.application.safety import (
     DEFAULT_OUTPUT_CEILINGS,
@@ -232,9 +233,13 @@ class TestEmergencyStop:
 class _RecordingSignal:
     """``EstopSignal`` that records its calls, or fails like a broken pipe."""
 
-    def __init__(self, *, fail: bool = False) -> None:
+    def __init__(self, *, fail: bool = False, ready: bool = True) -> None:
         self.calls = 0
         self.fail = fail
+        self.ready = ready
+
+    def is_ready(self) -> bool:
+        return self.ready
 
     def signal(self) -> None:
         self.calls += 1
@@ -292,3 +297,20 @@ class TestEstopSignal:
 
         assert guard.is_tripped()
         assert guard.trip_reason == "operator"
+
+    def test_no_reset_while_the_safety_process_is_not_ready(self) -> None:
+        # Review B1: after the process is lost, a reset must not re-arm a guard whose E-STOP
+        # can no longer mute the Tesira.
+        signal = _RecordingSignal()
+        guard = SafetyGuard(signal=signal)
+        guard.trip("safety process lost")
+        signal.ready = False
+
+        with pytest.raises(SafetyProcessNotReadyError):
+            guard.reset()
+
+        assert guard.is_tripped()
+        assert guard.trip_reason == "safety process lost"
+        signal.ready = True
+        guard.reset()
+        assert not guard.is_tripped()
