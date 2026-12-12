@@ -84,3 +84,4 @@ Như vậy ngân sách an toàn phụ thuộc vào việc máy rảnh hay bận.
 - **Sửa đổi §3 (E5, anh đồng ý 2026-12-11):** đóng Clarivo **bình thường** không mute gì, để voice lift của phòng vẫn chạy sau khi kỹ sư tắt Clarivo. Chỉ khi engine mất (pipe đóng mà không có lệnh đóng sạch, hoặc mất heartbeat) thì mới mute.
 - **Sửa đổi §6 (2026-12-11):** CI chỉ còn chạy trên macOS và Windows (anh Hiển quyết, PR #41), nên "ba hệ điều hành" đổi thành hai.
 - Sau review (2026-12-12): `reset()` bị từ chối khi tiến trình an toàn không sẵn sàng; tiến trình an toàn theo dõi cả phiên TTP (mất phiên thì trip và mở lại phiên). Chi tiết ở file quyết định.
+- **Sửa đổi §3 (E1, anh đồng ý 2026-12-12):** mất heartbeat **1 s** (10 nhịp × 100 ms) mới mute, thay vì 3 nhịp (300 ms). Lý do: một lệnh C giữ GIL 240 ms đã đủ làm mute nhầm (review B4).

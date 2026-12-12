@@ -58,9 +58,12 @@ from clarivo.ports.errors import DeviceConnectionError
 
 _LOGGER = logging.getLogger(__name__)
 
-# Decision E1 (ADR-0018 §3): a heartbeat every 100 ms; three missed mute.
+# Decision E1 (ADR-0018 §3): a heartbeat every 100 ms. Ten missed (1 s) mute: Hiển, 2026-12-12,
+# after review B4 measured one C call holding the GIL for 237 ms (pow) to 860 ms (sorted), enough
+# to falsely mute at the first proposal of three (300 ms). A hung engine starves PortAudio, which
+# then plays silence, so the longer wait costs little safety.
 HEARTBEAT_INTERVAL_S: Final = 0.100
-MISSED_HEARTBEATS: Final = 3
+MISSED_HEARTBEATS: Final = 10
 HEARTBEAT_TIMEOUT_S: Final = HEARTBEAT_INTERVAL_S * MISSED_HEARTBEATS
 # The process answers every heartbeat; this long without a word, it counts as hung (review B5).
 # Longer than one full round of mutes with retries (3 x 40 ms + 2 x 100 ms).

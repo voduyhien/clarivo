@@ -21,7 +21,7 @@
 
 | Mã | Câu hỏi | Quyết định |
 |---|---|---|
-| E1 | Heartbeat | Mỗi 100 ms; mất 3 nhịp (300 ms) thì tiến trình an toàn gửi hai lệnh mute. Nếu mute nhầm thì là sai về phía an toàn |
+| E1 | Heartbeat | Mỗi 100 ms; mất 10 nhịp (**1 s**) thì tiến trình an toàn gửi hai lệnh mute. Ban đầu là 3 nhịp (300 ms); anh đổi thành 1 s ngày 2026-12-12, sau review B4 (xem dưới) |
 | E2 | Sau khi mute vì mất tiến trình chính | Tiến trình an toàn gửi báo cáo (nếu còn pipe) rồi tự thoát. Engine phải khởi tiến trình an toàn mới |
 | E3 | Tiến trình an toàn chết | Engine gọi `guard.trip("safety process lost")`: phía DVS im ngay |
 | E4 | Ưu tiên hệ điều hành cho tiến trình an toàn | Chưa đặt. Kết quả đo (bên dưới) chưa cần |
@@ -82,10 +82,9 @@ Reviewer kết luận "cần sửa": 3 lỗi chặn, 6 lỗi nên sửa, 20 đ�
   - engine sống mà rảnh 0,9 s thì không bị mute (đột biến M10).
 - Vị trí code: tiến trình an toàn nằm ở `adapters/safety_process/`, không chia vào `tesira_ttp/` và `sim/` như ADR-0018 §5 viết. Kết nối TTP và server giả vẫn nằm ở hai thư mục đó.
 
-**⚠️ E1 cần anh xem lại.** Reviewer đo được: một lệnh C giữ GIL khoảng 240 ms là đủ làm hết 300 ms heartbeat. Ví dụ `pow(3, 3_000_000)` mất 237 ms; `sorted` 5 triệu số mất 860 ms. Tiến trình an toàn khi đó mute Tesira và thoát (E2), engine phải khởi lại. Trong engine thật, `json.dumps` các ma trận lớn ở `api/` có thể gây ra đúng chuyện này.
+**E1, đổi thành 1 s (anh đồng ý 2026-12-12).** Reviewer đo được: một lệnh C giữ GIL khoảng 240 ms là đủ làm hết 300 ms heartbeat. Ví dụ `pow(3, 3_000_000)` mất 237 ms; `sorted` 5 triệu số mất 860 ms. Tiến trình an toàn khi đó mute Tesira và thoát (E2), engine phải khởi lại. Trong engine thật, `json.dumps` các ma trận lớn ở `api/` có thể gây ra đúng chuyện này.
 - Engine bị treo thì cũng không phát được sweep: PortAudio hết dữ liệu sẽ phát im lặng. Vì vậy nới timeout lên khoảng 1–2 s ít ảnh hưởng tới an toàn.
-- Đề xuất: **1 s**.
-- Code hiện vẫn giữ 300 ms như E1, chờ anh quyết.
+- Anh quyết: **1 s** (10 nhịp × 100 ms). Nhịp gửi vẫn 100 ms.
 
 ## Còn mở, cần kiểm trên bàn thử
 

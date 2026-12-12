@@ -261,8 +261,8 @@ class TestReviewFixes:
     def test_a_live_idle_engine_is_not_muted(
         self, system: SafetySystem, server: FakeTtpServer
     ) -> None:
-        # M10: heartbeats keep resetting the timeout; three timeouts of idling mute nothing.
-        time.sleep(3 * HEARTBEAT_TIMEOUT_S)
+        # M10: heartbeats keep resetting the timeout; idling past it mutes nothing.
+        time.sleep(1.5 * HEARTBEAT_TIMEOUT_S)
 
         assert system.reports.wait_for_report(0.0) is None
         assert not system.guard.is_tripped()
