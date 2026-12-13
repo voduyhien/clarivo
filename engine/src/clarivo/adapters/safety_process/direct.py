@@ -38,6 +38,8 @@ HOST: Final = "127.0.0.1"
 MAX_MESSAGE_BYTES: Final = 4096
 # The UI logs in right after connecting.
 AUTH_TIMEOUT_S: Final = 5.0
+# A UI that vanished must not hold up the safety process's shutdown (websockets waits 10 s).
+CLOSE_TIMEOUT_S: Final = 1.0
 WAKE: Final = b"T"
 
 # JSON-RPC 2.0 §5.1 and the API's own codes (``clarivo.api.rpc``; adapters may not import it).
@@ -77,6 +79,7 @@ class DirectEstop:
             HOST,
             self._port,
             max_size=MAX_MESSAGE_BYTES,
+            close_timeout=CLOSE_TIMEOUT_S,
             logger=_WIRE_LOGGER,
         )
         self._server = server
@@ -96,10 +99,14 @@ class DirectEstop:
             self._thread.join(AUTH_TIMEOUT_S)
 
     def _serve(self, ws: ServerConnection) -> None:
-        try:
-            first = ws.recv(timeout=AUTH_TIMEOUT_S)
-        except TimeoutError:
-            return
+        from websockets.exceptions import ConnectionClosed  # noqa: PLC0415 - see start()
+
+        # A UI that reloads or quits just drops the connection; that is not an error (S6).
+        with contextlib.suppress(ConnectionClosed, TimeoutError):
+            self._talk(ws)
+
+    def _talk(self, ws: ServerConnection) -> None:
+        first = ws.recv(timeout=AUTH_TIMEOUT_S)
         login = _load(first)
         if login is None or not self._is_login(login):
             ws.send(_error(_id(login), _NOT_AUTHENTICATED, "log in with the laptop's token"))

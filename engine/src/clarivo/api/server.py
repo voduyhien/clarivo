@@ -22,8 +22,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import itertools
+import json
 import logging
-from collections.abc import Callable, Sequence
+import unicodedata
+from collections.abc import Callable, Coroutine, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -33,7 +36,7 @@ from websockets.exceptions import ConnectionClosed
 
 from clarivo.api import catalog
 from clarivo.api.methods import Access, CallContext, ClientKind, Empty, Method, MethodSpec
-from clarivo.api.pairing import Pairing, PairingError
+from clarivo.api.pairing import MAX_REMOTE_DEVICES, Pairing, PairingError
 from clarivo.api.rpc import (
     CANCELLED,
     FAILED,
@@ -78,11 +81,22 @@ PING_INTERVAL_S: Final = 5.0
 PING_TIMEOUT_S: Final = 5.0
 # Worker threads; one measurement at a time is the use cases' rule, the rest are short.
 DEFAULT_WORKERS: Final = 4
+# Limits against a misbehaving client (review S1). An iPad sends small requests only.
+MAX_LAN_MESSAGE_BYTES: Final = 64 * 1024
+MAX_LAN_QUEUE: Final = 4
+MAX_LOCAL_CONNECTIONS: Final = 8
+MAX_LAN_CONNECTIONS: Final = MAX_REMOTE_DEVICES + 2  # room for a reconnect overlapping the old one
+MAX_PENDING_PER_CONNECTION: Final = 16
+# Waiting for a closing handshake from a client gone off Wi-Fi (websockets' default is 10 s).
+CLOSE_TIMEOUT_S: Final = 1.0
 # A trip reason is shown and logged; a longer one is cut.
 _MAX_REASON_CHARACTERS: Final = 120
 _DEFAULT_REASON: Final = "operator"
-# WebSocket close code 1008, "policy violation" (RFC 6455 §7.4.1).
+# WebSocket close codes (RFC 6455 §7.4.1, IANA registry): policy violation, try again later.
 _POLICY_VIOLATION: Final = 1008
+_TRY_AGAIN_LATER: Final = 1013
+# Control and format characters, removed from a trip reason before it is logged (review S4).
+_HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf"})
 
 type _Builtin = Callable[[_Connection, Any], Any]
 
@@ -108,7 +122,7 @@ class _Job:
     method: Method[Any, Any]
     params: object
     token: CancelToken
-    key: str | None
+    key: str
 
 
 class ApiServer:
@@ -163,7 +177,6 @@ class ApiServer:
             self._methods[name] = method
         self._builtins: dict[str, tuple[MethodSpec[Any, Any], _Builtin]] = {
             catalog.ESTOP_STATUS.name: (catalog.ESTOP_STATUS, self._estop_status),
-            catalog.ESTOP_RESET.name: (catalog.ESTOP_RESET, self._estop_reset),
             catalog.REQUEST_CANCEL.name: (catalog.REQUEST_CANCEL, self._cancel),
             catalog.SERVER_INFO.name: (catalog.SERVER_INFO, self._server_info),
             catalog.LAN_ENABLE.name: (catalog.LAN_ENABLE, self._lan_enable),
@@ -176,7 +189,8 @@ class ApiServer:
         self._local: Server | None = None
         self._lan: Server | None = None
         self._connections: set[_Connection] = set()
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: set[asyncio.Task[object]] = set()
+        self._job_numbers = itertools.count(1)
         self._unsubscribe: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------------ lifecycle
@@ -223,6 +237,11 @@ class ApiServer:
                 server.close()
                 await server.wait_closed()
         self._lan = None
+        current = asyncio.current_task()
+        pending = [t for t in self._tasks if t is not current]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         if self._executor is not None:
             self._executor.shutdown(wait=False, cancel_futures=True)
 
@@ -254,9 +273,11 @@ class ApiServer:
             functools.partial(self._serve, on_lan=on_lan),
             host,
             port,
-            max_size=MAX_MESSAGE_BYTES,
+            max_size=MAX_LAN_MESSAGE_BYTES if on_lan else MAX_MESSAGE_BYTES,
+            max_queue=MAX_LAN_QUEUE if on_lan else None,
             ping_interval=PING_INTERVAL_S,
             ping_timeout=PING_TIMEOUT_S,
+            close_timeout=CLOSE_TIMEOUT_S,
             logger=_WIRE_LOGGER,
         )
 
@@ -264,6 +285,10 @@ class ApiServer:
 
     async def _serve(self, ws: ServerConnection, *, on_lan: bool) -> None:
         connection = _Connection(ws, on_lan)
+        cap = MAX_LAN_CONNECTIONS if on_lan else MAX_LOCAL_CONNECTIONS
+        if sum(1 for c in self._connections if c.on_lan == on_lan) >= cap:
+            await ws.close(_TRY_AGAIN_LATER, "too many connections")
+            return
         self._connections.add(connection)
         try:
             if not await self._log_in(connection):
@@ -276,6 +301,8 @@ class ApiServer:
         finally:
             self._connections.discard(connection)
             _cancel_all(connection, "the connection was lost")
+            if connection.kind is not None:
+                _LOGGER.info("%s disconnected", connection.who)
 
     async def _log_in(self, connection: _Connection) -> bool:
         try:
@@ -331,25 +358,62 @@ class ApiServer:
     # -------------------------------------------------------------------------- requests
 
     async def _receive(self, connection: _Connection, message: str | bytes) -> None:
+        """Read one message; never awaits other work (ADR-0016, review B2).
+
+        So the next message, maybe an E-STOP, is read at once: a trip is done here, everything
+        else in a task.
+        """
         if not isinstance(message, str):
-            await self._send(connection, error_message(None, INVALID_REQUEST, "text only"))
+            self._reply(connection, error_message(None, INVALID_REQUEST, "text only"))
             return
         try:
             request = parse_request(message)
         except RpcError as error:
-            await self._send(connection, error_message(error.request_id, error.code, error.message))
+            if _names_estop(message):
+                # Fail safe: a press with a broken envelope still stops (review B4).
+                state = self._trip(connection, None)
+                self._reply(connection, _result(error.request_id or 0, state))
+                return
+            self._reply(connection, error_message(error.request_id, error.code, error.message))
             return
         if request.method == catalog.ESTOP_TRIP.name:
             # First, before looking at anything else (ADR-0016).
-            state = self._trip(connection, request)
-            await self._answer(connection, request.request_id, state)
+            state = self._trip(connection, request.params.get("reason"))
+            if request.request_id is not None:
+                self._reply(connection, _result(request.request_id, state))
             return
+        if request.method == catalog.ESTOP_RESET.name:
+            # In order with trips: a reset run later could clear a trip read after it (B2).
+            self._reset_now(connection, request)
+            return
+        self._spawn(self._handle(connection, request))
+
+    def _reset_now(self, connection: _Connection, request: Request) -> None:
+        if connection.kind is not ClientKind.LOCAL:
+            text = _error(request.request_id, FORBIDDEN, "estop.reset is for the laptop only")
+        else:
+            try:
+                text = _result_or_none(request.request_id, self._estop_reset(connection, Empty()))
+            except ApplicationError as error:
+                text = _error(request.request_id, FAILED, str(error))
+        if text is not None:
+            self._reply(connection, text)
+
+    async def _handle(self, connection: _Connection, request: Request) -> None:
+        """Run one request; every failure is answered, none closes the connection (B1)."""
         try:
             await self._dispatch(connection, request)
         except RpcError as error:
-            if request.request_id is not None:
-                text = error_message(request.request_id, error.code, error.message)
-                await self._send(connection, text)
+            text = _error(request.request_id, error.code, error.message)
+        except (ApplicationError, PortError, DomainError) as error:
+            text = _error(request.request_id, FAILED, str(error))
+        except Exception:  # reason: one failing call must not stop the connection
+            _LOGGER.exception("%s failed", request.method)
+            text = _error(request.request_id, INTERNAL_ERROR, "internal error; see the engine log")
+        else:
+            return
+        if text is not None:
+            await self._send(connection, text)
 
     async def _dispatch(self, connection: _Connection, request: Request) -> None:
         name = request.method
@@ -376,28 +440,32 @@ class ApiServer:
     def _start_worker(
         self, connection: _Connection, request: Request, method: Method[Any, Any], params: object
     ) -> None:
-        key = None if request.request_id is None else str(request.request_id)
-        if key is not None and key in connection.pending:
-            msg = f"request {key} is still running"
+        if len(connection.pending) >= MAX_PENDING_PER_CONNECTION:
+            msg = f"at most {MAX_PENDING_PER_CONNECTION} requests may run at once"
             raise RpcError(INVALID_REQUEST, msg)
+        if request.request_id is None:
+            # Tracked too, so a dropped connection cancels it (review B3); nobody can name it.
+            key = f"\x00{next(self._job_numbers)}"
+        else:
+            key = str(request.request_id)
+            if key in connection.pending:
+                msg = f"request {key} is still running"
+                raise RpcError(INVALID_REQUEST, msg)
         token = CancelToken()
-        if key is not None:
-            connection.pending[key] = token
-        job = _Job(connection, request, method, params, token, key)
-        task = asyncio.create_task(self._work(job))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        connection.pending[key] = token
+        self._spawn(self._work(_Job(connection, request, method, params, token, key)))
 
     async def _work(self, job: _Job) -> None:
         connection, request, method, key = job.connection, job.request, job.method, job.key
         loop = asyncio.get_running_loop()
 
         def progress(update: Progress) -> None:
-            if key is None:
+            if request.request_id is None or loop.is_closed():
                 return
-            note = catalog.ProgressNote(key, update.fraction, update.message)
+            note = catalog.ProgressNote(str(request.request_id), update.fraction, update.message)
             text = notification("progress", _object(to_json(note)))
-            loop.call_soon_threadsafe(self._send_soon, connection, text)
+            with contextlib.suppress(RuntimeError):  # the loop closed meanwhile (review S8)
+                loop.call_soon_threadsafe(self._send_soon, connection, text)
 
         context = CallContext(job.token, progress, _kind(connection), connection.device_id)
         try:
@@ -411,8 +479,7 @@ class ApiServer:
             _LOGGER.exception("%s failed", method.spec.name)
             text = _error(request.request_id, INTERNAL_ERROR, "internal error; see the engine log")
         finally:
-            if key is not None:
-                connection.pending.pop(key, None)
+            connection.pending.pop(key, None)
         if text is not None:
             await self._send(connection, text)
 
@@ -424,18 +491,17 @@ class ApiServer:
 
     # ------------------------------------------------------------------- built-in methods
 
-    def _trip(self, connection: _Connection, request: Request) -> catalog.EstopState:
-        reason = request.params.get("reason")
-        text = reason if isinstance(reason, str) and reason.strip() else _DEFAULT_REASON
-        self._guard.trip(f"E-STOP from the {connection.who}: {text[:_MAX_REASON_CHARACTERS]}")
+    def _trip(self, connection: _Connection, reason: object) -> catalog.EstopState:
+        text = _clean_reason(reason)
+        self._guard.trip(f"E-STOP from the {connection.who}: {text}")
         return self._estop_status(connection, Empty())
 
     def _estop_status(self, _: _Connection, __: Empty) -> catalog.EstopState:
         return catalog.EstopState(tripped=self._guard.is_tripped(), reason=self._guard.trip_reason)
 
-    async def _estop_reset(self, connection: _Connection, params: Empty) -> catalog.EstopState:
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(self._executor, self._guard.reset)
+    def _estop_reset(self, connection: _Connection, params: Empty) -> catalog.EstopState:
+        # Quick: a flag and the safety process's state, no I/O.
+        self._guard.reset()
         return self._estop_status(connection, params)
 
     def _cancel(self, connection: _Connection, params: catalog.CancelRequest) -> Empty:
@@ -465,8 +531,8 @@ class ApiServer:
         self._pairing.disable_lan()
         if self._lan is not None:
             server, self._lan = self._lan, None
-            server.close()  # closes every connection it accepted
-            await server.wait_closed()
+            server.close()  # stops listening and closes every connection it accepted
+            self._spawn(server.wait_closed())
         return self._lan_state()
 
     def _lan_status(self, _: _Connection, __: Empty) -> catalog.LanStatus:
@@ -476,7 +542,7 @@ class ApiServer:
         _paired(lambda: self._pairing.revoke(params.device_id), code=FAILED)
         for connection in list(self._connections):
             if connection.device_id == params.device_id:
-                await connection.ws.close(_POLICY_VIOLATION, "unpaired")
+                self._spawn(connection.ws.close(_POLICY_VIOLATION, "unpaired"))
         return self._lan_state()
 
     def _lan_state(self) -> catalog.LanStatus:
@@ -497,7 +563,14 @@ class ApiServer:
             await connection.ws.send(text)
 
     def _send_soon(self, connection: _Connection, text: str) -> None:
-        task = asyncio.create_task(self._send(connection, text))
+        self._spawn(self._send(connection, text))
+
+    def _reply(self, connection: _Connection, text: str) -> None:
+        """Answer without waiting for the client to read (a slow one must not stall reading)."""
+        self._send_soon(connection, text)
+
+    def _spawn(self, work: Coroutine[Any, Any, object]) -> None:
+        task: asyncio.Task[object] = asyncio.create_task(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -525,6 +598,10 @@ def _result(request_id: RequestId, result: object) -> str:
     return result_message(request_id, to_json(result))
 
 
+def _result_or_none(request_id: RequestId | None, result: object) -> str | None:
+    return None if request_id is None else _result(request_id, result)
+
+
 def _error(request_id: RequestId | None, code: int, message: str) -> str | None:
     return None if request_id is None else error_message(request_id, code, message)
 
@@ -537,6 +614,24 @@ def _object(data: object) -> JsonObject:
 def _kind(connection: _Connection) -> ClientKind:
     assert connection.kind is not None
     return connection.kind
+
+
+def _names_estop(text: str) -> bool:
+    """True if ``text`` is a JSON object whose method is ``estop.trip``, however malformed."""
+    try:
+        message = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(message, dict) and message.get("method") == catalog.ESTOP_TRIP.name
+
+
+def _clean_reason(reason: object) -> str:
+    """A trip reason safe to log: visible characters only, short (review S4)."""
+    if not isinstance(reason, str):
+        return _DEFAULT_REASON
+    cleaned = "".join(c for c in reason if unicodedata.category(c) not in _HIDDEN_CATEGORIES)
+    cleaned = cleaned.strip()[:_MAX_REASON_CHARACTERS]
+    return cleaned or _DEFAULT_REASON
 
 
 def _cancel_all(connection: _Connection, reason: str) -> None:

@@ -83,8 +83,8 @@ def parse_request(text: str) -> Request:
         message: JsonValue = json.loads(text, parse_constant=_refuse_constant)
         # Lone surrogates parse but cannot be written as UTF-8 again.
         json.dumps(message, ensure_ascii=False).encode("utf-8")
-    except (ValueError, UnicodeEncodeError) as error:
-        msg = f"not valid JSON: {error}"
+    except (ValueError, UnicodeEncodeError, RecursionError) as error:
+        msg = f"not valid JSON: {type(error).__name__}"
         raise RpcError(PARSE_ERROR, msg) from None
     if not isinstance(message, dict):
         raise RpcError(INVALID_REQUEST, "a request is one JSON object; batches are not supported")

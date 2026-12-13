@@ -54,9 +54,12 @@ class DeviceInfo:
 
 @dataclass(frozen=True, slots=True)
 class TripRequest:
-    """``estop.trip``: why, in a few words ("operator" for the button)."""
+    """``estop.trip``: why, in a few words.
 
-    reason: str
+    Optional; any value is accepted, so a press never fails on its parameters.
+    """
+
+    reason: str = "operator"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +72,11 @@ class EstopState:
 
 @dataclass(frozen=True, slots=True)
 class CancelRequest:
-    """``request.cancel``: the id of a running request of this connection, as a string."""
+    """``request.cancel``: the id of a running request of this connection, as a string.
+
+    Ids are matched by their text, so ``1`` and ``"1"`` name the same request; the server
+    refuses a second running request with the same text.
+    """
 
     request_id: str
 

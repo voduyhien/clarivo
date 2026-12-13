@@ -210,7 +210,9 @@ def test_both_mutes_leave_within_100_ms_while_the_engine_is_busy() -> None:
                 assert report.measurement_sent_at_s is not None
                 delays_s.append(report.measurement_sent_at_s - pressed_s)
                 system.guard.reset()
-            assert len(server.received()) == 2 * len(delays_s)
+            # A mute that times out on a loaded runner is sent again (decision P2), so a few
+            # more commands than two per trip are fine (CI of #44, 2026-12-13).
+            assert len(server.received()) >= 2 * len(delays_s)
         finally:
             done.set()
             busy.join()

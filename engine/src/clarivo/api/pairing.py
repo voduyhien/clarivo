@@ -180,11 +180,6 @@ class Pairing:
             raise PairingError("this device is not paired; pair it again with the PIN")
         return device
 
-    def is_paired(self, device_id: str) -> bool:
-        """True while the device is paired."""
-        with self._lock:
-            return any(d.device_id == device_id for d in self._devices.values())
-
     def revoke(self, device_id: str) -> None:
         """Unpair a device; its token stops working.
 

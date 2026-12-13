@@ -380,9 +380,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "reason"
-      ],
+      "required": [],
       "additionalProperties": false
     }
   }

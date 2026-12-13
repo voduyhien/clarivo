@@ -9,6 +9,7 @@ view results.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import sys
@@ -37,7 +38,12 @@ from clarivo.api.rpc import (
     NOT_AUTHENTICATED,
     PARSE_ERROR,
 )
-from clarivo.api.server import LOCAL_HOST, ApiServer
+from clarivo.api.server import (
+    LOCAL_HOST,
+    MAX_LOCAL_CONNECTIONS,
+    MAX_PENDING_PER_CONNECTION,
+    ApiServer,
+)
 from clarivo.application.errors import EditorError
 from clarivo.application.estop import EstopReport, EstopReports
 from clarivo.application.safety import SafetyGuard
@@ -54,15 +60,16 @@ WAIT_S = 5.0
 class RecordingSignal:
     """The safety process signal; records when the guard signalled it."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, ready: bool = True) -> None:
         self.signalled_at_s: float | None = None
+        self.ready = ready
 
     def signal(self) -> None:
         if self.signalled_at_s is None:
             self.signalled_at_s = time.perf_counter()
 
     def is_ready(self) -> bool:
-        return True
+        return self.ready
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,8 +147,8 @@ class Rig:
 
 
 @asynccontextmanager
-async def running(**kwargs: Any) -> AsyncIterator[Rig]:
-    signal = RecordingSignal()
+async def running(*, ready: bool = True, **kwargs: Any) -> AsyncIterator[Rig]:
+    signal = RecordingSignal(ready=ready)
     guard = SafetyGuard(signal=signal)
     reports = EstopReports()
     pairing = Pairing(LOCAL_TOKEN)
@@ -711,3 +718,125 @@ def test_secrets_never_reach_the_log(caplog: pytest.LogCaptureFixture) -> None:
     assert "TEXT" not in server_text  # no frame contents at all
     for secret in secrets:
         assert secret not in server_text
+
+
+# ------------------------------------------------------------------------- review fixes
+
+
+def test_a_refused_reset_is_answered_and_the_connection_stays() -> None:
+    """Review B1: the safety process is not ready, so the guard refuses to re-arm."""
+
+    async def scenario() -> None:
+        async with running(ready=False) as rig, laptop(rig) as client:
+            await client.call("estop.trip")
+            answer = await client.call("estop.reset")
+            assert _code(answer) == FAILED
+            assert "not ready" in answer["error"]["message"]
+            assert (await client.call("estop.status"))["result"]["tripped"] is True
+
+    run(scenario)
+
+
+def test_a_trip_after_a_reset_wins_while_workers_are_busy() -> None:
+    """Review B2: nothing queued may delay a trip, or a queued reset clear it."""
+
+    async def scenario() -> None:
+        async with running(workers=1) as rig, laptop(rig) as client:
+            await client.call("estop.trip")
+            for _ in range(2):  # one running, one queued behind it
+                await client.send("test.busy", {"seconds": 10.0})
+            await asyncio.to_thread(rig.busy.started.wait, WAIT_S)
+            await client.send("estop.reset")
+            sent_s = time.perf_counter()
+            await client.send("estop.trip")
+            while not rig.guard.is_tripped():
+                assert time.perf_counter() - sent_s < 1.0
+                await asyncio.sleep(0.001)
+            await asyncio.sleep(0.2)
+            assert rig.guard.is_tripped()
+
+    run(scenario)
+
+
+def test_a_job_started_without_an_id_is_cancelled_with_its_connection() -> None:
+    """Review B3: a lost connection stops whatever it started (CLAUDE.md §6)."""
+
+    async def scenario() -> None:
+        async with running() as rig:
+            async with connect(rig.local_url()) as ws:
+                client = Client(ws)
+                await client.call("auth.local", {"token": LOCAL_TOKEN})
+                await ws.send(
+                    json.dumps({"jsonrpc": "2.0", "method": "test.busy", "params": {"seconds": 10}})
+                )
+                await asyncio.to_thread(rig.busy.started.wait, WAIT_S)
+            assert await asyncio.to_thread(rig.busy.cancelled.wait, WAIT_S)
+
+    run(scenario)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"jsonrpc": "2.0", "id": 1, "method": "estop.trip", "params": ["operator"]},
+        {"id": 1, "method": "estop.trip"},
+        {"jsonrpc": "2.0", "id": 1.5, "method": "estop.trip"},
+        {"jsonrpc": "2.0", "id": 1, "method": "estop.trip", "extra": True},
+    ],
+)
+def test_a_trip_with_a_broken_envelope_still_stops(message: dict[str, Any]) -> None:
+    """Review B4: E-STOP fails safe."""
+
+    async def scenario() -> None:
+        async with running() as rig, laptop(rig) as client:
+            await client.ws.send(json.dumps(message))
+            while not rig.guard.is_tripped():
+                await asyncio.sleep(0.001)
+            answer = json.loads(await asyncio.wait_for(client.ws.recv(), WAIT_S))
+            assert answer["result"]["tripped"] is True
+
+    run(scenario)
+
+
+def test_a_trip_reason_is_cleaned_before_it_is_logged() -> None:
+    """Review S4: no forged log lines."""
+
+    async def scenario() -> None:
+        async with running() as rig, laptop(rig) as client:
+            await client.call("estop.trip", {"reason": "x\nWARNING forged\x1b[2J"})
+            reason = rig.guard.trip_reason or ""
+            assert "\n" not in reason
+            assert "\x1b" not in reason
+            assert "forged" in reason
+
+    run(scenario)
+
+
+def test_too_many_running_requests_are_refused() -> None:
+    """Review S1."""
+
+    async def scenario() -> None:
+        async with running(workers=1) as rig, laptop(rig) as client:
+            for _ in range(MAX_PENDING_PER_CONNECTION):
+                await client.send("test.busy", {"seconds": 10.0})
+            answer = await client.call("test.busy", {"seconds": 10.0})
+            assert _code(answer) == INVALID_REQUEST
+            assert "at most" in answer["error"]["message"]
+
+    run(scenario)
+
+
+def test_too_many_connections_are_turned_away() -> None:
+    """Review S1."""
+
+    async def scenario() -> None:
+        async with running() as rig, contextlib.AsyncExitStack() as stack:
+            for _ in range(MAX_LOCAL_CONNECTIONS):
+                await stack.enter_async_context(laptop(rig))
+            async with connect(rig.local_url()) as ws:
+                with pytest.raises(ConnectionClosed) as closed:
+                    await asyncio.wait_for(ws.recv(), WAIT_S)
+                assert closed.value.rcvd is not None
+                assert closed.value.rcvd.code == 1013
+
+    run(scenario)

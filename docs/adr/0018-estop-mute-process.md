@@ -94,3 +94,7 @@ Như vậy ngân sách an toàn phụ thuộc vào việc máy rảnh hay bận.
   - iPad vẫn bấm qua API: Wi-Fi vốn không bảo đảm được thời gian.
   - Test: 50 lần bấm từ một tiến trình riêng trong khi engine có 3 luồng giữ GIL; lần nào hai lệnh mute cũng gửi đi trong 100 ms kể từ lúc bấm.
   - Phương án "Tauri (Rust) gửi" không cần nữa cho đoạn này.
+  - **Phần được bảo đảm và phần còn mở (review PR 4, S3):**
+    - Bảo đảm: hai lệnh mute Tesira gửi đi ≤ 100 ms kể từ lúc bấm, kể cả khi engine bận. Mute `CL_MeasMaster` chặn mọi kích thích đo ngay trong Tesira (ADR-0019).
+    - Chưa bảo đảm khi engine bận: card DVS im trong 50 ms. Guard của engine vẫn trip trong một luồng của engine, nên vẫn tranh GIL. **Câu hỏi cho anh Hiển:** coi mute `CL_MeasMaster` ≤ 100 ms là đủ cho yêu cầu "kích thích im", hay phải tìm cách bảo đảm 50 ms phía DVS?
+  - Một lần bấm có thể cho hai lượt mute và hai báo cáo, khi lệnh qua API tới guard trước. Lệnh mute lặp lại không gây hại; giao diện phải chấp nhận hai báo cáo.
