@@ -163,7 +163,11 @@ class ProjectLibrary:
             hiding = sorted(p.name for p in unreadable if _may_hold_a_project(p))
             if entry is None and hiding:
                 names = ", ".join(hiding)
-                msg = f"project {project_id} not found; these folders could not be read: {names}"
+                msg = (
+                    f"project {project_id} not found; these folders could not be read and "
+                    f"might hold it: {names}. Open one to see why, then repair or move it out "
+                    f"of {self._root}"
+                )
                 raise ProjectStorageError(msg)
             if entry is None:
                 msg = f"no project {project_id} in {self._root}"
