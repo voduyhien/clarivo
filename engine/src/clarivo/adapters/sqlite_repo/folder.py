@@ -250,10 +250,12 @@ class ProjectFolder:
         lock = FolderLock.acquire(path)
         try:
             connection = _connect(database)
-        except sqlite3.Error as error:
+        except BaseException as error:
             lock.release()
-            msg = f"cannot open {database}: {error}"
-            raise ProjectStorageError(msg) from error
+            if isinstance(error, sqlite3.Error):
+                msg = f"cannot open {database}: {error}"
+                raise ProjectStorageError(msg) from error
+            raise
         try:
             version = schema.read_version(connection)
             schema.check_openable(version)
