@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -549,13 +550,8 @@ class TestDamagedFile:
         opened: list[sqlite3.Connection] = []
         connect = sqlite3.connect
 
-        def recording_connect(database: Path, **kwargs: float | bool | None) -> sqlite3.Connection:
-            connection = connect(
-                database,
-                isolation_level=None,
-                check_same_thread=False,
-                timeout=float(kwargs.get("timeout") or 5.0),
-            )
+        def recording_connect(database: Path, **kwargs: Any) -> sqlite3.Connection:
+            connection: sqlite3.Connection = connect(database, **kwargs)
             opened.append(connection)
             return connection
 
@@ -568,3 +564,4 @@ class TestDamagedFile:
         for connection in opened:
             with pytest.raises(sqlite3.ProgrammingError, match="closed"):
                 connection.execute("SELECT 1")
+        shutil.rmtree(path)  # Windows refuses while a file or the lock is still open
