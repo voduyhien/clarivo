@@ -92,6 +92,19 @@ class LanStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class ServerInfo:
+    """What the laptop UI needs besides this connection.
+
+    Attributes:
+        estop_port: Loopback port of the safety process's direct E-STOP line; the UI sends
+            each press there as well as to ``estop.trip`` (ADR-0018, 2026-12-13). None when
+            the engine runs without a safety process.
+    """
+
+    estop_port: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class ProgressNote:
     """``progress`` notification: how far a running request is."""
 
@@ -150,6 +163,9 @@ ESTOP_RESET: Final = MethodSpec(
 REQUEST_CANCEL: Final = MethodSpec(
     "request.cancel", CancelRequest, Empty, Access.REMOTE, "Cancel a running request."
 )
+SERVER_INFO: Final = MethodSpec(
+    "server.info", Empty, ServerInfo, Access.LOCAL, "The direct E-STOP port, for the laptop UI."
+)
 LAN_ENABLE: Final = MethodSpec(
     "lan.enable", Empty, LanStatus, Access.LOCAL, "Switch LAN mode on; makes a PIN."
 )
@@ -169,6 +185,7 @@ SERVER_METHODS: Final[tuple[MethodSpec[object, object], ...]] = (
     ESTOP_STATUS,
     ESTOP_RESET,
     REQUEST_CANCEL,
+    SERVER_INFO,
     LAN_ENABLE,
     LAN_DISABLE,
     LAN_STATUS,

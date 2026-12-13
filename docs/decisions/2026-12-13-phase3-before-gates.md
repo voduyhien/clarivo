@@ -46,3 +46,9 @@ Anh chốt P1–P5 ngày 2026-12-13.
 | Đổi tường, trần, sàn, bàn, bảng, vật cản | Mọi số đo âm học của phòng (chỉ cảnh báo, không xoá) |
 | Đổi cấu hình Tesira (ánh xạ kênh) | Line check, và mọi số đo đi qua kênh đó |
 | Đổi tên hoặc ghi chú | Không số đo nào |
+
+## E-STOP từ giao diện (anh chốt 2026-12-13)
+
+Khi viết API, em đo được: đi qua API thì E-STOP tới `trip()` mất 14–96 ms nếu engine có 3 luồng Python bận. Ngân sách là 50 ms. Đây là rủi ro ADR-0018 đã ghi.
+
+**Quyết định:** giao diện trên laptop bấm thẳng vào tiến trình an toàn, qua một cổng loopback riêng, đồng thời vẫn gửi qua API. iPad vẫn đi qua API. Chi tiết ghi ở ADR-0018, mục "Đã thực hiện".

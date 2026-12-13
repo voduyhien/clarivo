@@ -126,6 +126,7 @@ class ApiServer:
         lan_port: int = 0,
         workers: int = DEFAULT_WORKERS,
         auth_timeout_s: float = AUTH_TIMEOUT_S,
+        estop_port: int | None = None,
     ) -> None:
         """Prepare the server; :meth:`start` opens the loopback listener.
 
@@ -139,6 +140,7 @@ class ApiServer:
             lan_port: LAN port; 0 picks a free one.
             workers: Worker threads.
             auth_timeout_s: Time a new connection has to log in.
+            estop_port: The safety process's direct E-STOP port, for ``server.info``.
 
         Raises:
             ValueError: If two methods share a name.
@@ -150,6 +152,7 @@ class ApiServer:
         self._lan_host = lan_host
         self._lan_port = lan_port
         self._auth_timeout_s = auth_timeout_s
+        self._estop_port = estop_port
         self._workers = workers
         self._methods: dict[str, Method[Any, Any]] = {}
         for method in methods:
@@ -162,6 +165,7 @@ class ApiServer:
             catalog.ESTOP_STATUS.name: (catalog.ESTOP_STATUS, self._estop_status),
             catalog.ESTOP_RESET.name: (catalog.ESTOP_RESET, self._estop_reset),
             catalog.REQUEST_CANCEL.name: (catalog.REQUEST_CANCEL, self._cancel),
+            catalog.SERVER_INFO.name: (catalog.SERVER_INFO, self._server_info),
             catalog.LAN_ENABLE.name: (catalog.LAN_ENABLE, self._lan_enable),
             catalog.LAN_DISABLE.name: (catalog.LAN_DISABLE, self._lan_disable),
             catalog.LAN_STATUS.name: (catalog.LAN_STATUS, self._lan_status),
@@ -441,6 +445,9 @@ class ApiServer:
             raise RpcError(FAILED, msg)
         token.cancel(f"cancelled by the {connection.who}")
         return Empty()
+
+    def _server_info(self, _: _Connection, __: Empty) -> catalog.ServerInfo:
+        return catalog.ServerInfo(estop_port=self._estop_port)
 
     async def _lan_enable(self, _: _Connection, __: Empty) -> catalog.LanStatus:
         self._pairing.enable_lan()

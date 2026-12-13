@@ -240,6 +240,16 @@ async def _closed(client: Client) -> bool:
 # ---------------------------------------------------------------------------------- login
 
 
+def test_the_laptop_learns_the_direct_estop_port() -> None:
+    """The UI presses on the safety process's own port too (ADR-0018, 2026-12-13)."""
+
+    async def scenario() -> None:
+        async with running(estop_port=4711) as rig, laptop(rig) as client:
+            assert (await client.call("server.info"))["result"] == {"estop_port": 4711}
+
+    run(scenario)
+
+
 def test_the_server_listens_on_loopback_only_by_default() -> None:
     async def scenario() -> None:
         async with running() as rig:
@@ -397,8 +407,9 @@ def test_estop_reaches_the_guard_within_the_budget() -> None:
 @pytest.mark.xfail(
     strict=False,
     reason=(
-        "ADR-0018 risk: press -> trip() shares the GIL with the workers; measured 14-96 ms with "
-        "three pure-Python workers (2026-12-13). Direct path to the safety process: open question."
+        "Through the API, press -> trip() shares the GIL with the workers: 14-96 ms with three "
+        "pure-Python workers (2026-12-13). The laptop UI therefore also presses on the safety "
+        "process's direct port, which meets the budget (test_safety_process.py)."
     ),
 )
 def test_estop_reaches_the_guard_within_the_budget_while_workers_hog_the_gil() -> None:
