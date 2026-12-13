@@ -22,6 +22,7 @@ from typing import Final
 
 from clarivo.application.errors import EditorError
 from clarivo.domain.room import Project
+from clarivo.ports.errors import ProjectNotFoundError
 from clarivo.ports.repository import ProjectRepository
 
 # Decision P3 (proposed 2026-12-13): 200 steps; a project is a few hundred kB, so at most a few
@@ -57,6 +58,7 @@ class ProjectEditor:
         self._undo: deque[_Step] = deque(maxlen=history_limit)
         self._redo: list[_Step] = []
         self._lock = threading.Lock()
+        self._saved = False
 
     @property
     def project(self) -> Project:
@@ -155,8 +157,17 @@ class ProjectEditor:
             return self._project
 
     def _save(self, project: Project) -> None:
-        stored = self._repository.load(self._project.id)
+        try:
+            stored: Project | None = self._repository.load(self._project.id)
+        except ProjectNotFoundError:
+            # A new project is stored by its first edit; one stored by this editor and now
+            # gone was deleted elsewhere, and is not silently brought back.
+            if self._saved:
+                msg = "the project was deleted outside this editor"
+                raise EditorError(msg) from None
+            stored = self._project
         if stored != self._project:
             msg = "the project was changed outside this editor; reload it before editing"
             raise EditorError(msg)
         self._repository.save(project)
+        self._saved = True

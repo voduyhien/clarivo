@@ -149,3 +149,22 @@ class TestOtherWriters:
         assert not editor.can_undo
         editor.apply("C", _rename("C"))
         assert repository.load(editor.project.id).name == "C"
+
+
+class TestNewProject:
+    """Review R1: a project never saved is stored by its first edit."""
+
+    def test_the_first_edit_stores_a_new_project(self) -> None:
+        repository = InMemoryProjectRepository()
+        editor = ProjectEditor(repository, _project())
+        editor.apply("B", _rename("B"))
+        assert repository.load(editor.project.id).name == "B"
+
+    def test_a_project_deleted_elsewhere_is_not_brought_back(self) -> None:
+        repository = InMemoryProjectRepository()
+        editor = ProjectEditor(repository, _project())
+        editor.apply("B", _rename("B"))
+        fresh = InMemoryProjectRepository()
+        editor._repository = fresh  # stands in for a deletion
+        with pytest.raises(EditorError, match="deleted"):
+            editor.apply("C", _rename("C"))

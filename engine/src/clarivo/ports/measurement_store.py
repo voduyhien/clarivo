@@ -117,6 +117,8 @@ class Fingerprint:
     """
 
     parts: tuple[FingerprintPart, ...]
+    # The default only lets rows stored before this field existed read as version 1; it must
+    # never follow FINGERPRINT_VERSION, which ``fingerprint()`` always passes.
     version: int = 1
 
     def __post_init__(self) -> None:
