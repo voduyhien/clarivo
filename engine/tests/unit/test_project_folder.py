@@ -536,3 +536,35 @@ class TestJsonFormatCheck:
             ProjectFolder.open(path)
         with pytest.raises(ProjectStorageError, match="JSON format"):
             ProjectFolder.peek(path)
+
+
+class TestDamagedFile:
+    def test_a_file_that_is_not_a_database_is_closed_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows cannot delete a file left open, so an import could not clean up (CI #44)."""
+        path = tmp_path / "x.clarivo"
+        path.mkdir()
+        (path / PROJECT_FILE).write_bytes(b"not a database" * 100)
+        opened: list[sqlite3.Connection] = []
+        connect = sqlite3.connect
+
+        def recording_connect(database: Path, **kwargs: float | bool | None) -> sqlite3.Connection:
+            connection = connect(
+                database,
+                isolation_level=None,
+                check_same_thread=False,
+                timeout=float(kwargs.get("timeout") or 5.0),
+            )
+            opened.append(connection)
+            return connection
+
+        monkeypatch.setattr(sqlite3, "connect", recording_connect)
+
+        with pytest.raises(ProjectStorageError, match="not a database"):
+            ProjectFolder.open(path)
+
+        assert opened
+        for connection in opened:
+            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                connection.execute("SELECT 1")

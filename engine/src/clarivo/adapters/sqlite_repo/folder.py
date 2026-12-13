@@ -501,12 +501,17 @@ def _connect(database: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(
         database, isolation_level=None, check_same_thread=False, timeout=_BUSY_TIMEOUT_S
     )
-    connection.execute("PRAGMA journal_mode = DELETE")
-    connection.execute("PRAGMA synchronous = FULL")
-    for pragma in full_sync_pragmas():
-        connection.execute(pragma)
-    # A project file may come from an archive: never run SQL functions its schema asks for.
-    connection.execute("PRAGMA trusted_schema = OFF")
+    try:
+        connection.execute("PRAGMA journal_mode = DELETE")
+        connection.execute("PRAGMA synchronous = FULL")
+        for pragma in full_sync_pragmas():
+            connection.execute(pragma)
+        # A project file may come from an archive: never run SQL functions its schema asks for.
+        connection.execute("PRAGMA trusted_schema = OFF")
+    except BaseException:
+        # Windows cannot delete or move a file left open (an import could not clean up).
+        connection.close()
+        raise
     return connection
 
 
