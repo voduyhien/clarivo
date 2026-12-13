@@ -503,7 +503,8 @@ class SafetyProcess:
                 # Its mutes are on their way: the guard's signal must not ask for a second round.
                 # The UI also presses through the API, and that trip may reach the guard first:
                 # its T then gets a second, harmless round of mutes and a second report (review
-                # S2). The pipe still cannot fill: one T per trip, and trips need a reset between.
+                # S2). The pipe still cannot fill: a T is written only while none is outstanding
+                # (``signal``), so at most about two are in flight with the direct line.
                 self._trip_outstanding.set()
                 guard.trip(DIRECT_REASON)
             elif kind == _SESSION:

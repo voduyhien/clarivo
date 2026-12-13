@@ -46,6 +46,7 @@ from clarivo.api.rpc import (
     INVALID_REQUEST,
     METHOD_NOT_FOUND,
     NOT_AUTHENTICATED,
+    UNAVAILABLE,
     Request,
     RequestId,
     RpcError,
@@ -87,6 +88,12 @@ MAX_LAN_QUEUE: Final = 4
 MAX_LOCAL_CONNECTIONS: Final = 8
 MAX_LAN_CONNECTIONS: Final = MAX_REMOTE_DEVICES + 2  # room for a reconnect overlapping the old one
 MAX_PENDING_PER_CONNECTION: Final = 16
+# Connections still logging in have their own, smaller cap, so they can never fill the places
+# of logged-in devices (and their E-STOP) (re-review item 2).
+MAX_LOCAL_LOGINS: Final = 4
+MAX_LAN_LOGINS: Final = 2
+# Answers a client has not read yet; past this it is not reading and is dropped (item 1).
+MAX_UNSENT_PER_CONNECTION: Final = 256
 # Waiting for a closing handshake from a client gone off Wi-Fi (websockets' default is 10 s).
 CLOSE_TIMEOUT_S: Final = 1.0
 # A trip reason is shown and logged; a longer one is cut.
@@ -109,6 +116,7 @@ class _Connection:
     device_id: str | None = None
     device_name: str = ""
     pending: dict[str, CancelToken] = field(default_factory=dict)
+    unsent: int = 0
 
     @property
     def who(self) -> str:
@@ -191,6 +199,7 @@ class ApiServer:
         self._connections: set[_Connection] = set()
         self._tasks: set[asyncio.Task[object]] = set()
         self._job_numbers = itertools.count(1)
+        self._lan_lock = asyncio.Lock()
         self._unsubscribe: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------------ lifecycle
@@ -285,8 +294,9 @@ class ApiServer:
 
     async def _serve(self, ws: ServerConnection, *, on_lan: bool) -> None:
         connection = _Connection(ws, on_lan)
-        cap = MAX_LAN_CONNECTIONS if on_lan else MAX_LOCAL_CONNECTIONS
-        if sum(1 for c in self._connections if c.on_lan == on_lan) >= cap:
+        cap = MAX_LAN_LOGINS if on_lan else MAX_LOCAL_LOGINS
+        logging_in = (c for c in self._connections if c.on_lan == on_lan and c.kind is None)
+        if sum(1 for _ in logging_in) >= cap:
             await ws.close(_TRY_AGAIN_LATER, "too many connections")
             return
         self._connections.add(connection)
@@ -329,6 +339,10 @@ class ApiServer:
     def _authenticate(self, connection: _Connection, request: Request) -> object:
         """Log the connection in, or raise ``NOT_AUTHENTICATED`` with a message free of secrets."""
         name = request.method
+        cap = MAX_LAN_CONNECTIONS if connection.on_lan else MAX_LOCAL_CONNECTIONS
+        logged_in = (c for c in self._connections if c.on_lan == connection.on_lan and c.kind)
+        if sum(1 for _ in logged_in) >= cap:
+            raise RpcError(UNAVAILABLE, "too many connections; close another one first")
         if connection.on_lan and name == catalog.AUTH_PAIR.name:
             pair = _params(catalog.AUTH_PAIR, request)
             device, token = _paired(lambda: self._pairing.pair(pair.pin, pair.device_name))
@@ -370,9 +384,11 @@ class ApiServer:
             request = parse_request(message)
         except RpcError as error:
             if _names_estop(message):
-                # Fail safe: a press with a broken envelope still stops (review B4).
+                # Fail safe: a press with a broken envelope still stops (review B4). It is
+                # answered (with the id if readable, else null) unless it was a notification.
                 state = self._trip(connection, None)
-                self._reply(connection, _result(error.request_id or 0, state))
+                if _has_id(message):
+                    self._reply(connection, result_message(error.request_id, to_json(state)))
                 return
             self._reply(connection, error_message(error.request_id, error.code, error.message))
             return
@@ -389,13 +405,18 @@ class ApiServer:
         self._spawn(self._handle(connection, request))
 
     def _reset_now(self, connection: _Connection, request: Request) -> None:
-        if connection.kind is not ClientKind.LOCAL:
-            text = _error(request.request_id, FORBIDDEN, "estop.reset is for the laptop only")
-        else:
-            try:
-                text = _result_or_none(request.request_id, self._estop_reset(connection, Empty()))
-            except ApplicationError as error:
-                text = _error(request.request_id, FAILED, str(error))
+        try:
+            if connection.kind is not ClientKind.LOCAL:
+                raise RpcError(FORBIDDEN, "estop.reset is for the laptop only")
+            params = _params(catalog.ESTOP_RESET, request)
+            text = _result_or_none(request.request_id, self._estop_reset(connection, params))
+        except RpcError as error:
+            text = _error(request.request_id, error.code, error.message)
+        except (ApplicationError, PortError, DomainError) as error:
+            text = _error(request.request_id, FAILED, str(error))
+        except Exception:  # reason: a failing reset must not close the connection
+            _LOGGER.exception("estop.reset failed")
+            text = _error(request.request_id, INTERNAL_ERROR, "internal error; see the engine log")
         if text is not None:
             self._reply(connection, text)
 
@@ -516,6 +537,10 @@ class ApiServer:
         return catalog.ServerInfo(estop_port=self._estop_port)
 
     async def _lan_enable(self, _: _Connection, __: Empty) -> catalog.LanStatus:
+        async with self._lan_lock:  # LAN calls run as tasks; never two at once (re-review N1)
+            return await self._lan_enable_locked()
+
+    async def _lan_enable_locked(self) -> catalog.LanStatus:
         self._pairing.enable_lan()
         if self._lan is None:
             try:
@@ -528,22 +553,28 @@ class ApiServer:
         return self._lan_state()
 
     async def _lan_disable(self, _: _Connection, __: Empty) -> catalog.LanStatus:
-        self._pairing.disable_lan()
-        if self._lan is not None:
-            server, self._lan = self._lan, None
-            server.close()  # stops listening and closes every connection it accepted
-            self._spawn(server.wait_closed())
-        return self._lan_state()
+        async with self._lan_lock:
+            self._pairing.disable_lan()
+            if self._lan is not None:
+                server, self._lan = self._lan, None
+                server.close()  # stops listening and closes the connections it accepted
+                self._spawn(server.wait_closed())
+            # Every LAN connection, whatever listener took it: none may outlive LAN mode.
+            for connection in list(self._connections):
+                if connection.on_lan:
+                    self._spawn(connection.ws.close(_POLICY_VIOLATION, "LAN mode is off"))
+            return self._lan_state()
 
     def _lan_status(self, _: _Connection, __: Empty) -> catalog.LanStatus:
         return self._lan_state()
 
     async def _lan_revoke(self, _: _Connection, params: catalog.RevokeRequest) -> catalog.LanStatus:
-        _paired(lambda: self._pairing.revoke(params.device_id), code=FAILED)
-        for connection in list(self._connections):
-            if connection.device_id == params.device_id:
-                self._spawn(connection.ws.close(_POLICY_VIOLATION, "unpaired"))
-        return self._lan_state()
+        async with self._lan_lock:
+            _paired(lambda: self._pairing.revoke(params.device_id), code=FAILED)
+            for connection in list(self._connections):
+                if connection.device_id == params.device_id:
+                    self._spawn(connection.ws.close(_POLICY_VIOLATION, "unpaired"))
+            return self._lan_state()
 
     def _lan_state(self) -> catalog.LanStatus:
         devices = tuple(
@@ -562,8 +593,18 @@ class ApiServer:
         with contextlib.suppress(ConnectionClosed):
             await connection.ws.send(text)
 
+    async def _send_counted(self, connection: _Connection, text: str) -> None:
+        try:
+            await self._send(connection, text)
+        finally:
+            connection.unsent -= 1
+
     def _send_soon(self, connection: _Connection, text: str) -> None:
-        self._spawn(self._send(connection, text))
+        if connection.unsent >= MAX_UNSENT_PER_CONNECTION:
+            self._spawn(connection.ws.close(_POLICY_VIOLATION, "not reading its answers"))
+            return
+        connection.unsent += 1
+        self._spawn(self._send_counted(connection, text))
 
     def _reply(self, connection: _Connection, text: str) -> None:
         """Answer without waiting for the client to read (a slow one must not stall reading)."""
@@ -614,6 +655,15 @@ def _object(data: object) -> JsonObject:
 def _kind(connection: _Connection) -> ClientKind:
     assert connection.kind is not None
     return connection.kind
+
+
+def _has_id(text: str) -> bool:
+    """True if ``text`` is a JSON object with an ``id`` key (a call, not a notification)."""
+    try:
+        message = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(message, dict) and "id" in message
 
 
 def _names_estop(text: str) -> bool:

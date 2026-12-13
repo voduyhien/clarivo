@@ -37,10 +37,12 @@ from clarivo.api.rpc import (
     METHOD_NOT_FOUND,
     NOT_AUTHENTICATED,
     PARSE_ERROR,
+    UNAVAILABLE,
 )
 from clarivo.api.server import (
     LOCAL_HOST,
     MAX_LOCAL_CONNECTIONS,
+    MAX_LOCAL_LOGINS,
     MAX_PENDING_PER_CONNECTION,
     ApiServer,
 )
@@ -834,9 +836,71 @@ def test_too_many_connections_are_turned_away() -> None:
             for _ in range(MAX_LOCAL_CONNECTIONS):
                 await stack.enter_async_context(laptop(rig))
             async with connect(rig.local_url()) as ws:
-                with pytest.raises(ConnectionClosed) as closed:
+                answer = await Client(ws).call("auth.local", {"token": LOCAL_TOKEN})
+                assert _code(answer) == UNAVAILABLE
+
+    run(scenario)
+
+
+def test_connections_still_logging_in_cannot_crowd_out_a_device() -> None:
+    """Re-review item 2: silent connections have their own, small cap."""
+
+    async def scenario() -> None:
+        async with running() as rig, contextlib.AsyncExitStack() as stack:
+            for _ in range(MAX_LOCAL_LOGINS):
+                await stack.enter_async_context(connect(rig.local_url()))
+            await asyncio.sleep(0.1)
+            async with connect(rig.local_url()) as ws:
+                with pytest.raises(ConnectionClosed):
                     await asyncio.wait_for(ws.recv(), WAIT_S)
-                assert closed.value.rcvd is not None
-                assert closed.value.rcvd.code == 1013
+            await stack.aclose()
+            await asyncio.sleep(0.1)
+            async with laptop(rig) as client:
+                assert "result" in await client.call("estop.status")
+
+    run(scenario)
+
+
+def test_lan_off_right_after_on_leaves_no_listener() -> None:
+    """Re-review N1: LAN calls never interleave."""
+
+    async def scenario() -> None:
+        async with running() as rig, laptop(rig) as host:
+            first = await host.send("lan.enable")
+            second = await host.send("lan.disable")
+            await host.response(first)
+            status = (await host.response(second))["result"]
+            assert status["enabled"] is False
+            assert rig.server.lan_port is None
+
+    run(scenario)
+
+
+def test_a_double_enable_then_disable_drops_every_ipad() -> None:
+    """Re-review N1: CLAUDE.md §6, LAN off drops every iPad."""
+
+    async def scenario() -> None:
+        async with running() as rig, laptop(rig) as host:
+            first = await host.send("lan.enable")
+            second = await host.send("lan.enable")
+            pin = (await host.response(first))["result"]["pin"]
+            assert (await host.response(second))["result"]["port"] == rig.server.lan_port
+            async with ipad(rig, pin) as tablet:
+                await host.call("lan.disable")
+                assert await _closed(tablet)
+
+    run(scenario)
+
+
+def test_a_broken_trip_notification_gets_no_answer() -> None:
+    """Re-review item 3: it trips, and nothing is sent that could match a request id."""
+
+    async def scenario() -> None:
+        async with running() as rig, laptop(rig) as client:
+            await client.ws.send(json.dumps({"method": "estop.trip", "params": ["x"]}))
+            while not rig.guard.is_tripped():
+                await asyncio.sleep(0.001)
+            answer = await client.call("estop.status")
+            assert answer["result"]["tripped"] is True  # the first answer is this one
 
     run(scenario)

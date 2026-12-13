@@ -182,6 +182,10 @@ def test_no_tesira_no_safety_system() -> None:
         start_safety_system(SafetyProcessConfig(host, port))
 
 
+# A loaded CI runner times out an odd mute now and then (CI of #44: one in 400).
+MAX_RETRIED_COMMANDS = 20
+
+
 def _hold_the_gil(done: threading.Event) -> None:
     while not done.is_set():
         sum(range(10_000))
@@ -212,7 +216,9 @@ def test_both_mutes_leave_within_100_ms_while_the_engine_is_busy() -> None:
                 system.guard.reset()
             # A mute that times out on a loaded runner is sent again (decision P2), so a few
             # more commands than two per trip are fine (CI of #44, 2026-12-13).
-            assert len(server.received()) >= 2 * len(delays_s)
+            # Bounded too, so a runaway re-mute loop still fails (re-review item 6).
+            sent = len(server.received())
+            assert 2 * len(delays_s) <= sent <= 2 * len(delays_s) + MAX_RETRIED_COMMANDS
         finally:
             done.set()
             busy.join()

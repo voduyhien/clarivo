@@ -96,7 +96,7 @@ def parse_request(text: str) -> Request:
         raise
 
 
-def result_message(request_id: RequestId, result: JsonValue) -> str:
+def result_message(request_id: RequestId | None, result: JsonValue) -> str:
     """The response to a call that succeeded.
 
     Raises:
