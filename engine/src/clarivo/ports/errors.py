@@ -27,3 +27,15 @@ class ProjectNotFoundError(PortError, KeyError):
 
 class MeasurementNotFoundError(PortError, KeyError):
     """No stored measurement has the requested id."""
+
+
+class ProjectStorageError(PortError):
+    """A project file or folder cannot be read or written (ADR-0008)."""
+
+
+class ProjectFormatTooNewError(ProjectStorageError):
+    """The project was saved by a newer Clarivo; it is opened by nobody, never overwritten."""
+
+
+class UnsafeArchiveError(ProjectStorageError):
+    """A project archive holds a path outside its folder, a link, or too much data."""

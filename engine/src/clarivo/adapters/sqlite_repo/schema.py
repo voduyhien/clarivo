@@ -1,0 +1,139 @@
+"""Tables of ``project.sqlite`` and the migrations between their versions (ADR-0008).
+
+Version 1 holds the project and its rooms as JSON documents made by
+``clarivo.application.serialization`` (format ``FORMAT_VERSION``), and one row per measurement
+whose IR lives in ``ir/<id>.wav``.
+
+A migration takes a file from version n to n + 1 inside one transaction, after a backup copy of
+the file was made. Old files are never broken: a new version only ever adds a migration.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from typing import Final
+
+from clarivo.ports.errors import ProjectFormatTooNewError, ProjectStorageError
+
+Migration = Callable[[sqlite3.Connection], object]
+
+# Version of the file layout this Clarivo writes.
+SCHEMA_VERSION: Final = 1
+VERSION_KEY: Final = "schema_version"
+
+_CREATE_V1: Final = (
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE project (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
+    "CREATE TABLE rooms (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL)",
+    # sort_key: measured_at in UTC microseconds, so that records list oldest first whatever
+    # time zone they were taken in; the original time and zone are kept in ``data``.
+    """CREATE TABLE measurements (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        sort_key INTEGER NOT NULL,
+        data TEXT NOT NULL
+    )""",
+    "CREATE INDEX measurements_by_room ON measurements (room_id, sort_key)",
+)
+
+# MIGRATIONS[i] takes a file from version i + 1 to i + 2. Append only; never edit one.
+MIGRATIONS: Final[tuple[Migration, ...]] = ()
+
+
+@contextmanager
+def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """One explicit transaction, DDL included, on a connection opened in autocommit mode.
+
+    Python's implicit transactions leave CREATE and ALTER outside any transaction; SQLite itself
+    makes DDL transactional, so a failed migration or save is rolled back whole.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield connection
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    connection.execute("COMMIT")
+
+
+def create(connection: sqlite3.Connection) -> None:
+    """Create the tables of a new file, at ``SCHEMA_VERSION``."""
+    with transaction(connection):
+        for statement in _CREATE_V1:
+            connection.execute(statement)
+        connection.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)", (VERSION_KEY, str(SCHEMA_VERSION))
+        )
+    migrate(connection, migrations=MIGRATIONS, target=SCHEMA_VERSION)
+
+
+def read_version(connection: sqlite3.Connection) -> int:
+    """The version of an open file.
+
+    Raises:
+        ProjectStorageError: If the file has no readable version.
+    """
+    try:
+        row = connection.execute("SELECT value FROM meta WHERE key = ?", (VERSION_KEY,)).fetchone()
+    except sqlite3.DatabaseError as error:
+        msg = f"not a Clarivo project file: {error}"
+        raise ProjectStorageError(msg) from error
+    if row is None or not str(row[0]).isdigit():
+        msg = "the project file has no schema version"
+        raise ProjectStorageError(msg)
+    return int(row[0])
+
+
+def check_openable(version: int, target: int = SCHEMA_VERSION) -> None:
+    """Refuse a file written by a newer Clarivo.
+
+    Raises:
+        ProjectFormatTooNewError: If ``version`` is above ``target``.
+    """
+    if version > target:
+        msg = (
+            f"the project was saved by a newer Clarivo (file version {version}, "
+            f"this one reads up to {target}); update Clarivo to open it"
+        )
+        raise ProjectFormatTooNewError(msg)
+
+
+def migrate(
+    connection: sqlite3.Connection,
+    *,
+    migrations: Sequence[Migration],
+    target: int,
+) -> int:
+    """Run the migrations from the file's version up to ``target``, each in one transaction.
+
+    Returns:
+        The number of migrations run.
+
+    Raises:
+        ProjectFormatTooNewError: If the file is newer than ``target``.
+        ProjectStorageError: If a migration is missing or fails; the file stays at the last
+            version that completed.
+    """
+    version = read_version(connection)
+    check_openable(version, target)
+    if len(migrations) < target - 1:
+        msg = f"no migration path to version {target}: only {len(migrations)} migrations"
+        raise ProjectStorageError(msg)
+    done = 0
+    while version < target:
+        step = migrations[version - 1]
+        try:
+            with transaction(connection):
+                step(connection)
+                connection.execute(
+                    "UPDATE meta SET value = ? WHERE key = ?", (str(version + 1), VERSION_KEY)
+                )
+        except sqlite3.Error as error:
+            msg = f"migrating the project from version {version} failed: {error}"
+            raise ProjectStorageError(msg) from error
+        version += 1
+        done += 1
+    return done

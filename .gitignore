@@ -33,6 +33,9 @@ Thumbs.db
 # Customer data and local measurement projects — never commit
 *.clarivo/
 *.clarivo.zip
+# ...except the synthetic project files of the format tests, made by a committed script
+# with fixed ids (CLAUDE.md §5); they are no customer's data.
+!engine/tests/data/project_files/v*/classroom.clarivo/
 measurements/
 bench-data/
 
