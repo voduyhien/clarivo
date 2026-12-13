@@ -366,11 +366,12 @@ class TestReadOnlyListing:
         project = _project()
         library.save(project)
         library.close()
-        monkeypatch.setattr(schema, "SCHEMA_VERSION", schema.SCHEMA_VERSION + 1)
+        newer = schema.SCHEMA_VERSION + 1
+        monkeypatch.setattr(schema, "SCHEMA_VERSION", newer)
         monkeypatch.setattr(
             schema,
             "JSON_FORMAT_OF_VERSION",
-            {**schema.JSON_FORMAT_OF_VERSION, schema.SCHEMA_VERSION + 1: 1},
+            {**schema.JSON_FORMAT_OF_VERSION, newer: 1},
         )
         monkeypatch.setattr(schema, "MIGRATIONS", (*schema.MIGRATIONS, lambda c: None))
         assert library.list_projects() == (project,)

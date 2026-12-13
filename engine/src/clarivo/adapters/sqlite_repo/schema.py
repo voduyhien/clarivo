@@ -21,12 +21,12 @@ from clarivo.ports.errors import ProjectFormatTooNewError, ProjectStorageError
 Migration = Callable[[sqlite3.Connection], object]
 
 # Version of the file layout this Clarivo writes.
-SCHEMA_VERSION: Final = 1
+SCHEMA_VERSION: Final = 2
 VERSION_KEY: Final = "schema_version"
 JSON_FORMAT_KEY: Final = "json_format"
 # The JSON format (application.serialization.FORMAT_VERSION) each file version holds. A new
 # JSON format therefore always comes with a new file version and a migration of the documents.
-JSON_FORMAT_OF_VERSION: Final[dict[int, int]] = {1: 1}
+JSON_FORMAT_OF_VERSION: Final[dict[int, int]] = {1: 1, 2: 1}
 
 _CREATE_V1: Final = (
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -44,8 +44,28 @@ _CREATE_V1: Final = (
     "CREATE INDEX measurements_by_room ON measurements (room_id, sort_key)",
 )
 
+
+def _v1_to_v2(connection: sqlite3.Connection) -> None:
+    """Version 2 (task 3.2): measurement sessions and each room's place in the wizard.
+
+    Measurement rows gain a session id and a fingerprint inside their JSON; both default to
+    None, so version-1 rows need no change.
+    """
+    connection.execute(
+        """CREATE TABLE sessions (
+            id TEXT PRIMARY KEY,
+            room_id TEXT NOT NULL,
+            sort_key INTEGER NOT NULL,
+            data TEXT NOT NULL
+        )"""
+    )
+    connection.execute("CREATE INDEX sessions_by_room ON sessions (room_id, sort_key)")
+    connection.execute("CREATE TABLE workflow (room_id TEXT PRIMARY KEY, data TEXT NOT NULL)")
+
+
 # MIGRATIONS[i] takes a file from version i + 1 to i + 2. Append only; never edit one.
-MIGRATIONS: Final[tuple[Migration, ...]] = ()
+# A new file is created at version 1 and migrated, so every migration runs on every new file.
+MIGRATIONS: Final[tuple[Migration, ...]] = (_v1_to_v2,)
 
 
 @contextmanager
@@ -69,13 +89,13 @@ def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 
 
 def create(connection: sqlite3.Connection) -> None:
-    """Create the tables of a new file, at ``SCHEMA_VERSION``."""
+    """Create a new file: the version-1 tables, then every migration up to ``SCHEMA_VERSION``."""
     with transaction(connection):
         for statement in _CREATE_V1:
             connection.execute(statement)
         connection.executemany(
             "INSERT INTO meta (key, value) VALUES (?, ?)",
-            [(VERSION_KEY, str(SCHEMA_VERSION)), (JSON_FORMAT_KEY, str(FORMAT_VERSION))],
+            [(VERSION_KEY, "1"), (JSON_FORMAT_KEY, str(FORMAT_VERSION))],
         )
     migrate(connection, migrations=MIGRATIONS, target=SCHEMA_VERSION)
 

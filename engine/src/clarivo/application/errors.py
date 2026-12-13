@@ -47,3 +47,11 @@ class MeasurementQualityError(ApplicationError):
 
 class SerializationError(ApplicationError, ValueError):
     """A value cannot be written as JSON, or JSON cannot be read back as a value."""
+
+
+class EditorError(ApplicationError):
+    """Nothing to undo or redo, or an edit produced no valid project."""
+
+
+class WorkflowError(ApplicationError):
+    """A wizard step that is locked was asked for."""

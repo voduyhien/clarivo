@@ -366,19 +366,26 @@ class TestMigrations:
     ) -> None:
         path = folder.path
         folder.close()
-        monkeypatch.setattr(schema, "SCHEMA_VERSION", 2)
-        monkeypatch.setattr(schema, "JSON_FORMAT_OF_VERSION", {1: 1, 2: 1})
-        monkeypatch.setattr(schema, "MIGRATIONS", (lambda c: c.execute("CREATE TABLE v2 (x)"),))
+        current = schema.SCHEMA_VERSION
+        monkeypatch.setattr(schema, "SCHEMA_VERSION", current + 1)
+        monkeypatch.setattr(
+            schema,
+            "JSON_FORMAT_OF_VERSION",
+            {**schema.JSON_FORMAT_OF_VERSION, current + 1: schema.JSON_FORMAT_OF_VERSION[current]},
+        )
+        monkeypatch.setattr(
+            schema, "MIGRATIONS", (*schema.MIGRATIONS, lambda c: c.execute("CREATE TABLE nxt (x)"))
+        )
         again = ProjectFolder.open(path)
         try:
             assert again.load_project() == project
         finally:
             again.close()
-        backup = sqlite3.connect(path / "project.v1.backup.sqlite")
-        assert schema.read_version(backup) == 1
+        backup = sqlite3.connect(path / f"project.v{current}.backup.sqlite")
+        assert schema.read_version(backup) == current
         backup.close()
         migrated = sqlite3.connect(path / PROJECT_FILE)
-        assert schema.read_version(migrated) == 2
+        assert schema.read_version(migrated) == current + 1
         migrated.close()
 
 

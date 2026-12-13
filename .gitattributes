@@ -1,3 +1,4 @@
 # Committed project files are checked byte for byte (SHA256SUMS): never convert line endings.
 engine/tests/data/project_files/** -text
 engine/tests/data/serialization/** -text
+engine/tests/data/staleness/** -text

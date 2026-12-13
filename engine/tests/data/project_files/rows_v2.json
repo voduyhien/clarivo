@@ -1,0 +1,303 @@
+{
+ "measurements": [
+  {
+   "data": {
+    "calibration_id": "m23-2026-12",
+    "fingerprint": null,
+    "fs_hz": 48000.0,
+    "meas_in_gain_db": 24.0,
+    "measured_at": "2026-12-13T18:00:00+07:00",
+    "pnr_db": [
+     "inf",
+     "61.25"
+    ],
+    "receivers": [
+     {
+      "lobe_id": "00000000-0000-0000-0000-000000000004",
+      "type": "LobeReceiver"
+     },
+     {
+      "point_id": "00000000-0000-0000-0000-000000000006",
+      "type": "MicAtPoint"
+     }
+    ],
+    "repeat_index": 0,
+    "session_id": null,
+    "source": {
+     "tesira_output": 3,
+     "type": "OutputSource"
+    },
+    "stimulus_level_dbfs": -18.5,
+    "talker_reference_id": null,
+    "time_zero_sample": 1
+   },
+   "kind": "line_check"
+  },
+  {
+   "data": {
+    "calibration_id": "m23-2026-12",
+    "fingerprint": {
+     "parts": [
+      {
+       "digest": "c4a4",
+       "key": "room"
+      },
+      {
+       "digest": "absent",
+       "key": "x:1"
+      }
+     ],
+     "version": 1
+    },
+    "fs_hz": 48000.0,
+    "meas_in_gain_db": 24.0,
+    "measured_at": "2026-12-13T18:01:00+07:00",
+    "pnr_db": [
+     "-inf",
+     "-inf"
+    ],
+    "receivers": [
+     {
+      "lobe_id": "00000000-0000-0000-0000-000000000004",
+      "type": "LobeReceiver"
+     },
+     {
+      "seat_id": "00000000-0000-0000-0000-000000000005",
+      "type": "MicAtSeat"
+     }
+    ],
+    "repeat_index": 1,
+    "session_id": "00000000-0000-0000-0000-000000000008",
+    "source": null,
+    "stimulus_level_dbfs": null,
+    "talker_reference_id": null,
+    "time_zero_sample": 1
+   },
+   "kind": "noise"
+  },
+  {
+   "data": {
+    "calibration_id": null,
+    "fingerprint": null,
+    "fs_hz": 48000.0,
+    "meas_in_gain_db": null,
+    "measured_at": "2026-12-13T18:02:00+07:00",
+    "pnr_db": [
+     "inf"
+    ],
+    "receivers": [
+     {
+      "lobe_id": "00000000-0000-0000-0000-000000000004",
+      "type": "LobeReceiver"
+     }
+    ],
+    "repeat_index": 0,
+    "session_id": null,
+    "source": {
+     "type": "ZoneSource",
+     "zone_id": "00000000-0000-0000-0000-000000000002"
+    },
+    "stimulus_level_dbfs": -18.5,
+    "talker_reference_id": null,
+    "time_zero_sample": 1
+   },
+   "kind": "zone_to_lobe"
+  },
+  {
+   "data": {
+    "calibration_id": "m23-2026-12",
+    "fingerprint": {
+     "parts": [
+      {
+       "digest": "c4a4",
+       "key": "room"
+      },
+      {
+       "digest": "absent",
+       "key": "x:3"
+      }
+     ],
+     "version": 1
+    },
+    "fs_hz": 48000.0,
+    "meas_in_gain_db": 24.0,
+    "measured_at": "2026-12-13T18:03:00+07:00",
+    "pnr_db": [
+     "inf"
+    ],
+    "receivers": [
+     {
+      "seat_id": "00000000-0000-0000-0000-000000000005",
+      "type": "MicAtSeat"
+     }
+    ],
+    "repeat_index": 1,
+    "session_id": "00000000-0000-0000-0000-000000000008",
+    "source": {
+     "type": "ZoneSource",
+     "zone_id": "00000000-0000-0000-0000-000000000002"
+    },
+    "stimulus_level_dbfs": -18.5,
+    "talker_reference_id": null,
+    "time_zero_sample": 1
+   },
+   "kind": "zone_to_seat"
+  },
+  {
+   "data": {
+    "calibration_id": "m23-2026-12",
+    "fingerprint": null,
+    "fs_hz": 48000.0,
+    "meas_in_gain_db": 24.0,
+    "measured_at": "2026-12-13T18:04:00+07:00",
+    "pnr_db": [
+     "inf"
+    ],
+    "receivers": [
+     {
+      "talker_id": "00000000-0000-0000-0000-000000000003",
+      "type": "MicAtTalkerReference"
+     }
+    ],
+    "repeat_index": 0,
+    "session_id": null,
+    "source": {
+     "talker_id": "00000000-0000-0000-0000-000000000003",
+     "type": "TalkerSource"
+    },
+    "stimulus_level_dbfs": -18.5,
+    "talker_reference_id": null,
+    "time_zero_sample": 1
+   },
+   "kind": "talker_reference"
+  },
+  {
+   "data": {
+    "calibration_id": null,
+    "fingerprint": {
+     "parts": [
+      {
+       "digest": "c4a4",
+       "key": "room"
+      },
+      {
+       "digest": "absent",
+       "key": "x:5"
+      }
+     ],
+     "version": 1
+    },
+    "fs_hz": 48000.0,
+    "meas_in_gain_db": null,
+    "measured_at": "2026-12-13T18:05:00+07:00",
+    "pnr_db": [
+     "inf"
+    ],
+    "receivers": [
+     {
+      "lobe_id": "00000000-0000-0000-0000-000000000004",
+      "type": "LobeReceiver"
+     }
+    ],
+    "repeat_index": 1,
+    "session_id": "00000000-0000-0000-0000-000000000008",
+    "source": {
+     "talker_id": "00000000-0000-0000-0000-000000000003",
+     "type": "TalkerSource"
+    },
+    "stimulus_level_dbfs": -18.5,
+    "talker_reference_id": "00000000-0000-0000-0000-000000000007",
+    "time_zero_sample": 1
+   },
+   "kind": "talker_to_lobe"
+  },
+  {
+   "data": {
+    "calibration_id": "m23-2026-12",
+    "fingerprint": null,
+    "fs_hz": 48000.0,
+    "meas_in_gain_db": 24.0,
+    "measured_at": "2026-12-13T18:06:00+07:00",
+    "pnr_db": [
+     "inf"
+    ],
+    "receivers": [
+     {
+      "point_id": "00000000-0000-0000-0000-000000000006",
+      "type": "MicAtPoint"
+     }
+    ],
+    "repeat_index": 0,
+    "session_id": null,
+    "source": {
+     "talker_id": "00000000-0000-0000-0000-000000000003",
+     "type": "TalkerSource"
+    },
+    "stimulus_level_dbfs": -18.5,
+    "talker_reference_id": "00000000-0000-0000-0000-000000000007",
+    "time_zero_sample": 1
+   },
+   "kind": "talker_to_seat"
+  }
+ ],
+ "sessions": [
+  {
+   "conditions": {
+    "doors_open": true,
+    "hvac_on": false,
+    "notes": "mưa",
+    "occupants": 2
+   },
+   "engineer": "Hiển",
+   "started_at": "2026-12-13T18:00:00+07:00"
+  },
+  {
+   "conditions": {
+    "doors_open": null,
+    "hvac_on": null,
+    "notes": "",
+    "occupants": null
+   },
+   "engineer": "",
+   "started_at": "2026-12-14T00:00:00+00:00"
+  }
+ ],
+ "workflow": [
+  {
+   "connection_checked_at": "2026-12-13T18:00:00+00:00",
+   "current_step": "LAYOUT"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "CONNECT"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "LINE_CHECK"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "MEASURE_H"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "MEASURE_S"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "MEASURE_TALKERS"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "DESIGN"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "APPLY_VERIFY"
+  },
+  {
+   "connection_checked_at": null,
+   "current_step": "REPORT"
+  }
+ ]
+}

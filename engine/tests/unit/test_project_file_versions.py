@@ -22,31 +22,57 @@ from clarivo.application.serialization import FORMAT_VERSION
 DATA = Path(__file__).parents[1] / "data" / "project_files"
 
 
-def _maker() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("make_v1", DATA / "make_v1.py")
+VERSIONS = sorted(int(p.name[1:]) for p in DATA.glob("v*") if p.is_dir())
+
+
+def _maker(version: int = 1) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"make_v{version}", DATA / f"make_v{version}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_the_committed_files_are_unchanged() -> None:
-    sums = (DATA / "v1" / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+def test_every_file_version_has_a_committed_folder() -> None:
+    assert list(range(1, schema.SCHEMA_VERSION + 1)) == VERSIONS
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_committed_files_are_unchanged(version: int) -> None:
+    sums = (DATA / f"v{version}" / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     assert sums
     for line in sums:
         digest, name = line.split(maxsplit=1)
-        assert hashlib.sha256((DATA / "v1" / name).read_bytes()).hexdigest() == digest, name
+        path = DATA / f"v{version}" / name
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
 
 
-@pytest.fixture
-def v1_copy(tmp_path: Path) -> Path:
+def _copy(version: int, tmp_path: Path) -> Path:
     # Opening may migrate the file, so work on a copy; the committed folder stays as written.
-    return Path(shutil.copytree(DATA / "v1" / "classroom.clarivo", tmp_path / "c.clarivo"))
+    source = DATA / f"v{version}" / "classroom.clarivo"
+    return Path(shutil.copytree(source, tmp_path / "c.clarivo"))
 
 
-def test_a_version_1_folder_opens_with_everything_in_it(v1_copy: Path) -> None:
+@pytest.mark.parametrize("version", VERSIONS)
+def test_an_old_folder_opens_and_is_migrated(version: int, tmp_path: Path) -> None:
+    folder = ProjectFolder.open(_copy(version, tmp_path))
+    try:
+        assert folder.load_project() == _maker(version).expected_project()
+    finally:
+        folder.close()
+    connection = sqlite3.connect(tmp_path / "c.clarivo" / "project.sqlite")
+    try:
+        assert schema.read_version(connection) == schema.SCHEMA_VERSION
+    finally:
+        connection.close()
+    backups = sorted(p.name for p in (tmp_path / "c.clarivo").glob("*.backup.sqlite"))
+    expected = [] if version == schema.SCHEMA_VERSION else [f"project.v{version}.backup.sqlite"]
+    assert backups == expected
+
+
+def test_a_version_1_folder_opens_with_everything_in_it(tmp_path: Path) -> None:
     maker = _maker()
-    folder = ProjectFolder.open(v1_copy)
+    folder = ProjectFolder.open(_copy(1, tmp_path))
     try:
         assert folder.load_project() == maker.expected_project()
         expected = maker.expected_record()
@@ -83,3 +109,29 @@ def test_a_new_file_records_its_json_format(tmp_path: Path) -> None:
     finally:
         connection.close()
     assert row == (str(FORMAT_VERSION),)
+
+
+def test_a_version_2_folder_opens_with_everything_in_it(tmp_path: Path) -> None:
+    maker = _maker(2)
+    folder = ProjectFolder.open(_copy(2, tmp_path))
+    try:
+        room = maker.expected_project().rooms[0]
+        assert folder.list_sessions(room.id) == (maker.expected_session(),)
+        assert folder.load_workflow(room.id) == maker.expected_workflow()
+        expected = maker.expected_record()
+        got = folder.get(expected.id)
+        assert got.session_id == expected.session_id
+        assert got.fingerprint == expected.fingerprint
+    finally:
+        folder.close()
+
+
+def test_a_version_1_record_has_no_session_or_fingerprint(tmp_path: Path) -> None:
+    folder = ProjectFolder.open(_copy(1, tmp_path))
+    try:
+        got = folder.get(_maker().expected_record().id)
+        assert got.session_id is None
+        assert got.fingerprint is None
+        assert folder.list_sessions(got.room_id) == ()
+    finally:
+        folder.close()

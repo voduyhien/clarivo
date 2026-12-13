@@ -24,12 +24,15 @@ from clarivo.dsp.windowing import LinearIr
 from clarivo.ports.errors import InvalidPortValueError, MeasurementNotFoundError
 from clarivo.ports.measurement_store import (
     CalibrationId,
+    Fingerprint,
+    FingerprintPart,
     LobeReceiver,
     MeasurementId,
     MeasurementKind,
     MeasurementRecord,
     MeasurementStore,
     OutputSource,
+    SessionId,
     TalkerSource,
     ZoneSource,
 )
@@ -127,6 +130,10 @@ def test_every_field_reads_back(store: MeasurementStore) -> None:
         repeat_index=2,
         meas_in_gain_db=12.5,
         calibration_id=CalibrationId("m23-2026-12"),
+        session_id=SessionId(uuid.uuid4()),
+        fingerprint=Fingerprint(
+            (FingerprintPart("output:3", "ab12"), FingerprintPart("room", "cd34"))
+        ),
     )
     store.add(record)
     got = store.get(record.id)
