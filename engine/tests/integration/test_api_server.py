@@ -24,6 +24,7 @@ import pytest
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
+import clarivo.api.server as server_module
 from clarivo.api import catalog
 from clarivo.api.methods import Access, CallContext, Empty, Method, MethodSpec
 from clarivo.api.pairing import MIN_LOCAL_TOKEN_CHARACTERS, Pairing
@@ -183,6 +184,7 @@ class Client:
     def __init__(self, ws: ClientConnection) -> None:
         self.ws = ws
         self.notes: list[dict[str, Any]] = []
+        self._early: dict[Any, dict[str, Any]] = {}  # responses read while waiting for another
         self._next_id = 0
 
     async def send(self, method: str, params: dict[str, Any] | None = None) -> int:
@@ -194,13 +196,14 @@ class Client:
         return self._next_id
 
     async def response(self, request_id: int | None) -> dict[str, Any]:
-        while True:
+        """The response to ``request_id``; responses may come in any order (tasks answer)."""
+        while request_id not in self._early:
             message = json.loads(await asyncio.wait_for(self.ws.recv(), WAIT_S))
             if "method" in message:
                 self.notes.append(message)
                 continue
-            assert message["id"] == request_id
-            return dict(message)
+            self._early[message["id"]] = dict(message)
+        return self._early.pop(request_id)
 
     async def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         return await self.response(await self.send(method, params))
@@ -902,5 +905,33 @@ def test_a_broken_trip_notification_gets_no_answer() -> None:
                 await asyncio.sleep(0.001)
             answer = await client.call("estop.status")
             assert answer["result"]["tripped"] is True  # the first answer is this one
+
+    run(scenario)
+
+
+def test_a_client_that_does_not_read_its_answers_is_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-review item 1: past the cap of answers owed, the connection is closed, once."""
+
+    async def scenario() -> None:
+        async with running() as rig, laptop(rig) as client:
+            monkeypatch.setattr(server_module, "MAX_UNSENT_PER_CONNECTION", 0)
+            for _ in range(3):
+                await client.send("estop.status")
+            with pytest.raises(ConnectionClosed) as closed:
+                await client.response(1)
+            assert closed.value.rcvd is not None
+            assert closed.value.rcvd.code == 1008
+
+    run(scenario)
+
+
+def test_an_unknown_method_name_is_echoed_short() -> None:
+    async def scenario() -> None:
+        async with running() as rig, laptop(rig) as client:
+            answer = await client.call("x" * 10_000)
+            assert _code(answer) == METHOD_NOT_FOUND
+            assert len(answer["error"]["message"]) < 100
 
     run(scenario)

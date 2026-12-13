@@ -104,6 +104,8 @@ _POLICY_VIOLATION: Final = 1008
 _TRY_AGAIN_LATER: Final = 1013
 # Control and format characters, removed from a trip reason before it is logged (review S4).
 _HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf"})
+# How much of an unknown method name an error repeats.
+_MAX_ECHOED_CHARACTERS: Final = 64
 
 type _Builtin = Callable[[_Connection, Any], Any]
 
@@ -117,6 +119,7 @@ class _Connection:
     device_name: str = ""
     pending: dict[str, CancelToken] = field(default_factory=dict)
     unsent: int = 0
+    closing: bool = False
 
     @property
     def who(self) -> str:
@@ -402,7 +405,8 @@ class ApiServer:
             # In order with trips: a reset run later could clear a trip read after it (B2).
             self._reset_now(connection, request)
             return
-        self._spawn(self._handle(connection, request))
+        if self._admit(connection):
+            self._spawn(self._handled(connection, request))
 
     def _reset_now(self, connection: _Connection, request: Request) -> None:
         try:
@@ -419,6 +423,12 @@ class ApiServer:
             text = _error(request.request_id, INTERNAL_ERROR, "internal error; see the engine log")
         if text is not None:
             self._reply(connection, text)
+
+    async def _handled(self, connection: _Connection, request: Request) -> None:
+        try:
+            await self._handle(connection, request)
+        finally:
+            connection.unsent -= 1
 
     async def _handle(self, connection: _Connection, request: Request) -> None:
         """Run one request; every failure is answered, none closes the connection (B1)."""
@@ -445,7 +455,7 @@ class ApiServer:
         if name in {s.name for s in catalog.SERVER_METHODS if s.access is Access.AUTHENTICATION}:
             raise RpcError(INVALID_REQUEST, "this connection is already logged in")
         if spec is None:
-            raise RpcError(METHOD_NOT_FOUND, f"no method {name}")
+            raise RpcError(METHOD_NOT_FOUND, f"no method {name[:_MAX_ECHOED_CHARACTERS]}")
         if spec.access is not Access.REMOTE and connection.kind is not ClientKind.LOCAL:
             raise RpcError(FORBIDDEN, f"{name} is for the laptop only")
         params = _params(spec, request)
@@ -600,11 +610,22 @@ class ApiServer:
             connection.unsent -= 1
 
     def _send_soon(self, connection: _Connection, text: str) -> None:
+        if self._admit(connection):
+            self._spawn(self._send_counted(connection, text))
+
+    def _admit(self, connection: _Connection) -> bool:
+        """Count one more answer owed to the client; past the cap, drop it, once (item 1).
+
+        Requests being handled count too: their answers are owed.
+        """
         if connection.unsent >= MAX_UNSENT_PER_CONNECTION:
-            self._spawn(connection.ws.close(_POLICY_VIOLATION, "not reading its answers"))
-            return
+            if not connection.closing:
+                connection.closing = True
+                _LOGGER.warning("%s does not read its answers; closing", connection.who)
+                self._spawn(connection.ws.close(_POLICY_VIOLATION, "not reading its answers"))
+            return False
         connection.unsent += 1
-        self._spawn(self._send_counted(connection, text))
+        return True
 
     def _reply(self, connection: _Connection, text: str) -> None:
         """Answer without waiting for the client to read (a slow one must not stall reading)."""
