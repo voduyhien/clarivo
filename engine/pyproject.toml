@@ -28,6 +28,8 @@ dev = [
     "ruff>=0.6",
     "import-linter>=2.1",
     "scipy-stubs; python_version >= '3.12'",
+    "jsonschema>=4.23",
+    "types-jsonschema>=4.26.0.20261006",
 ]
 
 [build-system]
