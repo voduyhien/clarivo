@@ -9,13 +9,18 @@ type hints of the frozen domain dataclasses, so a new field needs no extra code:
 - a member of a union of several dataclasses carries a ``"type"`` tag with its class name;
 - a ``UUID`` (and every ``NewType`` of one) is its string; an ``Enum`` is its member name,
   never its value (``VocalEffort`` values are dB levels);
-- floats must be finite (JSON has no infinity or NaN).
+- floats must be finite (JSON has no infinity or NaN); an integer may arrive as ``2.0``
+  (JavaScript has one number type) and is read as ``2``;
+- strings must be valid Unicode (no lone surrogates), so they can always be written as UTF-8.
 
 Reading goes through the constructors, so every ``__post_init__`` rule holds for files too.
 Unknown keys are refused rather than dropped: a misspelt or newer field must never lose data.
+The JSON Schema checks structure only; rules that span values (a positive ceiling, unique ids)
+are checked by the constructors and by ``domain.validation``, so the decoder is the authority.
 
-The stored format changes only together with ``FORMAT_VERSION`` and a migration for older files;
-``tests/data/serialization/`` holds a golden file of each version.
+The stored format changes only together with ``FORMAT_VERSION`` and a migration for older files
+(the project store keeps the version next to the data). ``tests/data/serialization/`` holds a
+golden file of each version that reaches every stored class, optional field and enum member.
 """
 
 from __future__ import annotations
@@ -53,6 +58,9 @@ class _Field:
 
 def to_json(value: object) -> JsonValue:
     """Convert a domain value to plain JSON data (dicts, lists, str, numbers, None).
+
+    The value is read as its own class, so the root is a dataclass, enum, UUID or plain
+    scalar; a bare tuple or None has no class to say what it holds.
 
     Raises:
         SerializationError: If the value, or something in it, has no JSON form.
@@ -113,11 +121,24 @@ def _union_members(hint: object) -> tuple[tuple[object, ...], bool]:
 
 
 def _tagged_members(members: tuple[object, ...], path: str) -> dict[str, type]:
-    """Members of a union of several dataclasses, by tag."""
+    """Members of a union of several dataclasses, by tag.
+
+    Refuses members whose tags would be ambiguous: two classes with the same name, or a class
+    with a field named like the tag (the field would overwrite the tag).
+    """
     if not all(isinstance(m, type) and dataclasses.is_dataclass(m) for m in members):
         msg = f"{path}: a union of several types is supported only for dataclasses: {members}"
         raise SerializationError(msg)
-    return {typing.cast("type", m).__name__: typing.cast("type", m) for m in members}
+    classes = [typing.cast("type", m) for m in members]
+    by_tag = {cls.__name__: cls for cls in classes}
+    if len(by_tag) != len(classes):
+        msg = f"{path}: two members of a union share a class name: {members}"
+        raise SerializationError(msg)
+    for cls in classes:
+        if any(f.name == TAG for f in _fields(cls)):
+            msg = f"{path}: {cls.__name__} has a field named {TAG!r}, which is the union tag"
+            raise SerializationError(msg)
+    return by_tag
 
 
 def _tuple_item(hint: object, path: str) -> object:
@@ -179,8 +200,18 @@ def _is_number(value: object) -> bool:
 _PLAIN: Final[dict[type, Callable[[object], bool]]] = {
     bool: lambda v: isinstance(v, bool),
     int: lambda v: isinstance(v, int) and not isinstance(v, bool),
-    str: lambda v: isinstance(v, str),
+    str: lambda v: isinstance(v, str) and _is_unicode(v),
 }
+# The form ``str(UUID)`` writes; anything else (braces, urn:, no hyphens) is refused on reading.
+_UUID_PATTERN: Final = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+
+def _is_unicode(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _finite(value: object, path: str) -> float:
@@ -267,6 +298,8 @@ def _decode_union(hint: object, data: JsonValue, path: str) -> object:
 
 
 def _decode_type(cls: type, data: JsonValue, path: str) -> object:
+    if cls is int and isinstance(data, float) and data.is_integer():
+        return int(data)
     plain = _PLAIN.get(cls)
     if plain is not None:
         if plain(data):
@@ -294,13 +327,16 @@ def _decode_type(cls: type, data: JsonValue, path: str) -> object:
 
 
 def _decode_uuid(data: JsonValue, path: str) -> uuid.UUID:
-    if isinstance(data, str):
-        try:
-            return uuid.UUID(data)
-        except ValueError:
-            pass
-    msg = f"{path}: {data!r} is not a UUID"
-    raise SerializationError(msg)
+    msg = f"{path}: {data!r} is not a UUID written as {_UUID_PATTERN}"
+    if not isinstance(data, str):
+        raise SerializationError(msg)
+    try:
+        value = uuid.UUID(data)
+    except ValueError as error:
+        raise SerializationError(msg) from error
+    if str(value) != data:
+        raise SerializationError(msg)
+    return value
 
 
 def _decode_dataclass(cls: type, data: JsonObject, path: str) -> object:
@@ -318,6 +354,8 @@ def _decode_dataclass(cls: type, data: JsonObject, path: str) -> object:
             raise SerializationError(msg)
     try:
         return cls(**kwargs)
+    # TypeError too: a constructor given a value of the wrong kind (caught above for every
+    # field) can still raise it from a check in __post_init__; the cause stays chained.
     except (DomainError, ValueError, TypeError) as error:
         msg = f"{path}: {cls.__name__} rejected the value: {error}"
         raise SerializationError(msg) from error
@@ -359,16 +397,26 @@ class _SchemaBuilder:
         if len(members) == 1:
             options = [self.schema(members[0], path)]
         else:
-            options = []
-            for tag, cls in _tagged_members(members, path).items():
-                self._dataclass(cls)
-                properties = self.defs[tag]["properties"]
-                assert isinstance(properties, dict)
-                properties[TAG] = {"const": tag}
-                options.append({"allOf": [_ref(cls), {"required": [TAG]}]})
+            options = [self._tagged(cls) for cls in _tagged_members(members, path).values()]
         if optional:
             options.append({"type": "null"})
         return options[0] if len(options) == 1 else {"anyOf": list(options)}
+
+    def _tagged(self, cls: type) -> JsonObject:
+        """A union member: its class's fields plus the tag, only inside this union."""
+        self._dataclass(cls)
+        entry = self.defs[cls.__name__]
+        properties = entry.get("properties")
+        required = entry.get("required")
+        if not isinstance(properties, dict) or not isinstance(required, list):
+            msg = f"{cls.__name__} refers to itself through a union; not supported"
+            raise SerializationError(msg)
+        return {
+            "type": "object",
+            "properties": {TAG: {"const": cls.__name__}, **properties},
+            "required": [TAG, *required],
+            "additionalProperties": False,
+        }
 
     def _dataclass(self, cls: type) -> JsonObject:
         if self._claim(cls):
@@ -403,7 +451,7 @@ _SIMPLE_SCHEMAS: Final[dict[object, JsonObject]] = {
     int: {"type": "integer"},
     float: {"type": "number"},
     str: {"type": "string"},
-    uuid.UUID: {"type": "string", "format": "uuid"},
+    uuid.UUID: {"type": "string", "format": "uuid", "pattern": _UUID_PATTERN},
 }
 
 
