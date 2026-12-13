@@ -23,6 +23,7 @@ from clarivo.application.serialization import (
     JsonValue,
     from_json,
     json_schema,
+    json_schema_bundle,
     to_json,
 )
 from clarivo.domain.channels import LobeInput
@@ -536,3 +537,35 @@ class Node:
 def test_a_class_that_refers_to_itself_through_a_union_has_no_schema() -> None:
     with pytest.raises(SerializationError, match="refers to itself"):
         json_schema(Node)
+
+
+class TestSchemaBundle:
+    """Several roots sharing one ``$defs``, for the API schema (task 3.2)."""
+
+    def test_each_root_refers_into_the_shared_defs(self) -> None:
+        refs, defs = json_schema_bundle({"length": Length, "seat": Seat})
+
+        assert refs == {
+            "length": {"$ref": "#/$defs/Length"},
+            "seat": {"$ref": "#/$defs/Seat"},
+        }
+        assert "Length" in defs
+        assert "SeatRole" in defs  # reached from Seat
+        assert list(defs) == sorted(defs)
+
+    def test_plain_roots_need_no_defs(self) -> None:
+        refs, defs = json_schema_bundle({"n": int})
+
+        assert refs == {"n": {"type": "integer"}}
+        assert defs == {}
+
+    def test_two_classes_with_one_name_are_refused(self) -> None:
+        first = Colour
+
+        class Colour2(Enum):
+            RED = 1
+
+        Colour2.__name__ = "Colour"
+
+        with pytest.raises(SerializationError, match="two classes"):
+            json_schema_bundle({"a": first, "b": Colour2})

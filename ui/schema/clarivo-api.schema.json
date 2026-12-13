@@ -1,0 +1,389 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Clarivo engine API (JSON-RPC 2.0 over WebSocket)",
+  "x-format-version": 1,
+  "methods": {
+    "auth.local": {
+      "summary": "Laptop UI: log in with its token.",
+      "access": "authentication",
+      "params": {
+        "$ref": "#/$defs/LocalLogin"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "auth.pair": {
+      "summary": "iPad: pair with the PIN.",
+      "access": "authentication",
+      "params": {
+        "$ref": "#/$defs/PairRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/PairResult"
+      }
+    },
+    "auth.resume": {
+      "summary": "iPad: reconnect with its device token.",
+      "access": "authentication",
+      "params": {
+        "$ref": "#/$defs/ResumeRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "estop.reset": {
+      "summary": "Re-arm after an E-STOP; unmutes nothing (unmuting is a separate, ramped step).",
+      "access": "local",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/EstopState"
+      }
+    },
+    "estop.status": {
+      "summary": "Whether the E-STOP is tripped.",
+      "access": "remote",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/EstopState"
+      }
+    },
+    "estop.trip": {
+      "summary": "Stop all sound now; handled before any other message.",
+      "access": "remote",
+      "params": {
+        "$ref": "#/$defs/TripRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/EstopState"
+      }
+    },
+    "lan.disable": {
+      "summary": "Switch LAN mode off; unpairs every iPad.",
+      "access": "local",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/LanStatus"
+      }
+    },
+    "lan.enable": {
+      "summary": "Switch LAN mode on; makes a PIN.",
+      "access": "local",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/LanStatus"
+      }
+    },
+    "lan.revoke": {
+      "summary": "Unpair one iPad.",
+      "access": "local",
+      "params": {
+        "$ref": "#/$defs/RevokeRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/LanStatus"
+      }
+    },
+    "lan.status": {
+      "summary": "LAN mode state.",
+      "access": "local",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/LanStatus"
+      }
+    },
+    "request.cancel": {
+      "summary": "Cancel a running request.",
+      "access": "remote",
+      "params": {
+        "$ref": "#/$defs/CancelRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "server.info": {
+      "summary": "The direct E-STOP port, for the laptop UI.",
+      "access": "local",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/ServerInfo"
+      }
+    }
+  },
+  "notifications": {
+    "estop.report": {
+      "params": {
+        "$ref": "#/$defs/EstopReportNote"
+      }
+    },
+    "progress": {
+      "params": {
+        "$ref": "#/$defs/ProgressNote"
+      }
+    }
+  },
+  "$defs": {
+    "CancelRequest": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceInfo": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Empty": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "EstopReportNote": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "voice_lift_muted": {
+          "type": "boolean"
+        },
+        "measurement_muted": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "reason",
+        "confirmed",
+        "voice_lift_muted",
+        "measurement_muted",
+        "errors"
+      ],
+      "additionalProperties": false
+    },
+    "EstopState": {
+      "type": "object",
+      "properties": {
+        "tripped": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "tripped",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "LanStatus": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "pin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeviceInfo"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "pin",
+        "port",
+        "devices"
+      ],
+      "additionalProperties": false
+    },
+    "LocalLogin": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "PairRequest": {
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "string"
+        },
+        "device_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pin",
+        "device_name"
+      ],
+      "additionalProperties": false
+    },
+    "PairResult": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id",
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "ProgressNote": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "fraction": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "fraction",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "ResumeRequest": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "RevokeRequest": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id"
+      ],
+      "additionalProperties": false
+    },
+    "ServerInfo": {
+      "type": "object",
+      "properties": {
+        "estop_port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "estop_port"
+      ],
+      "additionalProperties": false
+    },
+    "TripRequest": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
