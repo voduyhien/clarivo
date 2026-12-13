@@ -39,3 +39,11 @@ class ProjectFormatTooNewError(ProjectStorageError):
 
 class UnsafeArchiveError(ProjectStorageError):
     """A project archive holds a path outside its folder, a link, or too much data."""
+
+
+class ProjectLockedError(ProjectStorageError):
+    """The project is open in another Clarivo, on this computer or another one on the share."""
+
+
+class ProjectConflictError(ProjectStorageError):
+    """Two folders hold the same project (a copied folder); the engineer must pick one."""

@@ -13,9 +13,10 @@ from __future__ import annotations
 import os
 import struct
 import sys
+import time
 import uuid
 from pathlib import Path
-from typing import Final
+from typing import BinaryIO, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -39,6 +40,14 @@ _CHUNK_HEADER: Final = "<4sI"
 _CHUNK_HEADER_BYTES: Final = 8
 _RIFF_HEADER_BYTES: Final = 12
 _FMT_COMMON: Final = "<HHIIHH"
+# Windows: a scanner or indexer holds a new file for tens of milliseconds; five tries with a
+# growing wait (50, 100, ... ms, 0.5 s in all) outlast that without stalling a save for long.
+_REPLACE_ATTEMPTS: Final = 5
+_REPLACE_RETRY_S: Final = 0.05
+# Read once, as plain bools, so both branches stay type-checked on every OS.
+_ON_MACOS: Final[bool] = sys.platform == "darwin"
+_ON_WINDOWS: Final[bool] = sys.platform == "win32"
+_MACOS_SYNC_PRAGMAS: Final = ("PRAGMA fullfsync = ON", "PRAGMA checkpoint_fullfsync = ON")
 
 
 def write_float32_wav(path: Path, samples: NDArray[np.float64], fs_hz: int) -> None:
@@ -137,9 +146,8 @@ def write_atomically(path: Path, content: bytes) -> None:
     try:
         with temporary.open("xb") as out:
             out.write(content)
-            out.flush()
-            os.fsync(out.fileno())
-        temporary.replace(path)
+            flush_to_disk(out)
+        replace_path(temporary, path)
         sync_directory(path.parent)
     except OSError as error:
         temporary.unlink(missing_ok=True)
@@ -147,15 +155,62 @@ def write_atomically(path: Path, content: bytes) -> None:
         raise ProjectStorageError(msg) from error
 
 
+def flush_to_disk(stream: BinaryIO) -> None:
+    """Flush a file all the way to the disk.
+
+    On macOS ``fsync`` leaves the data in the drive's cache; ``F_FULLFSYNC`` writes it out
+    (Apple, fsync(2) and fcntl(2) man pages). Elsewhere ``fsync`` does.
+    """
+    stream.flush()
+    _sync_fd(stream.fileno())
+
+
+def full_sync_pragmas() -> tuple[str, ...]:
+    """SQLite settings that make its syncs reach the disk on this OS (macOS needs F_FULLFSYNC)."""
+    return _MACOS_SYNC_PRAGMAS if _ON_MACOS else ()
+
+
+def replace_path(source: Path, target: Path) -> None:
+    """Rename ``source`` over ``target``, retrying briefly on Windows.
+
+    On Windows a file or folder another program has open (an antivirus scan, the search
+    indexer, a sync client) cannot be replaced for a moment; macOS has no such case.
+
+    Raises:
+        OSError: If it still fails after the retries.
+    """
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            source.replace(target)
+        except PermissionError:
+            if not _ON_WINDOWS or attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_RETRY_S * (attempt + 1))
+        else:
+            return
+
+
 def sync_directory(directory: Path) -> None:
     """Flush a directory entry (a rename) to disk; Windows has no such call and needs none."""
-    if sys.platform == "win32":
+    if _ON_WINDOWS:
         return
     fd = os.open(directory, os.O_RDONLY)
     try:
-        os.fsync(fd)
+        _sync_fd(fd)
     finally:
         os.close(fd)
+
+
+if sys.platform == "darwin":
+    import fcntl
+
+    def _sync_fd(fd: int) -> None:
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+
+else:
+
+    def _sync_fd(fd: int) -> None:
+        os.fsync(fd)
 
 
 def _as_float32(samples: NDArray[np.float64]) -> NDArray[np.float32]:

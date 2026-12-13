@@ -28,7 +28,7 @@ Code làm theo đề xuất; anh chốt khác thì sửa.
 | Mã | Câu hỏi | Đề xuất |
 |---|---|---|
 | P1 | Thay đổi nào làm số đo nào cần đo lại | Xem bảng P1 bên dưới |
-| P2 | Dự án lưu ở đâu | Mặc định `Documents/Clarivo/`. Danh sách dự án gồm các thư mục `.clarivo` trong đó, cộng danh sách "mở gần đây". Mở được dự án ở bất kỳ thư mục nào |
+| P2 | Dự án lưu ở đâu | Mặc định `Documents/Clarivo/`. Danh sách dự án gồm các thư mục `.clarivo` trong đó, cộng danh sách "mở gần đây". Mở được dự án ở bất kỳ thư mục nào. **Cần anh chọn thêm:** `Documents` thường nằm trong OneDrive (Windows) hoặc iCloud Drive (macOS); đồng bộ một file SQLite đang mở dễ làm hỏng file, iCloud còn có thể đẩy file lên mây và để lại file rỗng. Hai cách: (a) phát hiện thư mục đồng bộ và cảnh báo; (b) mặc định dùng thư mục cục bộ không đồng bộ (đề xuất) |
 | P3 | Undo có giữ qua lần đóng dự án không | Không. Chỉ trong phiên làm việc, tối đa 200 bước. Số đo không undo được; xoá số đo phải hỏi lại |
 | P4 | Điều kiện phòng của một phiên đo | Các ô chọn: cửa mở/đóng, điều hoà bật/tắt, số người trong phòng; thêm ghi chú tự do |
 | P5 | PIN chế độ LAN | 6 số, đổi mỗi lần bật LAN; tối đa 2 iPad; nhập sai 5 lần thì khoá 1 phút |

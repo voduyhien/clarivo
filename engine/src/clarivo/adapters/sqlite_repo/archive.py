@@ -9,6 +9,7 @@ are refused, and the declared sizes are capped before anything is written.
 
 from __future__ import annotations
 
+import re
 import shutil
 import stat
 import uuid
@@ -22,7 +23,7 @@ from clarivo.adapters.sqlite_repo.folder import (
     REPORT_DIR,
     SNAPSHOT_DIR,
 )
-from clarivo.adapters.sqlite_repo.wav import sync_directory
+from clarivo.adapters.sqlite_repo.wav import flush_to_disk, replace_path, sync_directory
 from clarivo.ports.errors import ProjectStorageError, UnsafeArchiveError
 
 if TYPE_CHECKING:
@@ -36,6 +37,8 @@ MAX_UNPACKED_BYTES: Final = 64 * 2**30
 MAX_ENTRIES: Final = 200_000
 _TEMPORARY_SUFFIX: Final = ".tmp"
 _LINK_MODE_SHIFT: Final = 16  # Unix mode bits sit in the high half of external_attr
+# Characters zipfile replaces in names when unpacking on Windows (zipfile._sanitize_windows_name).
+_WINDOWS_CHANGES: Final = re.compile(r'[:<>|"?*\x00-\x1f]')
 
 
 def export_archive(folder: ProjectFolder, target: Path) -> None:
@@ -49,13 +52,18 @@ def export_archive(folder: ProjectFolder, target: Path) -> None:
     database_copy = target.with_name(f".{target.name}.{uuid.uuid4().hex}.sqlite{_TEMPORARY_SUFFIX}")
     try:
         folder.copy_database_to(database_copy)
-        with zipfile.ZipFile(temporary, "x", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.write(database_copy, f"{top}/{PROJECT_FILE}")
-            for sub in (IR_DIR, SNAPSHOT_DIR, REPORT_DIR):
-                for path in sorted((folder.path / sub).rglob("*")):
-                    if path.is_file() and not path.name.startswith("."):
-                        archive.write(path, f"{top}/{path.relative_to(folder.path).as_posix()}")
-        temporary.replace(target)
+        with temporary.open("xb") as stream:
+            with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.write(database_copy, f"{top}/{PROJECT_FILE}")
+                for sub in (IR_DIR, SNAPSHOT_DIR, REPORT_DIR):
+                    for path in sorted((folder.path / sub).rglob("*")):
+                        # An archive written into reports/ earlier is not put in this one.
+                        skipped = path.name.startswith(".") or path.name.endswith(ARCHIVE_SUFFIX)
+                        if path.is_file() and not skipped:
+                            entry = f"{top}/{path.relative_to(folder.path).as_posix()}"
+                            archive.write(path, entry)
+            flush_to_disk(stream)
+        replace_path(temporary, target)
         sync_directory(target.parent)
     except (OSError, zipfile.BadZipFile) as error:
         temporary.unlink(missing_ok=True)
@@ -84,7 +92,9 @@ def unpack_archive(archive_path: Path, into: Path) -> Path:
             except BaseException:
                 shutil.rmtree(into, ignore_errors=True)
                 raise
-    except (OSError, zipfile.BadZipFile) as error:
+    except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
+        # zipfile raises RuntimeError for an encrypted entry and NotImplementedError for an
+        # unknown compression method.
         msg = f"cannot read the archive {archive_path}: {error}"
         raise ProjectStorageError(msg) from error
     return into / top
@@ -119,6 +129,10 @@ def _check(members: list[zipfile.ZipInfo]) -> str:
         msg = f"a project archive holds exactly one project folder, found {sorted(tops)}"
         raise ProjectStorageError(msg)
     top = tops.pop()
+    if _WINDOWS_CHANGES.search(top) or top != top.rstrip(". "):
+        # zipfile on Windows would rename such a folder while unpacking it.
+        msg = f"the archive's folder name {top!r} cannot be unpacked on Windows"
+        raise UnsafeArchiveError(msg)
     if not any(m.filename == f"{top}/{PROJECT_FILE}" for m in members):
         msg = f"the archive holds no {top}/{PROJECT_FILE}"
         raise ProjectStorageError(msg)

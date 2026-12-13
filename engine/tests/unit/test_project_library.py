@@ -1,7 +1,10 @@
 """The project library folder and ``.clarivo.zip`` archives (ADR-0008, decision P2)."""
 
 import dataclasses
+import os
+import shutil
 import stat
+import time
 import uuid
 import zipfile
 from collections.abc import Iterator
@@ -12,6 +15,7 @@ import numpy as np
 import pytest
 
 from clarivo.adapters.sqlite_repo import archive as archive_module
+from clarivo.adapters.sqlite_repo import schema
 from clarivo.adapters.sqlite_repo.folder import ProjectFolder
 from clarivo.adapters.sqlite_repo.library import ProjectLibrary, folder_name
 from clarivo.domain.channels import ZoneId
@@ -21,6 +25,8 @@ from clarivo.domain.templates import classroom
 from clarivo.domain.units import UnitSystem
 from clarivo.dsp.windowing import LinearIr
 from clarivo.ports.errors import (
+    ProjectConflictError,
+    ProjectLockedError,
     ProjectNotFoundError,
     ProjectStorageError,
     UnsafeArchiveError,
@@ -295,3 +301,184 @@ class TestUnsafeArchives:
         bad.write_bytes(b"PK but not really")
         with pytest.raises(ProjectStorageError, match="cannot read the archive"):
             library.import_archive(bad)
+
+
+class TestCopiedFolders:
+    """Review B3: a duplicated folder holds the same project id; never pick one by name order."""
+
+    @pytest.fixture
+    def duplicated(self, library: ProjectLibrary) -> Project:
+        project = _project("A")
+        library.save(project)
+        library.close()
+        shutil.copytree(library.root / "A.clarivo", library.root / "A copy.clarivo")
+        return project
+
+    def test_the_project_is_listed_once_with_both_folders(
+        self, library: ProjectLibrary, duplicated: Project
+    ) -> None:
+        assert library.list_projects() == (duplicated,)
+        assert library.conflicts() == {
+            duplicated.id: (
+                (library.root / "A copy.clarivo").resolve(),
+                (library.root / "A.clarivo").resolve(),
+            )
+        }
+
+    def test_neither_folder_is_used_until_one_is_picked(
+        self, library: ProjectLibrary, duplicated: Project
+    ) -> None:
+        with pytest.raises(ProjectConflictError, match="several folders"):
+            library.load(duplicated.id)
+        with pytest.raises(ProjectConflictError):
+            library.save(dataclasses.replace(duplicated, name="edited"))
+
+    def test_the_picked_folder_receives_the_edits(
+        self, library: ProjectLibrary, duplicated: Project
+    ) -> None:
+        library.open_path(library.root / "A.clarivo")
+        assert library.conflicts() == {}
+        library.save(dataclasses.replace(duplicated, name="edited"))
+        library.close()
+        assert ProjectFolder.peek(library.root / "A.clarivo").name == "edited"
+        assert ProjectFolder.peek(library.root / "A copy.clarivo").name == "A"
+
+
+class TestReadOnlyListing:
+    """Review S1: listing neither opens, locks, migrates nor keeps files open."""
+
+    def test_listing_does_not_open_folders(self, library: ProjectLibrary) -> None:
+        project = _project()
+        library.save(project)
+        library.close()
+        other = ProjectLibrary(library.root)
+        try:
+            assert other.list_projects() == (project,)
+            # Not locked: another opener can take the folder.
+            ProjectFolder.open(library.root / "Trường A.clarivo").close()
+        finally:
+            other.close()
+
+    def test_listing_does_not_migrate_an_old_project(
+        self, library: ProjectLibrary, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _project()
+        library.save(project)
+        library.close()
+        monkeypatch.setattr(schema, "SCHEMA_VERSION", schema.SCHEMA_VERSION + 1)
+        monkeypatch.setattr(
+            schema,
+            "JSON_FORMAT_OF_VERSION",
+            {**schema.JSON_FORMAT_OF_VERSION, schema.SCHEMA_VERSION + 1: 1},
+        )
+        monkeypatch.setattr(schema, "MIGRATIONS", (*schema.MIGRATIONS, lambda c: None))
+        assert library.list_projects() == (project,)
+        assert not list(library.root.glob("*/*.backup.sqlite"))
+
+    def test_a_project_open_in_another_clarivo_is_listed_but_not_opened(
+        self, library: ProjectLibrary
+    ) -> None:
+        project = _project()
+        library.save(project)
+        library.close()
+        elsewhere = ProjectFolder.open(library.root / "Trường A.clarivo")
+        try:
+            assert library.list_projects() == (project,)
+            with pytest.raises(ProjectLockedError, match="another Clarivo"):
+                library.load(project.id)
+        finally:
+            elsewhere.close()
+        assert library.load(project.id) == project
+
+
+class TestStagingLeftovers:
+    def test_old_staging_folders_are_removed_young_ones_kept(self, tmp_path: Path) -> None:
+        root = tmp_path / "Clarivo"
+        root.mkdir()
+        old_import = root / ".import-0123"
+        old_build = root / ".x.clarivo.abcd.tmp"
+        young = root / ".import-4567"
+        for path in (old_import, old_build, young):
+            path.mkdir()
+        two_days_ago = time.time() - 2 * 24 * 3600
+        for path in (old_import, old_build):
+            os.utime(path, (two_days_ago, two_days_ago))
+        ProjectLibrary(root).close()
+        assert sorted(p.name for p in root.iterdir()) == [".import-4567"]
+
+
+class TestImportNames:
+    """Review S8: the archive's folder name is cleaned like a project name."""
+
+    @pytest.mark.parametrize(("top", "expected"), [(".hidden", "Project-.hidden"), ("CON", "_CON")])
+    def test_the_folder_name_is_cleaned(
+        self, library: ProjectLibrary, tmp_path: Path, top: str, expected: str
+    ) -> None:
+        source = ProjectLibrary(tmp_path / "other")
+        try:
+            project = _project()
+            source.save(project)
+            source.export_archive(project.id, tmp_path / "a.clarivo.zip")
+        finally:
+            source.close()
+        renamed = tmp_path / "renamed.zip"
+        with (
+            zipfile.ZipFile(tmp_path / "a.clarivo.zip") as old,
+            zipfile.ZipFile(renamed, "w") as new,
+        ):
+            for item in old.infolist():
+                rest = item.filename.split("/", 1)[1]
+                new.writestr(f"{top}.clarivo/{rest}", old.read(item))
+        folder = library.import_archive(renamed)
+        assert folder.path.name == f"{expected}.clarivo"
+
+    @pytest.mark.parametrize("top", ["a:b.clarivo", "trail. ", 'q"uote.clarivo'])
+    def test_a_name_windows_would_change_is_refused(
+        self, library: ProjectLibrary, tmp_path: Path, top: str
+    ) -> None:
+        archive = tmp_path / "bad.zip"
+        with zipfile.ZipFile(archive, "w") as made:
+            made.writestr(f"{top}/project.sqlite", b"")
+        with pytest.raises(UnsafeArchiveError):
+            library.import_archive(archive)
+
+    def test_an_export_into_reports_leaves_earlier_archives_out(
+        self, library: ProjectLibrary, tmp_path: Path
+    ) -> None:
+        project = _project()
+        library.save(project)
+        reports = library.folder(project.id).path / "reports"
+        library.export_archive(project.id, reports / "first.clarivo.zip")
+        library.export_archive(project.id, tmp_path / "second.clarivo.zip")
+        with zipfile.ZipFile(tmp_path / "second.clarivo.zip") as made:
+            assert not [n for n in made.namelist() if n.endswith(".zip")]
+
+    def test_an_encrypted_entry_is_reported_as_storage_error(
+        self, library: ProjectLibrary, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        archive = tmp_path / "enc.zip"
+        with zipfile.ZipFile(archive, "w") as made:
+            made.writestr("p.clarivo/project.sqlite", b"x")
+
+        def encrypted(*_: object, **__: object) -> None:
+            msg = "File is encrypted, password required for extraction"
+            raise RuntimeError(msg)
+
+        monkeypatch.setattr(zipfile.ZipFile, "extract", encrypted)
+        with pytest.raises(ProjectStorageError, match="encrypted"):
+            library.import_archive(archive)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("COM¹", "_COM¹"),
+        ("lpt²", "_lpt²"),
+        ("CONIN$", "_CONIN$"),
+        ("conout$.x", "_conout$.x"),
+        ("\u200b", "Project"),
+        ("\u200b ⁠", "Project"),
+    ],
+)
+def test_more_unsafe_folder_names(name: str, expected: str) -> None:
+    assert folder_name(name) == expected

@@ -33,7 +33,7 @@ _CREATE_V1: Final = (
     "CREATE TABLE project (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
     "CREATE TABLE rooms (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL)",
     # sort_key: measured_at in UTC microseconds, so that records list oldest first whatever
-    # time zone they were taken in; the original time and zone are kept in ``data``.
+    # time zone they were taken in; the original time and its UTC offset are kept in ``data``.
     """CREATE TABLE measurements (
         id TEXT PRIMARY KEY,
         room_id TEXT NOT NULL,
@@ -58,10 +58,14 @@ def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     connection.execute("BEGIN IMMEDIATE")
     try:
         yield connection
+        connection.execute("COMMIT")
     except BaseException:
-        connection.execute("ROLLBACK")
+        # A failed COMMIT (a lock held too long, an I/O error) leaves the transaction open;
+        # SQLite may also have rolled back by itself. Roll back only what is still open, so
+        # the connection can save again and a rollback error never hides the first one.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
         raise
-    connection.execute("COMMIT")
 
 
 def create(connection: sqlite3.Connection) -> None:
@@ -87,10 +91,29 @@ def read_version(connection: sqlite3.Connection) -> int:
     except sqlite3.DatabaseError as error:
         msg = f"not a Clarivo project file: {error}"
         raise ProjectStorageError(msg) from error
-    if row is None or not str(row[0]).isdigit():
-        msg = "the project file has no schema version"
+    if row is None or not str(row[0]).isdigit() or int(row[0]) < 1:
+        msg = f"the project file has no valid schema version ({None if row is None else row[0]!r})"
         raise ProjectStorageError(msg)
     return int(row[0])
+
+
+def check_json_format(connection: sqlite3.Connection) -> None:
+    """Refuse a file whose JSON format is not the one its version holds.
+
+    That happens to a hand-edited file or one whose migration stopped half way.
+
+    Raises:
+        ProjectStorageError: On a mismatch.
+    """
+    version = read_version(connection)
+    row = connection.execute("SELECT value FROM meta WHERE key = ?", (JSON_FORMAT_KEY,)).fetchone()
+    expected = JSON_FORMAT_OF_VERSION.get(version)
+    if row is None or str(row[0]) != str(expected):
+        msg = (
+            f"file version {version} holds JSON format {expected}, "
+            f"but the file says {None if row is None else row[0]!r}"
+        )
+        raise ProjectStorageError(msg)
 
 
 def check_openable(version: int, target: int = SCHEMA_VERSION) -> None:

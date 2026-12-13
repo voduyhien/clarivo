@@ -35,9 +35,23 @@ from pathlib import Path
 from typing import Final, cast
 
 from clarivo.adapters.sqlite_repo import schema
-from clarivo.adapters.sqlite_repo.wav import read_float32_wav, write_atomically, write_float32_wav
+from clarivo.adapters.sqlite_repo.lock import FolderLock
+from clarivo.adapters.sqlite_repo.wav import (
+    full_sync_pragmas,
+    read_float32_wav,
+    replace_path,
+    sync_directory,
+    write_atomically,
+    write_float32_wav,
+)
 from clarivo.application.errors import SerializationError
-from clarivo.application.serialization import JsonObject, JsonValue, from_json, to_json
+from clarivo.application.serialization import (
+    FORMAT_VERSION,
+    JsonObject,
+    JsonValue,
+    from_json,
+    to_json,
+)
 from clarivo.domain.room import Project, ProjectId, Room, RoomId
 from clarivo.dsp.errors import DspError
 from clarivo.dsp.windowing import LinearIr
@@ -98,12 +112,27 @@ class _RecordData:
 class ProjectFolder:
     """A ``.clarivo`` folder: the project, its measurements and its snapshots."""
 
-    def __init__(self, path: Path, connection: sqlite3.Connection, project_id: ProjectId) -> None:
-        """Wrap an open folder; use :meth:`create` or :meth:`open`."""
+    def __init__(
+        self,
+        path: Path,
+        connection: sqlite3.Connection,
+        project_id: ProjectId,
+        folder_lock: FolderLock,
+    ) -> None:
+        """Wrap an open, locked folder; use :meth:`create` or :meth:`open`."""
         self._path = path
-        self._connection = connection
+        self._db: sqlite3.Connection | None = connection
         self._project_id = project_id
+        self._folder_lock = folder_lock
         self._lock = threading.RLock()
+
+    @property
+    def _connection(self) -> sqlite3.Connection:
+        """The open database; a closed folder raises instead of failing deep in sqlite3."""
+        if self._db is None:
+            msg = f"the project folder {self._path} is closed"
+            raise ProjectStorageError(msg)
+        return self._db
 
     # ------------------------------------------------------------------------ open / create
 
@@ -128,12 +157,55 @@ class ProjectFolder:
                 _write_project(connection, project)
             finally:
                 connection.close()
-            building.rename(path)
+            replace_path(building, path)
+            sync_directory(path.parent)
         except (OSError, sqlite3.Error) as error:
             shutil.rmtree(building, ignore_errors=True)
             msg = f"cannot create the project folder {path}: {error}"
             raise ProjectStorageError(msg) from error
         return cls.open(path)
+
+    @classmethod
+    def peek(cls, path: Path) -> Project:
+        """Read the project of a folder without opening it (review S1).
+
+        Nothing is locked, migrated or cleaned, and the file is closed again at once, so
+        listing a library never upgrades an old project (an older Clarivo could no longer open
+        it) and never holds files the engineer may want to move. A folder another Clarivo has
+        open can still be read. The only write SQLite may make is rolling back a transaction
+        left by a crash, which any opener would do first.
+
+        Raises:
+            ProjectFormatTooNewError: If a newer Clarivo wrote it.
+            ProjectStorageError: If it is not a readable project folder, or its JSON format
+                needs the migration that opening it runs.
+        """
+        database = path / PROJECT_FILE
+        if not database.is_file():
+            msg = f"{path} is not a Clarivo project folder (no {PROJECT_FILE})"
+            raise ProjectStorageError(msg)
+        try:
+            # mode=rw: an existing file only; a missing one is never created.
+            connection = sqlite3.connect(
+                f"{database.as_uri()}?mode=rw", uri=True, timeout=_BUSY_TIMEOUT_S
+            )
+        except sqlite3.Error as error:
+            msg = f"cannot read {database}: {error}"
+            raise ProjectStorageError(msg) from error
+        try:
+            connection.execute("PRAGMA trusted_schema = OFF")
+            version = schema.read_version(connection)
+            schema.check_openable(version)
+            if schema.JSON_FORMAT_OF_VERSION.get(version) != FORMAT_VERSION:
+                msg = f"{path} is in an older format; open it to upgrade it"
+                raise ProjectStorageError(msg)
+            schema.check_json_format(connection)
+            return _read_project(connection, path)
+        except sqlite3.Error as error:
+            msg = f"cannot read {database}: {error}"
+            raise ProjectStorageError(msg) from error
+        finally:
+            connection.close()
 
     @classmethod
     def open(cls, path: Path) -> ProjectFolder:
@@ -147,9 +219,11 @@ class ProjectFolder:
         if not database.is_file():
             msg = f"{path} is not a Clarivo project folder (no {PROJECT_FILE})"
             raise ProjectStorageError(msg)
+        lock = FolderLock.acquire(path)
         try:
             connection = _connect(database)
         except sqlite3.Error as error:
+            lock.release()
             msg = f"cannot open {database}: {error}"
             raise ProjectStorageError(msg) from error
         try:
@@ -160,14 +234,19 @@ class ProjectFolder:
                 schema.migrate(
                     connection, migrations=schema.MIGRATIONS, target=schema.SCHEMA_VERSION
                 )
+            schema.check_json_format(connection)
             project_id = _read_project_id(connection)
-        except BaseException:
+            for sub in (IR_DIR, SNAPSHOT_DIR, REPORT_DIR):
+                (path / sub).mkdir(exist_ok=True)
+            folder = cls(path, connection, project_id, lock)
+            folder._remove_leftovers()
+        except BaseException as error:
             connection.close()
+            lock.release()
+            if isinstance(error, (sqlite3.Error, OSError)):
+                msg = f"cannot open the project in {path}: {error}"
+                raise ProjectStorageError(msg) from error
             raise
-        for sub in (IR_DIR, SNAPSHOT_DIR, REPORT_DIR):
-            (path / sub).mkdir(exist_ok=True)
-        folder = cls(path, connection, project_id)
-        folder._remove_leftovers()
         return folder
 
     @property
@@ -183,7 +262,10 @@ class ProjectFolder:
     def close(self) -> None:
         """Close the database; the folder object cannot be used afterwards."""
         with self._lock:
-            self._connection.close()
+            if self._db is not None:
+                self._db.close()
+                self._db = None
+            self._folder_lock.release()
 
     # ------------------------------------------------------------------------------ project
 
@@ -194,24 +276,7 @@ class ProjectFolder:
             ProjectStorageError: If the stored project cannot be read.
         """
         with self._lock:
-            try:
-                project_row = self._connection.execute("SELECT data FROM project").fetchone()
-                room_rows = self._connection.execute(
-                    "SELECT data FROM rooms ORDER BY position"
-                ).fetchall()
-            except sqlite3.Error as error:
-                msg = f"cannot read the project in {self._path}: {error}"
-                raise ProjectStorageError(msg) from error
-        if project_row is None:
-            msg = f"{self._path} holds no project"
-            raise ProjectStorageError(msg)
-        try:
-            project = from_json(Project, _parse(project_row[0]))
-            rooms = tuple(from_json(Room, _parse(row[0])) for row in room_rows)
-            return dataclasses.replace(project, rooms=rooms)
-        except (SerializationError, PortError) as error:
-            msg = f"the project in {self._path} is damaged: {error}"
-            raise ProjectStorageError(msg) from error
+            return _read_project(self._connection, self._path)
 
     def save_project(self, project: Project) -> None:
         """Replace the stored project and its rooms in one transaction.
@@ -321,7 +386,9 @@ class ProjectFolder:
         except (TypeError, ValueError) as error:
             msg = f"snapshot {name!r} is not plain JSON: {error}"
             raise InvalidPortValueError(msg) from error
-        write_atomically(path, text.encode("utf-8"))
+        # Under the folder lock: on Windows a file being read cannot be replaced (review S4).
+        with self._lock:
+            write_atomically(path, text.encode("utf-8"))
 
     def load_snapshot(self, name: str) -> JsonObject:
         """Read a snapshot.
@@ -332,7 +399,9 @@ class ProjectFolder:
         """
         path = self._snapshot_path(name)
         try:
-            data = _parse(path.read_text(encoding="utf-8"))
+            with self._lock:
+                text = path.read_text(encoding="utf-8")
+            data = _parse(text)
         except OSError as error:
             msg = f"cannot read snapshot {name!r}: {error}"
             raise ProjectStorageError(msg) from error
@@ -429,6 +498,10 @@ def _connect(database: Path) -> sqlite3.Connection:
     )
     connection.execute("PRAGMA journal_mode = DELETE")
     connection.execute("PRAGMA synchronous = FULL")
+    for pragma in full_sync_pragmas():
+        connection.execute(pragma)
+    # A project file may come from an archive: never run SQL functions its schema asks for.
+    connection.execute("PRAGMA trusted_schema = OFF")
     return connection
 
 
@@ -450,6 +523,25 @@ def _write_project(connection: sqlite3.Connection, project: Project) -> None:
             "INSERT INTO rooms (id, position, data) VALUES (?, ?, ?)",
             [(str(room.id), i, _dump(to_json(room))) for i, room in enumerate(project.rooms)],
         )
+
+
+def _read_project(connection: sqlite3.Connection, path: Path) -> Project:
+    try:
+        project_row = connection.execute("SELECT data FROM project").fetchone()
+        room_rows = connection.execute("SELECT data FROM rooms ORDER BY position").fetchall()
+    except sqlite3.Error as error:
+        msg = f"cannot read the project in {path}: {error}"
+        raise ProjectStorageError(msg) from error
+    if project_row is None:
+        msg = f"{path} holds no project"
+        raise ProjectStorageError(msg)
+    try:
+        project = from_json(Project, _parse(project_row[0]))
+        rooms = tuple(from_json(Room, _parse(row[0])) for row in room_rows)
+        return dataclasses.replace(project, rooms=rooms)
+    except (SerializationError, PortError) as error:
+        msg = f"the project in {path} is damaged: {error}"
+        raise ProjectStorageError(msg) from error
 
 
 def _read_project_id(connection: sqlite3.Connection) -> ProjectId:

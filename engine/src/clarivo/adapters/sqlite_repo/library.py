@@ -4,6 +4,14 @@ The library folder is ``Documents/Clarivo`` by default; each project is one ``<n
 folder in it. A project opened from elsewhere joins the library for the session. A folder is
 named after the project when it is created and keeps that name: renaming a project never moves
 files that may be open.
+
+Listing reads each folder without opening it (:meth:`ProjectFolder.peek`): nothing is locked,
+migrated or kept open. A project is opened, locked and migrated only when it is used.
+
+A copied folder (Finder "Duplicate", Explorer "Copy") holds the same project id as the
+original. Clarivo never picks one by itself: the project is listed once, :meth:`conflicts`
+names its folders, and :meth:`folder` refuses it until the engineer opens one with
+:meth:`open_path`.
 """
 
 from __future__ import annotations
@@ -13,28 +21,43 @@ import logging
 import re
 import shutil
 import threading
+import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Final
 
 from clarivo.adapters.sqlite_repo.archive import export_archive, unpack_archive
 from clarivo.adapters.sqlite_repo.folder import FOLDER_SUFFIX, ProjectFolder
+from clarivo.adapters.sqlite_repo.wav import replace_path
 from clarivo.domain.room import Project, ProjectId
-from clarivo.ports.errors import ProjectNotFoundError, ProjectStorageError
+from clarivo.ports.errors import (
+    ProjectConflictError,
+    ProjectNotFoundError,
+    ProjectStorageError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 # Characters Windows or macOS refuse in a file name, and control characters.
 _UNSAFE_CHARACTERS: Final = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-# Names Windows reserves whatever the extension (Microsoft, "Naming Files, Paths, and Namespaces").
+# Names Windows reserves whatever the extension (Microsoft, "Naming Files, Paths, and Namespaces"),
+# the superscript digits ¹²³ included.
+_RESERVED_DIGITS: Final = "123456789\u00b9\u00b2\u00b3"
 _RESERVED_NAMES: Final = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"COM{i}" for i in range(1, 10)}
-    | {f"LPT{i}" for i in range(1, 10)}
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"COM{d}" for d in _RESERVED_DIGITS}
+    | {f"LPT{d}" for d in _RESERVED_DIGITS}
 )
+# Unicode categories that show nothing: format characters (zero-width space ...), separators.
+_INVISIBLE_CATEGORIES: Final = frozenset({"Cf", "Zs", "Zl", "Zp", "Cc"})
 _MAX_NAME_CHARACTERS: Final = 60
 _FALLBACK_NAME: Final = "Project"
 _IMPORT_PREFIX: Final = ".import-"
+_BUILDING_SUFFIX: Final = ".tmp"
+# Staging folders left by a crash are removed once this old; a younger one may belong to an
+# import or a creation running in another Clarivo right now.
+_STALE_STAGING_S: Final = 24 * 3600.0
 
 
 class ProjectLibrary:
@@ -55,6 +78,7 @@ class ProjectLibrary:
         self._lock = threading.RLock()
         self._open: dict[ProjectId, ProjectFolder] = {}
         self._elsewhere: set[Path] = set()
+        self._remove_stale_staging()
 
     @property
     def root(self) -> Path:
@@ -90,36 +114,44 @@ class ProjectLibrary:
     def list_projects(self) -> tuple[Project, ...]:
         """Every readable project of the library and of folders opened from elsewhere.
 
+        Each project is listed once, even when copied folders hold it (see :meth:`conflicts`).
         A folder that cannot be read is left out and logged; opening it shows the reason.
         """
-        projects: list[Project] = []
-        for path in self._candidate_paths():
-            try:
-                projects.append(self._folder_at(path).load_project())
-            except ProjectStorageError as error:
-                _LOGGER.warning("skipping %s: %s", path.name, error)
-        return tuple(projects)
+        return tuple(project for project, _ in self._index().values())
+
+    def conflicts(self) -> dict[ProjectId, tuple[Path, ...]]:
+        """Projects held by more than one folder, with those folders; the engineer picks one."""
+        with self._lock:
+            index = self._index()
+            return {
+                pid: paths
+                for pid, (_, paths) in index.items()
+                if len(paths) > 1 and pid not in self._open
+            }
 
     # ------------------------------------------------------------------------- folders
 
     def folder(self, project_id: ProjectId) -> ProjectFolder:
-        """The open folder of a project (also its measurement store).
+        """The open folder of a project (also its measurement store), opening it if needed.
 
         Raises:
             ProjectNotFoundError: If no folder holds it.
+            ProjectConflictError: If several folders hold it and none was picked.
+            ProjectLockedError: If another Clarivo has it open.
         """
         with self._lock:
             if project_id in self._open:
                 return self._open[project_id]
-            for path in self._candidate_paths():
-                try:
-                    folder = self._folder_at(path)
-                except ProjectStorageError:
-                    continue
-                if folder.project_id == project_id:
-                    return folder
-        msg = f"no project {project_id} in {self._root}"
-        raise ProjectNotFoundError(msg)
+            entry = self._index().get(project_id)
+            if entry is None:
+                msg = f"no project {project_id} in {self._root}"
+                raise ProjectNotFoundError(msg)
+            _, paths = entry
+            if len(paths) > 1:
+                names = ", ".join(str(p) for p in paths)
+                msg = f"project {project_id} is in several folders ({names}); open one of them"
+                raise ProjectConflictError(msg)
+            return self._folder_at(paths[0])
 
     def open_path(self, path: Path) -> ProjectFolder:
         """Open a project folder anywhere on disk; it joins the library for this session.
@@ -175,8 +207,12 @@ class ProjectLibrary:
             finally:
                 folder.close()
             with self._lock:
-                target = self._free_path(unpacked.name.removesuffix(FOLDER_SUFFIX))
-                unpacked.rename(target)
+                target = self._free_path(folder_name(unpacked.name.removesuffix(FOLDER_SUFFIX)))
+                try:
+                    replace_path(unpacked, target)
+                except OSError as error:
+                    msg = f"cannot move the imported project to {target}: {error}"
+                    raise ProjectStorageError(msg) from error
                 return self._folder_at(target)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
@@ -189,12 +225,47 @@ class ProjectLibrary:
         found = {p.resolve() for p in self._root.glob(f"*{FOLDER_SUFFIX}") if p.is_dir()}
         return sorted(found | known)
 
+    def _index(self) -> dict[ProjectId, tuple[Project, tuple[Path, ...]]]:
+        """Each project with every folder holding it; an open folder's project is the one shown."""
+        with self._lock:
+            open_at = {f.path.resolve(): f for f in self._open.values()}
+            found: dict[ProjectId, tuple[Project, list[Path]]] = {}
+            for path in self._candidate_paths():
+                opened = open_at.get(path)
+                try:
+                    project = (
+                        opened.load_project() if opened is not None else ProjectFolder.peek(path)
+                    )
+                except ProjectStorageError as error:
+                    _LOGGER.warning("skipping %s: %s", path.name, error)
+                    continue
+                if project.id in found:
+                    _, paths = found[project.id]
+                    paths.append(path)
+                    if opened is not None:
+                        found[project.id] = (project, paths)
+                    _LOGGER.warning(
+                        "project %s is in several folders: %s", project.id, [p.name for p in paths]
+                    )
+                else:
+                    found[project.id] = (project, [path])
+            return {pid: (project, tuple(paths)) for pid, (project, paths) in found.items()}
+
     def _holds(self, project_id: ProjectId) -> bool:
-        try:
-            self.folder(project_id)
-        except ProjectNotFoundError:
-            return False
-        return True
+        return project_id in self._open or project_id in self._index()
+
+    def _remove_stale_staging(self) -> None:
+        now = time.time()
+        for path in self._root.iterdir():
+            staging = path.name.startswith(_IMPORT_PREFIX) or (
+                path.name.startswith(".") and path.name.endswith(_BUILDING_SUFFIX)
+            )
+            try:
+                if staging and path.is_dir() and now - path.stat().st_mtime > _STALE_STAGING_S:
+                    _LOGGER.info("removing %s, left by an import or creation that stopped", path)
+                    shutil.rmtree(path)
+            except OSError as error:
+                _LOGGER.warning("cannot remove %s: %s", path, error)
 
     def _folder_at(self, path: Path) -> ProjectFolder:
         resolved = path.resolve()
@@ -226,6 +297,8 @@ class ProjectLibrary:
 def folder_name(project_name: str) -> str:
     """A file-system-safe folder name for a project, without the ``.clarivo`` suffix."""
     name = _UNSAFE_CHARACTERS.sub("-", project_name).strip().rstrip(". ")
+    if all(unicodedata.category(c) in _INVISIBLE_CATEGORIES for c in name):
+        name = ""
     name = name[:_MAX_NAME_CHARACTERS].rstrip(". ")
     if not name or name.startswith("."):
         name = f"{_FALLBACK_NAME}{('-' + name) if name else ''}".rstrip(".")

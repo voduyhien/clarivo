@@ -26,6 +26,7 @@ from clarivo.dsp.windowing import LinearIr
 from clarivo.ports.errors import (
     InvalidPortValueError,
     ProjectFormatTooNewError,
+    ProjectLockedError,
     ProjectStorageError,
 )
 from clarivo.ports.measurement_store import (
@@ -86,7 +87,7 @@ def folder(tmp_path: Path, project: Project) -> Iterator[ProjectFolder]:
 class TestLayout:
     def test_a_new_folder_has_the_adr_0008_layout(self, folder: ProjectFolder) -> None:
         names = sorted(p.name for p in folder.path.iterdir())
-        assert names == ["ir", PROJECT_FILE, "reports", "snapshots"]
+        assert names == [".clarivo.lock", "ir", PROJECT_FILE, "reports", "snapshots"]
 
     def test_no_temporary_folder_is_left_beside_it(self, folder: ProjectFolder) -> None:
         assert [p.name for p in folder.path.parent.iterdir()] == ["a.clarivo"]
@@ -280,7 +281,7 @@ class TestCrashes:
                 Path({str(path)!r}) / "project.sqlite", isolation_level=None, factory=Dying
             )
             f._connection.close()
-            f._connection = dying
+            f._db = dying
             f.save_project(dataclasses.replace(project, name="Half written", rooms=()))
             """
         )
@@ -314,7 +315,7 @@ class TestVersions:
         with connection:
             connection.execute("DELETE FROM meta")
         connection.close()
-        with pytest.raises(ProjectStorageError, match="no schema version"):
+        with pytest.raises(ProjectStorageError, match="no valid schema version"):
             ProjectFolder.open(path)
 
 
@@ -364,6 +365,7 @@ class TestMigrations:
         path = folder.path
         folder.close()
         monkeypatch.setattr(schema, "SCHEMA_VERSION", 2)
+        monkeypatch.setattr(schema, "JSON_FORMAT_OF_VERSION", {1: 1, 2: 1})
         monkeypatch.setattr(schema, "MIGRATIONS", (lambda c: c.execute("CREATE TABLE v2 (x)"),))
         again = ProjectFolder.open(path)
         try:
@@ -402,3 +404,121 @@ class TestSnapshots:
         (folder.path / "snapshots" / "x.json").write_text("[1, 2]", encoding="utf-8")
         with pytest.raises(ProjectStorageError, match="not a JSON object"):
             folder.load_snapshot("x")
+
+
+class TestLockedDatabase:
+    """Review B1: a failed COMMIT must not leave the connection inside a transaction."""
+
+    def test_a_save_blocked_by_a_reader_fails_then_the_next_one_works(
+        self, folder: ProjectFolder, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A second connection holds a read lock (another program reading the file), so the
+        # commit cannot get the exclusive lock; a short busy timeout keeps the test fast.
+        folder._connection.execute("PRAGMA busy_timeout = 100")
+        reader = sqlite3.connect(folder.path / PROJECT_FILE, isolation_level=None)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM project").fetchall()
+        with pytest.raises(ProjectStorageError, match="locked"):
+            folder.save_project(dataclasses.replace(project, name="first"))
+        assert not folder._connection.in_transaction
+        assert folder.load_project() == project  # nothing half-written is visible
+        reader.execute("ROLLBACK")
+        reader.close()
+        folder.save_project(dataclasses.replace(project, name="second"))
+        assert folder.load_project().name == "second"
+
+    def test_a_blocked_measurement_leaves_no_trace_and_can_be_retried(
+        self, folder: ProjectFolder, project: Project
+    ) -> None:
+        folder._connection.execute("PRAGMA busy_timeout = 100")
+        reader = sqlite3.connect(folder.path / PROJECT_FILE, isolation_level=None)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM measurements").fetchall()
+        record = _record(project.rooms[0].id)
+        with pytest.raises(ProjectStorageError):
+            folder.add(record)
+        reader.execute("ROLLBACK")
+        reader.close()
+        assert folder.list_records(record.room_id) == ()
+        folder.add(record)
+        assert folder.get(record.id).id == record.id
+
+    def test_a_version_below_one_is_refused(self, folder: ProjectFolder) -> None:
+        path = folder.path
+        folder.close()
+        connection = sqlite3.connect(path / PROJECT_FILE)
+        with connection:
+            connection.execute("UPDATE meta SET value = '0' WHERE key = 'schema_version'")
+        connection.close()
+        with pytest.raises(ProjectStorageError, match="no valid schema version"):
+            ProjectFolder.open(path)
+
+
+class TestFolderLock:
+    """Review B2: one opener per folder, so no one deletes a WAV another one is writing."""
+
+    def test_a_second_opener_is_refused_until_the_first_closes(self, folder: ProjectFolder) -> None:
+        with pytest.raises(ProjectLockedError, match="another Clarivo"):
+            ProjectFolder.open(folder.path)
+        folder.close()
+        ProjectFolder.open(folder.path).close()
+
+    def test_a_refused_opener_deletes_nothing(
+        self, folder: ProjectFolder, project: Project
+    ) -> None:
+        # A WAV whose row is not committed yet looks like an orphan to a second opener.
+        in_flight = folder.path / "ir" / f"{uuid.uuid4()}.wav"
+        in_flight.write_bytes(b"being written")
+        with pytest.raises(ProjectLockedError):
+            ProjectFolder.open(folder.path)
+        assert in_flight.exists()
+
+    def test_the_lock_dies_with_the_process(self, folder: ProjectFolder, tmp_path: Path) -> None:
+        path = folder.path
+        folder.close()
+        script = (
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "from clarivo.adapters.sqlite_repo.folder import ProjectFolder\n"
+            "ProjectFolder.open(Path(sys.argv[1]))\n"
+            "os._exit(3)\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", script, str(path)], check=False, capture_output=True
+        )
+        assert done.returncode == 3, done.stderr.decode()
+        ProjectFolder.open(path).close()
+
+    def test_a_closed_folder_reports_it_is_closed(self, folder: ProjectFolder) -> None:
+        folder.close()
+        with pytest.raises(ProjectStorageError, match="closed"):
+            folder.load_project()
+        folder.close()  # closing twice does nothing
+
+
+class TestPeek:
+    def test_peek_reads_without_locking(self, folder: ProjectFolder, project: Project) -> None:
+        assert ProjectFolder.peek(folder.path) == project
+
+    def test_peek_refuses_a_folder_without_project(self, tmp_path: Path) -> None:
+        with pytest.raises(ProjectStorageError, match="not a Clarivo project folder"):
+            ProjectFolder.peek(tmp_path)
+
+    def test_peek_reports_an_unreadable_file(self, tmp_path: Path) -> None:
+        (tmp_path / PROJECT_FILE).write_bytes(b"not sqlite at all, " * 20)
+        with pytest.raises(ProjectStorageError, match="not a database"):
+            ProjectFolder.peek(tmp_path)
+
+
+class TestJsonFormatCheck:
+    def test_a_mismatched_json_format_is_refused(self, folder: ProjectFolder) -> None:
+        path = folder.path
+        folder.close()
+        connection = sqlite3.connect(path / PROJECT_FILE)
+        with connection:
+            connection.execute("UPDATE meta SET value = '99' WHERE key = 'json_format'")
+        connection.close()
+        with pytest.raises(ProjectStorageError, match="JSON format"):
+            ProjectFolder.open(path)
+        with pytest.raises(ProjectStorageError, match="JSON format"):
+            ProjectFolder.peek(path)
