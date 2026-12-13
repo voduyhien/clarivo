@@ -7,9 +7,9 @@ never multiplied into stored data). Together with the record go the figures ADR-
 the stimulus level, the ``CL_MeasIn`` gain of an M23 measurement, and, for talker paths, the id
 of the talker reference R they are normalised by.
 
-Kept apart from ``ProjectRepository`` (one small port per job, CLAUDE.md §2). The SQLite adapter
-with IR WAV files (ADR-0008) comes later; the geometry and configuration hashes that tell which
-measurements are stale come with task 3.2.
+Kept apart from ``ProjectRepository`` (one small port per job, CLAUDE.md §2). A record also names
+its measurement session and carries the fingerprint of the room objects and wiring it depended
+on, which tells when it must be measured again (ADR-0008, task 3.2).
 """
 
 from __future__ import annotations
@@ -30,6 +30,8 @@ from clarivo.ports.errors import InvalidPortValueError
 from clarivo.ports.placement import MicAtPoint, MicAtSeat, MicAtTalkerReference, MicPlacement
 
 MeasurementId = NewType("MeasurementId", UUID)
+# Identity of a measurement session (overview §5: date, engineer, room conditions).
+SessionId = NewType("SessionId", UUID)
 # Identity of an M23 level calibration (ADR-0002, glossary); None on a record means uncalibrated.
 CalibrationId = NewType("CalibrationId", str)
 
@@ -85,6 +87,38 @@ class LobeReceiver:
 PathSource = ZoneSource | OutputSource | TalkerSource
 Receiver = LobeReceiver | MicPlacement
 
+
+@dataclass(frozen=True, slots=True)
+class FingerprintPart:
+    """The digest of one thing a measurement depended on.
+
+    Attributes:
+        key: What it is, e.g. ``"room"`` or ``"zone:<id>"`` (``application.staleness``).
+        digest: Hex digest of its state when measured; ``"absent"`` if it did not exist.
+    """
+
+    key: str
+    digest: str
+
+    def __post_init__(self) -> None:
+        if not self.key or not self.digest:
+            msg = "a fingerprint part needs a key and a digest"
+            raise InvalidPortValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class Fingerprint:
+    """The geometry and wiring a measurement depended on, part by part (ADR-0008)."""
+
+    parts: tuple[FingerprintPart, ...]
+
+    def __post_init__(self) -> None:
+        keys = [p.key for p in self.parts]
+        if keys != sorted(set(keys)):
+            msg = f"fingerprint parts must have unique keys in sorted order, got {keys}"
+            raise InvalidPortValueError(msg)
+
+
 _SOURCE_OF_KIND: dict[MeasurementKind, type | None] = {
     MeasurementKind.LINE_CHECK: OutputSource,
     MeasurementKind.NOISE: None,
@@ -130,6 +164,8 @@ class MeasurementRecord:
         talker_reference_id: For D and M, the talker reference R they are normalised by.
         calibration_id: M23 level calibration in force; None when the M23 was uncalibrated
             (ADR-0002, glossary).
+        session_id: Measurement session it was taken in; None outside a session.
+        fingerprint: What it depended on when measured; None if not tracked.
     """
 
     id: MeasurementId
@@ -145,6 +181,8 @@ class MeasurementRecord:
     meas_in_gain_db: float | None = None
     talker_reference_id: MeasurementId | None = None
     calibration_id: CalibrationId | None = None
+    session_id: SessionId | None = None
+    fingerprint: Fingerprint | None = None
 
     def __post_init__(self) -> None:
         self._check_source()

@@ -63,11 +63,19 @@ from clarivo.ports.errors import (
 )
 from clarivo.ports.measurement_store import (
     CalibrationId,
+    Fingerprint,
     MeasurementId,
     MeasurementKind,
     MeasurementRecord,
     PathSource,
     Receiver,
+    SessionId,
+)
+from clarivo.ports.project_state import (
+    MeasurementSession,
+    RoomConditions,
+    WorkflowState,
+    WorkflowStep,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,6 +118,23 @@ class _RecordData:
     calibration_id: CalibrationId | None
     time_zero_sample: int
     fs_hz: float
+    session_id: SessionId | None = None  # since file version 2
+    fingerprint: Fingerprint | None = None  # since file version 2
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _SessionData:
+    """A session's row; ``started_at`` is ISO 8601 with its time zone."""
+
+    started_at: str
+    engineer: str
+    conditions: RoomConditions
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _WorkflowData:
+    current_step: WorkflowStep
+    connection_checked_at: str | None
 
 
 class ProjectFolder:
@@ -376,6 +401,108 @@ class ProjectFolder:
             found = rows.fetchall()
         return tuple(self._record(row) for row in found)
 
+    # ------------------------------------------------------------------ sessions, workflow
+
+    def add_session(self, session: MeasurementSession) -> None:
+        """Store a measurement session.
+
+        Raises:
+            InvalidPortValueError: If a session with the same id is already stored.
+            ProjectStorageError: If writing fails.
+        """
+        data = _SessionData(session.started_at.isoformat(), session.engineer, session.conditions)
+        with self._lock:
+            known = self._connection.execute(
+                "SELECT 1 FROM sessions WHERE id = ?", (str(session.id),)
+            ).fetchone()
+            if known is not None:
+                msg = f"session {session.id} is already stored"
+                raise InvalidPortValueError(msg)
+            self._write(
+                "INSERT INTO sessions (id, room_id, sort_key, data) VALUES (?, ?, ?, ?)",
+                (
+                    str(session.id),
+                    str(session.room_id),
+                    (session.started_at - _EPOCH) // _MICROSECOND,
+                    _dump(to_json(data)),
+                ),
+            )
+
+    def list_sessions(self, room_id: RoomId) -> tuple[MeasurementSession, ...]:
+        """Sessions of a room, oldest first (ties in insertion order).
+
+        Raises:
+            ProjectStorageError: If a stored session is damaged.
+        """
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT id, data FROM sessions WHERE room_id = ? ORDER BY sort_key, rowid",
+                (str(room_id),),
+            ).fetchall()
+        sessions = []
+        for session_id, text in rows:
+            try:
+                data = from_json(_SessionData, _parse(text))
+                sessions.append(
+                    MeasurementSession(
+                        SessionId(uuid.UUID(session_id)),
+                        room_id,
+                        datetime.fromisoformat(data.started_at),
+                        data.engineer,
+                        data.conditions,
+                    )
+                )
+            except (SerializationError, PortError, ValueError) as error:
+                msg = f"session {session_id} in {self._path} is damaged: {error}"
+                raise ProjectStorageError(msg) from error
+        return tuple(sessions)
+
+    def load_workflow(self, room_id: RoomId) -> WorkflowState:
+        """The room's place in the wizard, or step ① if none was saved.
+
+        Raises:
+            ProjectStorageError: If the stored state is damaged.
+        """
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT data FROM workflow WHERE room_id = ?", (str(room_id),)
+            ).fetchone()
+        if row is None:
+            return WorkflowState(room_id)
+        try:
+            data = from_json(_WorkflowData, _parse(row[0]))
+            checked = data.connection_checked_at
+            return WorkflowState(
+                room_id,
+                data.current_step,
+                None if checked is None else datetime.fromisoformat(checked),
+            )
+        except (SerializationError, PortError, ValueError) as error:
+            msg = f"the workflow of room {room_id} in {self._path} is damaged: {error}"
+            raise ProjectStorageError(msg) from error
+
+    def save_workflow(self, state: WorkflowState) -> None:
+        """Store the room's place in the wizard.
+
+        Raises:
+            ProjectStorageError: If writing fails.
+        """
+        checked = state.connection_checked_at
+        data = _WorkflowData(state.current_step, None if checked is None else checked.isoformat())
+        with self._lock:
+            self._write(
+                "INSERT OR REPLACE INTO workflow (room_id, data) VALUES (?, ?)",
+                (str(state.room_id), _dump(to_json(data))),
+            )
+
+    def _write(self, statement: str, parameters: tuple[object, ...]) -> None:
+        try:
+            with schema.transaction(self._connection):
+                self._connection.execute(statement, parameters)
+        except sqlite3.Error as error:
+            msg = f"cannot write to {self._path / PROJECT_FILE}: {error}"
+            raise ProjectStorageError(msg) from error
+
     # ---------------------------------------------------------------------------- snapshots
 
     def save_snapshot(self, name: str, data: JsonObject) -> None:
@@ -468,6 +595,8 @@ class ProjectFolder:
                 meas_in_gain_db=data.meas_in_gain_db,
                 talker_reference_id=data.talker_reference_id,
                 calibration_id=data.calibration_id,
+                session_id=data.session_id,
+                fingerprint=data.fingerprint,
             )
         except (SerializationError, PortError, DspError, ValueError, KeyError) as error:
             if isinstance(error, ProjectStorageError):
@@ -570,6 +699,8 @@ def _record_data(record: MeasurementRecord) -> _RecordData:
         calibration_id=record.calibration_id,
         time_zero_sample=record.ir.time_zero_sample,
         fs_hz=record.ir.fs_hz,
+        session_id=record.session_id,
+        fingerprint=record.fingerprint,
     )
 
 
