@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Final
 
 from clarivo.adapters.sqlite_repo.archive import export_archive, unpack_archive
-from clarivo.adapters.sqlite_repo.folder import FOLDER_SUFFIX, ProjectFolder
+from clarivo.adapters.sqlite_repo.folder import FOLDER_SUFFIX, PROJECT_FILE, ProjectFolder
 from clarivo.adapters.sqlite_repo.wav import replace_path
 from clarivo.domain.room import Project, ProjectId
 from clarivo.ports.errors import (
@@ -74,7 +74,8 @@ class ProjectLibrary:
         except OSError as error:
             msg = f"cannot create the project library {root}: {error}"
             raise ProjectStorageError(msg) from error
-        self._root = root
+        # Resolved once, so folders found by listing and folders opened here compare equal.
+        self._root = root.resolve()
         self._lock = threading.RLock()
         self._open: dict[ProjectId, ProjectFolder] = {}
         self._elsewhere: set[Path] = set()
@@ -99,8 +100,13 @@ class ProjectLibrary:
     def save(self, project: Project) -> None:
         """Save a project; a new one gets a new folder named after it.
 
+        A project is new only when every folder could be read: a folder that is busy, damaged,
+        in an older format or from a newer Clarivo might hold it, and a second folder with the
+        same id must never be made (review N1).
+
         Raises:
-            ProjectStorageError: If writing fails.
+            ProjectStorageError: If writing fails, or a folder that might hold the project
+                cannot be read.
         """
         with self._lock:
             try:
@@ -115,14 +121,24 @@ class ProjectLibrary:
         """Every readable project of the library and of folders opened from elsewhere.
 
         Each project is listed once, even when copied folders hold it (see :meth:`conflicts`).
-        A folder that cannot be read is left out and logged; opening it shows the reason.
+        A folder that cannot be read is left out here and named by :meth:`unreadable`.
         """
-        return tuple(project for project, _ in self._index().values())
+        projects, _ = self._index()
+        return tuple(project for project, _ in projects.values())
+
+    def unreadable(self) -> dict[Path, str]:
+        """Folders that could not be read now, with the reason, for the list to show.
+
+        They may be busy, damaged, in an older format (opening them upgrades them) or from a
+        newer Clarivo. :meth:`open_path` opens one, or reports why it cannot.
+        """
+        _, unreadable = self._index()
+        return unreadable
 
     def conflicts(self) -> dict[ProjectId, tuple[Path, ...]]:
         """Projects held by more than one folder, with those folders; the engineer picks one."""
         with self._lock:
-            index = self._index()
+            index, _ = self._index()
             return {
                 pid: paths
                 for pid, (_, paths) in index.items()
@@ -142,7 +158,13 @@ class ProjectLibrary:
         with self._lock:
             if project_id in self._open:
                 return self._open[project_id]
-            entry = self._index().get(project_id)
+            projects, unreadable = self._index()
+            entry = projects.get(project_id)
+            hiding = sorted(p.name for p in unreadable if _may_hold_a_project(p))
+            if entry is None and hiding:
+                names = ", ".join(hiding)
+                msg = f"project {project_id} not found; these folders could not be read: {names}"
+                raise ProjectStorageError(msg)
             if entry is None:
                 msg = f"no project {project_id} in {self._root}"
                 raise ProjectNotFoundError(msg)
@@ -221,15 +243,21 @@ class ProjectLibrary:
 
     def _candidate_paths(self) -> list[Path]:
         with self._lock:
-            known = {f.path for f in self._open.values()} | self._elsewhere
+            known = {f.path.resolve() for f in self._open.values()} | self._elsewhere
         found = {p.resolve() for p in self._root.glob(f"*{FOLDER_SUFFIX}") if p.is_dir()}
         return sorted(found | known)
 
-    def _index(self) -> dict[ProjectId, tuple[Project, tuple[Path, ...]]]:
-        """Each project with every folder holding it; an open folder's project is the one shown."""
+    def _index(
+        self,
+    ) -> tuple[dict[ProjectId, tuple[Project, tuple[Path, ...]]], dict[Path, str]]:
+        """Each project with every folder holding it, and the folders that could not be read.
+
+        An open folder's project is the one shown for its id.
+        """
         with self._lock:
             open_at = {f.path.resolve(): f for f in self._open.values()}
             found: dict[ProjectId, tuple[Project, list[Path]]] = {}
+            unreadable: dict[Path, str] = {}
             for path in self._candidate_paths():
                 opened = open_at.get(path)
                 try:
@@ -237,7 +265,8 @@ class ProjectLibrary:
                         opened.load_project() if opened is not None else ProjectFolder.peek(path)
                     )
                 except ProjectStorageError as error:
-                    _LOGGER.warning("skipping %s: %s", path.name, error)
+                    _LOGGER.warning("cannot read %s: %s", path.name, error)
+                    unreadable[path] = str(error)
                     continue
                 if project.id in found:
                     _, paths = found[project.id]
@@ -249,10 +278,14 @@ class ProjectLibrary:
                     )
                 else:
                     found[project.id] = (project, [path])
-            return {pid: (project, tuple(paths)) for pid, (project, paths) in found.items()}
+            projects = {pid: (project, tuple(paths)) for pid, (project, paths) in found.items()}
+            return projects, unreadable
 
     def _holds(self, project_id: ProjectId) -> bool:
-        return project_id in self._open or project_id in self._index()
+        """Whether the library may hold the id; an unreadable folder might, so it counts."""
+        projects, unreadable = self._index()
+        hiding = any(_may_hold_a_project(p) for p in unreadable)
+        return project_id in self._open or project_id in projects or hiding
 
     def _remove_stale_staging(self) -> None:
         now = time.time()
@@ -292,6 +325,15 @@ class ProjectLibrary:
             candidate = self._root / f"{name} ({number}){FOLDER_SUFFIX}"
             number += 1
         return candidate
+
+
+def _may_hold_a_project(path: Path) -> bool:
+    """Whether an unreadable folder might hold a project.
+
+    It might if it has a project file, or the placeholder iCloud Drive leaves when it moved the
+    file to the cloud. An empty folder holds none.
+    """
+    return (path / PROJECT_FILE).exists() or (path / f".{PROJECT_FILE}.icloud").exists()
 
 
 def folder_name(project_name: str) -> str:

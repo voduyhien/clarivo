@@ -2,9 +2,14 @@
 
 Only one opener may work on a folder: another one could take a WAV being written for an
 orphan and delete it, or save over the first one's changes. The lock is an OS file lock on
-``.clarivo.lock`` inside the folder (``flock`` on macOS, ``LockFileEx`` through ``msvcrt`` on
-Windows). The OS releases it when the process ends, even in a crash, so a stale lock never
-blocks the engineer. On a network share the lock is only as good as the share's locking.
+``.clarivo.lock`` inside the folder (``flock`` on macOS; ``msvcrt.locking``, that is
+``LockFile``, on Windows). The OS releases it when the process ends, even in a crash (Windows
+may take a moment), so a stale lock never blocks the engineer for long.
+
+The file itself is never written and never deleted: the lock is the OS lock, not the file's
+existence, so do not "clean it up". On a network share the lock is only as good as the
+share's locking; whether a macOS ``flock`` and a Windows byte-range lock on the same SMB file
+exclude each other is TO VERIFY on a share used from both systems.
 """
 
 from __future__ import annotations

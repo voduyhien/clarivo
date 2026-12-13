@@ -3,6 +3,7 @@
 import dataclasses
 import os
 import shutil
+import sqlite3
 import stat
 import time
 import uuid
@@ -482,3 +483,87 @@ class TestImportNames:
 )
 def test_more_unsafe_folder_names(name: str, expected: str) -> None:
     assert folder_name(name) == expected
+
+
+class TestNeverATwin:
+    """Review N1: a folder that cannot be read might hold the project; never make a second one."""
+
+    @pytest.fixture
+    def saved(self, library: ProjectLibrary) -> Project:
+        project = _project("A")
+        library.save(project)
+        library.close()
+        return project
+
+    def _folders(self, library: ProjectLibrary) -> list[str]:
+        return sorted(p.name for p in library.root.iterdir() if not p.name.startswith("."))
+
+    def test_a_busy_folder_blocks_the_save(self, library: ProjectLibrary, saved: Project) -> None:
+        holder = sqlite3.connect(
+            library.root / "A.clarivo" / "project.sqlite", isolation_level=None
+        )
+        holder.execute("BEGIN EXCLUSIVE")
+        try:
+            with pytest.raises(ProjectStorageError, match="could not be read"):
+                library.save(dataclasses.replace(saved, name="edited"))
+            assert list(library.unreadable()) == [(library.root / "A.clarivo").resolve()]
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+        assert self._folders(library) == ["A.clarivo"]
+        library.save(dataclasses.replace(saved, name="edited"))
+        assert self._folders(library) == ["A.clarivo"]
+
+    def test_a_damaged_folder_blocks_the_save(
+        self, library: ProjectLibrary, saved: Project
+    ) -> None:
+        connection = sqlite3.connect(library.root / "A.clarivo" / "project.sqlite")
+        with connection:
+            connection.execute("UPDATE project SET data = '{broken'")
+        connection.close()
+        with pytest.raises(ProjectStorageError):
+            library.save(dataclasses.replace(saved, name="edited"))
+        assert self._folders(library) == ["A.clarivo"]
+
+    def test_a_newer_folder_blocks_the_save(self, library: ProjectLibrary, saved: Project) -> None:
+        connection = sqlite3.connect(library.root / "A.clarivo" / "project.sqlite")
+        with connection:
+            connection.execute("UPDATE meta SET value = '999' WHERE key = 'schema_version'")
+        connection.close()
+        assert library.list_projects() == ()
+        assert "newer" in next(iter(library.unreadable().values()))
+        with pytest.raises(ProjectStorageError):
+            library.save(dataclasses.replace(saved, name="edited"))
+
+    def test_an_import_beside_an_unreadable_folder_gets_a_new_id(
+        self, library: ProjectLibrary, saved: Project, tmp_path: Path
+    ) -> None:
+        library.export_archive(saved.id, tmp_path / "a.clarivo.zip")
+        library.close()
+        connection = sqlite3.connect(library.root / "A.clarivo" / "project.sqlite")
+        with connection:
+            connection.execute("UPDATE project SET data = '{broken'")
+        connection.close()
+        folder = library.import_archive(tmp_path / "a.clarivo.zip")
+        assert folder.project_id != saved.id
+
+    def test_an_empty_folder_does_not_block(self, library: ProjectLibrary) -> None:
+        (library.root / "empty.clarivo").mkdir()
+        library.save(_project("B"))
+        assert "B.clarivo" in self._folders(library)
+
+
+def test_a_symlinked_root_lists_each_folder_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review N3: the folders opened here and the folders found by listing compare equal."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    library = ProjectLibrary(tmp_path / "link")
+    try:
+        project = _project("Q")
+        library.save(project)
+        assert library.list_projects() == (project,)
+        assert "several folders" not in caplog.text
+    finally:
+        library.close()

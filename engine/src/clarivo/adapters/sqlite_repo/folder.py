@@ -86,6 +86,9 @@ _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND: Final = timedelta(microseconds=1)
 # Seconds SQLite waits for a lock held by another connection to the same file.
 _BUSY_TIMEOUT_S: Final = 5.0
+# Listing waits only briefly for a folder another opener is writing: a save holds the lock for
+# milliseconds, and a list must not stall for seconds on each busy folder.
+_PEEK_TIMEOUT_S: Final = 0.5
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -185,14 +188,14 @@ class ProjectFolder:
             msg = f"{path} is not a Clarivo project folder (no {PROJECT_FILE})"
             raise ProjectStorageError(msg)
         try:
-            # mode=rw: an existing file only; a missing one is never created.
-            connection = sqlite3.connect(
-                f"{database.as_uri()}?mode=rw", uri=True, timeout=_BUSY_TIMEOUT_S
-            )
+            # A plain path, not a file: URI, which SQLite refuses for a Windows network share
+            # (review N2); the is_file check above keeps it from creating a file.
+            connection = sqlite3.connect(database, timeout=_PEEK_TIMEOUT_S)
         except sqlite3.Error as error:
             msg = f"cannot read {database}: {error}"
             raise ProjectStorageError(msg) from error
         try:
+            connection.execute("PRAGMA query_only = ON")
             connection.execute("PRAGMA trusted_schema = OFF")
             version = schema.read_version(connection)
             schema.check_openable(version)
@@ -262,10 +265,12 @@ class ProjectFolder:
     def close(self) -> None:
         """Close the database; the folder object cannot be used afterwards."""
         with self._lock:
-            if self._db is not None:
-                self._db.close()
-                self._db = None
-            self._folder_lock.release()
+            try:
+                if self._db is not None:
+                    db, self._db = self._db, None
+                    db.close()
+            finally:
+                self._folder_lock.release()
 
     # ------------------------------------------------------------------------------ project
 

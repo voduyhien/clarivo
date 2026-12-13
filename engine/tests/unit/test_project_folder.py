@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -454,6 +455,10 @@ class TestLockedDatabase:
             ProjectFolder.open(path)
 
 
+_LOCK_RETRIES = 20
+_LOCK_RETRY_S = 0.1
+
+
 class TestFolderLock:
     """Review B2: one opener per folder, so no one deletes a WAV another one is writing."""
 
@@ -487,7 +492,16 @@ class TestFolderLock:
             [sys.executable, "-c", script, str(path)], check=False, capture_output=True
         )
         assert done.returncode == 3, done.stderr.decode()
-        ProjectFolder.open(path).close()
+        # Windows releases a dead process's locks "after the process ends", not at once
+        # (LockFile docs, review N4): retry for up to 2 s.
+        for _ in range(_LOCK_RETRIES):
+            try:
+                ProjectFolder.open(path).close()
+                break
+            except ProjectLockedError:
+                time.sleep(_LOCK_RETRY_S)
+        else:
+            pytest.fail("the lock of the dead process was never released")
 
     def test_a_closed_folder_reports_it_is_closed(self, folder: ProjectFolder) -> None:
         folder.close()
