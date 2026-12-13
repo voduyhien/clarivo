@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Final
 
+from clarivo.application.serialization import FORMAT_VERSION
 from clarivo.ports.errors import ProjectFormatTooNewError, ProjectStorageError
 
 Migration = Callable[[sqlite3.Connection], object]
@@ -22,6 +23,10 @@ Migration = Callable[[sqlite3.Connection], object]
 # Version of the file layout this Clarivo writes.
 SCHEMA_VERSION: Final = 1
 VERSION_KEY: Final = "schema_version"
+JSON_FORMAT_KEY: Final = "json_format"
+# The JSON format (application.serialization.FORMAT_VERSION) each file version holds. A new
+# JSON format therefore always comes with a new file version and a migration of the documents.
+JSON_FORMAT_OF_VERSION: Final[dict[int, int]] = {1: 1}
 
 _CREATE_V1: Final = (
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -64,8 +69,9 @@ def create(connection: sqlite3.Connection) -> None:
     with transaction(connection):
         for statement in _CREATE_V1:
             connection.execute(statement)
-        connection.execute(
-            "INSERT INTO meta (key, value) VALUES (?, ?)", (VERSION_KEY, str(SCHEMA_VERSION))
+        connection.executemany(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            [(VERSION_KEY, str(SCHEMA_VERSION)), (JSON_FORMAT_KEY, str(FORMAT_VERSION))],
         )
     migrate(connection, migrations=MIGRATIONS, target=SCHEMA_VERSION)
 

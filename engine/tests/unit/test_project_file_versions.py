@@ -8,6 +8,7 @@ edit an old one.
 import hashlib
 import importlib.util
 import shutil
+import sqlite3
 from pathlib import Path
 from types import ModuleType
 
@@ -16,6 +17,7 @@ import pytest
 
 from clarivo.adapters.sqlite_repo import schema
 from clarivo.adapters.sqlite_repo.folder import ProjectFolder
+from clarivo.application.serialization import FORMAT_VERSION
 
 DATA = Path(__file__).parents[1] / "data" / "project_files"
 
@@ -60,3 +62,24 @@ def test_a_version_1_folder_opens_with_everything_in_it(v1_copy: Path) -> None:
 
 def test_this_clarivo_writes_version_1_or_later() -> None:
     assert schema.SCHEMA_VERSION >= 1
+
+
+def test_a_new_json_format_needs_a_new_file_version() -> None:
+    # Raising FORMAT_VERSION alone would make old files unreadable: the file version (and a
+    # migration of the stored documents) must move with it.
+    assert schema.JSON_FORMAT_OF_VERSION[schema.SCHEMA_VERSION] == FORMAT_VERSION
+    assert sorted(schema.JSON_FORMAT_OF_VERSION) == list(range(1, schema.SCHEMA_VERSION + 1))
+
+
+def test_a_new_file_records_its_json_format(tmp_path: Path) -> None:
+    maker = _maker()
+    folder = ProjectFolder.create(tmp_path / "x.clarivo", maker.expected_project())
+    folder.close()
+    connection = sqlite3.connect(tmp_path / "x.clarivo" / "project.sqlite")
+    try:
+        row = connection.execute(
+            "SELECT value FROM meta WHERE key = ?", (schema.JSON_FORMAT_KEY,)
+        ).fetchone()
+    finally:
+        connection.close()
+    assert row == (str(FORMAT_VERSION),)
