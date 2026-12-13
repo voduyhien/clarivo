@@ -108,9 +108,16 @@ class FingerprintPart:
 
 @dataclass(frozen=True, slots=True)
 class Fingerprint:
-    """The geometry and wiring a measurement depended on, part by part (ADR-0008)."""
+    """The geometry and wiring a measurement depended on, part by part (ADR-0008).
+
+    Attributes:
+        parts: One digest per thing depended on, keys unique and sorted.
+        version: The digest rules used (``application.staleness.FINGERPRINT_VERSION``); a
+            fingerprint made with other rules cannot be compared and is reported as unknown.
+    """
 
     parts: tuple[FingerprintPart, ...]
+    version: int = 1
 
     def __post_init__(self) -> None:
         keys = [p.key for p in self.parts]

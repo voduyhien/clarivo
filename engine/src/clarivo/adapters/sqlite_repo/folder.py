@@ -410,7 +410,7 @@ class ProjectFolder:
             InvalidPortValueError: If a session with the same id is already stored.
             ProjectStorageError: If writing fails.
         """
-        data = _SessionData(session.started_at.isoformat(), session.engineer, session.conditions)
+        data = _session_data(session)
         with self._lock:
             known = self._connection.execute(
                 "SELECT 1 FROM sessions WHERE id = ?", (str(session.id),)
@@ -487,8 +487,7 @@ class ProjectFolder:
         Raises:
             ProjectStorageError: If writing fails.
         """
-        checked = state.connection_checked_at
-        data = _WorkflowData(state.current_step, None if checked is None else checked.isoformat())
+        data = _workflow_data(state)
         with self._lock:
             self._write(
                 "INSERT OR REPLACE INTO workflow (room_id, data) VALUES (?, ?)",
@@ -702,6 +701,15 @@ def _record_data(record: MeasurementRecord) -> _RecordData:
         session_id=record.session_id,
         fingerprint=record.fingerprint,
     )
+
+
+def _session_data(session: MeasurementSession) -> _SessionData:
+    return _SessionData(session.started_at.isoformat(), session.engineer, session.conditions)
+
+
+def _workflow_data(state: WorkflowState) -> _WorkflowData:
+    checked = state.connection_checked_at
+    return _WorkflowData(state.current_step, None if checked is None else checked.isoformat())
 
 
 def _dump(data: JsonValue) -> str:

@@ -126,3 +126,26 @@ class TestFailures:
     def test_limit_must_be_positive(self, repository: _FailingRepository) -> None:
         with pytest.raises(EditorError):
             ProjectEditor(repository, _project(), history_limit=0)
+
+
+class TestOtherWriters:
+    def test_a_change_saved_elsewhere_is_never_overwritten(
+        self, editor: ProjectEditor, repository: _FailingRepository
+    ) -> None:
+        editor.apply("B", _rename("B"))
+        repository.save(dataclasses.replace(editor.project, client="saved elsewhere"))
+        with pytest.raises(EditorError, match="outside this editor"):
+            editor.undo()
+        with pytest.raises(EditorError, match="outside this editor"):
+            editor.apply("C", _rename("C"))
+        assert repository.load(editor.project.id).client == "saved elsewhere"
+
+    def test_reload_starts_again_from_the_stored_project(
+        self, editor: ProjectEditor, repository: _FailingRepository
+    ) -> None:
+        editor.apply("B", _rename("B"))
+        repository.save(dataclasses.replace(editor.project, client="saved elsewhere"))
+        assert editor.reload().client == "saved elsewhere"
+        assert not editor.can_undo
+        editor.apply("C", _rename("C"))
+        assert repository.load(editor.project.id).name == "C"

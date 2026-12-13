@@ -5,6 +5,11 @@ The domain is immutable, so undoing is going back to the project before the edit
 undo and redo is saved at once; if saving fails, nothing changes and the error is raised.
 The history lives for the session only (P3) and holds the last ``HISTORY_LIMIT`` steps.
 Measurements are not project edits and are never undone here.
+
+The editor expects to be the only writer of its project. Before each save it checks that the
+stored project is still the one it last saw; if something else saved meanwhile, it refuses
+rather than overwrite that change, and :meth:`ProjectEditor.reload` starts again from the
+stored project (review S4).
 """
 
 from __future__ import annotations
@@ -94,7 +99,7 @@ class ProjectEditor:
                 raise EditorError(msg)
             if after == before:
                 return before
-            self._repository.save(after)
+            self._save(after)
             self._project = after
             self._undo.append(_Step(label, before, after))
             self._redo.clear()
@@ -112,7 +117,7 @@ class ProjectEditor:
                 msg = "nothing to undo"
                 raise EditorError(msg)
             step = self._undo[-1]
-            self._repository.save(step.before)
+            self._save(step.before)
             self._undo.pop()
             self._redo.append(step)
             self._project = step.before
@@ -130,8 +135,28 @@ class ProjectEditor:
                 msg = "nothing to redo"
                 raise EditorError(msg)
             step = self._redo[-1]
-            self._repository.save(step.after)
+            self._save(step.after)
             self._redo.pop()
             self._undo.append(step)
             self._project = step.after
             return step.after
+
+    def reload(self) -> Project:
+        """Start again from the stored project, forgetting the history.
+
+        Raises:
+            ProjectNotFoundError: If the project is no longer stored.
+            ProjectStorageError: If it cannot be read.
+        """
+        with self._lock:
+            self._project = self._repository.load(self._project.id)
+            self._undo.clear()
+            self._redo.clear()
+            return self._project
+
+    def _save(self, project: Project) -> None:
+        stored = self._repository.load(self._project.id)
+        if stored != self._project:
+            msg = "the project was changed outside this editor; reload it before editing"
+            raise EditorError(msg)
+        self._repository.save(project)

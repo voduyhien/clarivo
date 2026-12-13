@@ -15,9 +15,17 @@ Which step needs which (proposed, Hiển to confirm with the mockup review):
 - ⑦ needs ④, ⑤ and ⑥, and stays locked until the Phase 1 gate is passed
   (docs/decisions/2026-12-13-phase3-before-gates.md); ⑧ needs ⑦, ⑨ needs ⑧.
 
-A measurement counts only if it is not stale (:mod:`clarivo.application.staleness`). Missing
-items are machine keys (``"lobe:<id>"``, ``"zone:<id>@point:<id>"`` ...) for the UI to word.
-Going back to an earlier step is always allowed.
+A measurement counts while it is usable (:mod:`clarivo.application.staleness`): a part it
+depended on that moved makes it count no more; a change to the room itself, or a record whose
+staleness is unknown, only adds a warning to its step. Missing items are machine keys
+(``"lobe:<id>"``, ``"zone:<id>@point:<id>"``, ``"issue:<code>"`` ...) for the UI to word.
+
+⑤ and ⑥ ask for the measurement points of ① (overview §6: "tại mỗi điểm"); a measurement at a
+seat is kept and used, but does not stand for a point.
+
+Going back to the shown step or any earlier one is always allowed, even to a step that a later
+change locked, so its results can be read; :func:`clamp` moves a shown step that became locked
+back to where work can go on.
 """
 
 from __future__ import annotations
@@ -28,8 +36,9 @@ from enum import Enum
 from typing import Final
 
 from clarivo.application.errors import WorkflowError
-from clarivo.application.staleness import stale_parts
+from clarivo.application.staleness import assess
 from clarivo.domain.room import Room
+from clarivo.domain.validation import validate_room
 from clarivo.ports.measurement_store import (
     LobeReceiver,
     MeasurementKind,
@@ -62,12 +71,15 @@ class StepStatus:
         state: Where it stands.
         missing: What is still to do, as machine keys; empty when done.
         blocked_by: Steps or gates that keep it locked; empty unless locked.
+        warnings: Why some of its measurements may need a look (``"room"``,
+            ``"fingerprint:unknown"``), sorted.
     """
 
     step: WorkflowStep
     state: StepState
     missing: tuple[str, ...] = ()
     blocked_by: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 _NEEDS: Final[dict[WorkflowStep, tuple[WorkflowStep, ...]]] = {
@@ -104,10 +116,24 @@ def step_statuses(
         state: Its saved workflow state.
         phase_1_gate_passed: Whether the Phase 1 gate is passed (unlocks ⑦).
     """
-    fresh = [r for r in records if r.room_id == room.id and not stale_parts(room, r.fingerprint)]
+    if state.room_id != room.id:
+        msg = f"the workflow state is of room {state.room_id}, not {room.id}"
+        raise WorkflowError(msg)
+    fresh: list[MeasurementRecord] = []
+    warnings: dict[MeasurementKind, set[str]] = {}
+    for record in records:
+        if record.room_id != room.id:
+            continue
+        found = assess(room, record.fingerprint)
+        if found.usable:
+            fresh.append(record)
+            warnings.setdefault(record.kind, set()).update(found.warnings)
     statuses: dict[WorkflowStep, StepStatus] = {}
     for step in WorkflowStep:
         missing, started = _work(step, room, fresh, state)
+        noted = tuple(
+            sorted(set().union(*(warnings.get(k, set()) for k in _KINDS_OF_STEP.get(step, ()))))
+        )
         blockers = [f"step:{need.value}" for need in _NEEDS[step]]
         blockers = [
             b
@@ -117,12 +143,12 @@ def step_statuses(
         if step is WorkflowStep.DESIGN and not phase_1_gate_passed:
             blockers.append(PHASE_1_GATE)
         if blockers:
-            statuses[step] = StepStatus(step, StepState.LOCKED, missing, tuple(blockers))
+            statuses[step] = StepStatus(step, StepState.LOCKED, missing, tuple(blockers), noted)
         elif not missing:
-            statuses[step] = StepStatus(step, StepState.DONE)
+            statuses[step] = StepStatus(step, StepState.DONE, warnings=noted)
         else:
             open_state = StepState.IN_PROGRESS if started else StepState.READY
-            statuses[step] = StepStatus(step, open_state, missing)
+            statuses[step] = StepStatus(step, open_state, missing, warnings=noted)
     return tuple(statuses.values())
 
 
@@ -132,13 +158,26 @@ def go_to(
     """The state with ``step`` shown.
 
     Raises:
-        WorkflowError: If the step is locked.
+        WorkflowError: If the step is locked and after the step shown now.
     """
     status = next(s for s in statuses if s.step is step)
-    if status.state is StepState.LOCKED:
+    going_back = step.value <= state.current_step.value
+    if status.state is StepState.LOCKED and not going_back:
         msg = f"step {step.value} is locked by {', '.join(status.blocked_by)}"
         raise WorkflowError(msg)
     return replace(state, current_step=step)
+
+
+def clamp(state: WorkflowState, statuses: tuple[StepStatus, ...]) -> WorkflowState:
+    """Move a shown step that became locked back to the first step where work can go on.
+
+    Use when a project is opened or the room changed; a step that is open stays shown.
+    """
+    shown = next(s for s in statuses if s.step is state.current_step)
+    if shown.state is not StepState.LOCKED:
+        return state
+    workable = [s.step for s in statuses if s.state in (StepState.READY, StepState.IN_PROGRESS)]
+    return replace(state, current_step=workable[0] if workable else WorkflowStep.LAYOUT)
 
 
 def _work(
@@ -159,7 +198,9 @@ def _work(
 
 
 def _layout_missing(room: Room) -> tuple[str, ...]:
-    missing = []
+    missing = [
+        f"issue:{code}" for code in sorted({i.code.value for i in validate_room(room).errors})
+    ]
     if not room.zones:
         missing.append("zones")
     if not room.lobes:

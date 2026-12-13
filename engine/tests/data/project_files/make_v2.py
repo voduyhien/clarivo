@@ -64,7 +64,7 @@ def expected_record() -> MeasurementRecord:
     return dataclasses.replace(
         record,
         session_id=SESSION_ID,
-        fingerprint=fingerprint(room, record.source, record.receivers),
+        fingerprint=fingerprint(room, record.kind, record.source, record.receivers),
     )
 
 
