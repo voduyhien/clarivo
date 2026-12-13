@@ -43,3 +43,7 @@ class FeedbackMonitorOverrunError(SafetyError):
 
 class MeasurementQualityError(ApplicationError):
     """A measurement cannot be used: too little signal, or no clear direct sound."""
+
+
+class SerializationError(ApplicationError, ValueError):
+    """A value cannot be written as JSON, or JSON cannot be read back as a value."""
