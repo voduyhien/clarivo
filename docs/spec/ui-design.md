@@ -1,7 +1,7 @@
 # Đặc tả giao diện — Clarivo (task 3.1)
 
 > Hệ thiết kế và mô tả màn hình. Viết trước khi code UI. Mockup tĩnh nằm ở `ui/mockups/` (mở `index.html`).
-> Anh Hiển duyệt mockup trước khi làm 3.3. Mọi số liệu trong mockup là **dữ liệu minh hoạ**.
+> Anh Hiển đã duyệt 4 mockup (Vẽ, Đo, Thiết kế, iPad) ngày 2026-12-14. Mọi số liệu trong mockup là **dữ liệu minh hoạ**.
 > Nguồn: `00-overview.md` §6 và §9, ADR-0003, ADR-0012, ADR-0014, ADR-0015, ADR-0016, glossary.
 
 ## 1. Nguyên tắc
