@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from clarivo.adapters.safety_process.process import (
+    DIRECT_REASON,
     ENGINE_LOST_REASON,
     ENGINE_SILENT_REASON,
     HEARTBEAT_TIMEOUT_S,
@@ -61,9 +62,13 @@ def server(dsp: SimDsp) -> Iterator[FakeTtpServer]:
         yield server
 
 
-def _config(server: FakeTtpServer | FakeTtpServerProcess, **kwargs: float) -> SafetyProcessConfig:
+def _config(
+    server: FakeTtpServer | FakeTtpServerProcess,
+    *,
+    heartbeat_timeout_s: float = HEARTBEAT_TIMEOUT_S,
+) -> SafetyProcessConfig:
     host, port = server.address
-    return SafetyProcessConfig(host, port, **kwargs)
+    return SafetyProcessConfig(host, port, heartbeat_timeout_s=heartbeat_timeout_s)
 
 
 @pytest.fixture
@@ -177,6 +182,10 @@ def test_no_tesira_no_safety_system() -> None:
         start_safety_system(SafetyProcessConfig(host, port))
 
 
+# A loaded CI runner times out an odd mute now and then (CI of #44: one in 400).
+MAX_RETRIED_COMMANDS = 20
+
+
 def _hold_the_gil(done: threading.Event) -> None:
     while not done.is_set():
         sum(range(10_000))
@@ -205,7 +214,11 @@ def test_both_mutes_leave_within_100_ms_while_the_engine_is_busy() -> None:
                 assert report.measurement_sent_at_s is not None
                 delays_s.append(report.measurement_sent_at_s - pressed_s)
                 system.guard.reset()
-            assert len(server.received()) == 2 * len(delays_s)
+            # A mute that times out on a loaded runner is sent again (decision P2), so a few
+            # more commands than two per trip are fine (CI of #44, 2026-12-13).
+            # Bounded too, so a runaway re-mute loop still fails (re-review item 6).
+            sent = len(server.received())
+            assert 2 * len(delays_s) <= sent <= 2 * len(delays_s) + MAX_RETRIED_COMMANDS
         finally:
             done.set()
             busy.join()
@@ -341,3 +354,139 @@ def test_draining_returns_every_waiting_message() -> None:
     assert _drain(receiver) == ([TRIP, TRIP, TRIP, QUIT], False)
     sender.close()
     assert _drain(receiver) == ([], True)
+
+
+# ------------------------------------------------- direct E-STOP from the UI (ADR-0018, 3.2)
+
+LOCAL_TOKEN = "d" * 32
+
+# The UI's side, in its own process as in the app: a press on each "go" line from stdin, the
+# press time (``time.perf_counter``, one system-wide clock) printed back.
+_UI_SCRIPT = """
+import json, sys, time
+from websockets.sync.client import connect
+
+with connect(f"ws://127.0.0.1:{sys.argv[1]}") as ws:
+    login = {"jsonrpc": "2.0", "id": 0, "method": "auth.local", "params": {"token": sys.argv[2]}}
+    ws.send(json.dumps(login))
+    print(ws.recv(), flush=True)
+    for n, line in enumerate(sys.stdin, 1):
+        pressed_s = time.perf_counter()
+        ws.send(json.dumps({"jsonrpc": "2.0", "id": n, "method": "estop.trip", "params": {}}))
+        print(pressed_s, ws.recv(), flush=True)
+"""
+
+
+class DirectUi:
+    """The UI pressing E-STOP on the safety process's own port."""
+
+    def __init__(self, port: int, token: str = LOCAL_TOKEN) -> None:
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", _UI_SCRIPT, str(port), token],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert self.process.stdout is not None
+        self.login = self.process.stdout.readline()
+
+    def press(self) -> tuple[float, str]:
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.process.stdin.write("go\n")
+        self.process.stdin.flush()
+        pressed, answer = self.process.stdout.readline().split(" ", 1)
+        return float(pressed), answer
+
+    def close(self) -> None:
+        if self.process.stdin is not None:
+            self.process.stdin.close()
+        self.process.wait(WAIT_S)
+
+
+@pytest.fixture
+def direct_system(server: FakeTtpServer) -> Iterator[SafetySystem]:
+    host, port = server.address
+    system = start_safety_system(SafetyProcessConfig(host, port, local_token=LOCAL_TOKEN))
+    yield system
+    system.close()
+
+
+def _direct_port(system: SafetySystem) -> int:
+    port = system.process.estop_port
+    assert port is not None
+    return port
+
+
+def test_without_a_token_there_is_no_direct_port(system: SafetySystem) -> None:
+    assert system.process.estop_port is None
+
+
+def test_the_token_is_never_shown() -> None:
+    assert LOCAL_TOKEN not in repr(SafetyProcessConfig("h", 1, local_token=LOCAL_TOKEN))
+
+
+def test_a_direct_press_mutes_and_trips_the_engine(
+    direct_system: SafetySystem, server: FakeTtpServer, dsp: SimDsp
+) -> None:
+    ui = DirectUi(_direct_port(direct_system))
+    try:
+        assert '"result"' in ui.login
+        _, answer = ui.press()
+        assert '"tripped":true' in answer.replace(" ", "")
+        report = _report(direct_system)
+    finally:
+        ui.close()
+
+    assert report.confirmed
+    assert dsp.is_muted(MASTER, 1)
+    assert dsp.is_muted(MEAS_MASTER, 1)
+    assert direct_system.guard.is_tripped()  # the engine silences its audio too
+    assert report.reason == DIRECT_REASON
+    assert _lines(server) == [VOICE_LIFT_MUTE, MEASUREMENT_MUTE]  # one round, not two
+
+
+def test_a_wrong_token_is_refused(direct_system: SafetySystem, server: FakeTtpServer) -> None:
+    ui = DirectUi(_direct_port(direct_system), token="x" * 32)
+    try:
+        assert '"error"' in ui.login
+    finally:
+        ui.close()
+
+    assert not direct_system.guard.is_tripped()
+    assert _lines(server) == []
+
+
+def test_direct_mutes_leave_within_100_ms_while_the_engine_is_busy() -> None:
+    """ADR-0016/0017 budget from the press itself, with the engine holding the GIL (task 3.2).
+
+    Through the API the press waits for the engine's GIL: 14-96 ms with three busy threads
+    (2026-12-13). The safety process takes it straight from the UI (Hiển, 2026-12-13).
+    """
+    done = threading.Event()
+    busy = [threading.Thread(target=_hold_the_gil, args=(done,), daemon=True) for _ in range(3)]
+    with FakeTtpServerProcess() as server:
+        host, port = server.address
+        system = start_safety_system(SafetyProcessConfig(host, port, local_token=LOCAL_TOKEN))
+        ui = DirectUi(_direct_port(system))
+        for thread in busy:
+            thread.start()
+        delays_s: list[float] = []
+        try:
+            for _ in range(50):
+                pressed_s, _ = ui.press()
+                report = _report(system)
+                assert report.confirmed
+                assert report.measurement_sent_at_s is not None
+                delays_s.append(report.measurement_sent_at_s - pressed_s)
+                _wait_until(system.guard.is_tripped)
+                system.guard.reset()
+        finally:
+            done.set()
+            for thread in busy:
+                thread.join()
+            ui.close()
+            system.close()
+    worst_s = max(delays_s)
+    assert worst_s <= ESTOP_MUTE_BUDGET_S, (
+        f"worst {worst_s * 1e3:.1f} ms; slowest ten {sorted(d * 1e3 for d in delays_s)[-10:]}"
+    )

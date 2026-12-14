@@ -31,7 +31,7 @@ import math
 import types
 import typing
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import Enum
 from typing import Final
 
@@ -87,6 +87,23 @@ def json_schema(root: type) -> JsonObject:
     builder = _SchemaBuilder()
     ref = builder.schema(root)
     return {"$schema": _SCHEMA_DIALECT, **ref, "$defs": dict(sorted(builder.defs.items()))}
+
+
+def json_schema_bundle(
+    roots: Mapping[str, object],
+) -> tuple[dict[str, JsonObject], JsonObject]:
+    """JSON Schemas of several types that share one ``$defs`` (the API's methods, task 3.2).
+
+    Returns:
+        The schema of each root by its key (usually a ``$ref``), and the shared ``$defs``,
+        sorted by name.
+
+    Raises:
+        SerializationError: If a type has no JSON form, or two classes share a name.
+    """
+    builder = _SchemaBuilder()
+    refs = {key: builder.schema(hint) for key, hint in roots.items()}
+    return refs, dict(sorted(builder.defs.items()))
 
 
 # ------------------------------------------------------------------------------ type helpers

@@ -145,3 +145,32 @@ class TestReports:
         waiter.join(5.0)
 
         assert got and got[0] is not None
+
+    def test_listeners_can_be_added_and_removed(self) -> None:
+        """The API server subscribes once it runs, after the safety system started (task 3.2)."""
+        first: list[str] = []
+        added: list[str] = []
+        reports = EstopReports(on_report=lambda r: first.append(r.reason))
+
+        remove = reports.add_listener(lambda r: added.append(r.reason))
+        reports.publish(self._report("a"))
+        remove()
+        remove()  # twice is harmless
+        reports.publish(self._report("b"))
+
+        assert first == ["a", "b"]
+        assert added == ["a"]
+
+    def test_a_failing_added_listener_does_not_stop_the_others(self) -> None:
+        received: list[str] = []
+
+        def broken(report: EstopReport) -> None:
+            msg = "UI gone"
+            raise RuntimeError(msg)
+
+        reports = EstopReports()
+        reports.add_listener(broken)
+        reports.add_listener(lambda r: received.append(r.reason))
+        reports.publish(self._report("a"))
+
+        assert received == ["a"]

@@ -13,7 +13,10 @@ It sends both mutes (``send_mutes``: ADR-0017 order, decision P2 retries) when
 1. a ``T`` arrives, also one that follows a ``Q`` before the engine closes its pipe end;
 2. a pipe closes without a ``Q`` (the engine exited or crashed), ADR-0018 §3;
 3. no heartbeat came for ``HEARTBEAT_TIMEOUT_S`` (the engine hangs), ADR-0018 §3, decision E1;
-4. it fails itself (review of the safety process B7).
+4. it fails itself (review of the safety process B7);
+5. the UI presses E-STOP on its direct port (``direct.DirectEstop``, decision of 2026-12-13):
+   the process tells the engine first, so its guard trips and its audio goes silent, then
+   mutes. Only when ``SafetyProcessConfig.local_token`` is set.
 
 After 2 to 4 it reports and exits (decision E2). Reports go back on a third pipe, with an
 ``alive`` message on every heartbeat and the state of the safety session. The engine trips its
@@ -38,14 +41,16 @@ import dataclasses
 import logging
 import multiprocessing
 import signal
+import socket
 import sys
 import threading
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from multiprocessing.connection import wait
 from typing import Final
 
+from clarivo.adapters.safety_process.direct import DirectEstop
 from clarivo.adapters.tesira_ttp.safety_connection import TTP_TELNET_PORT, TesiraSafetyConnection
 from clarivo.application.estop import (
     MUTE_RETRY_INTERVAL_S,
@@ -93,6 +98,7 @@ HEARTBEAT: Final = b"H"
 
 # Reasons the safety process gives; a signalled trip takes the guard's own reason in the engine.
 SIGNALLED_REASON: Final = "E-STOP"
+DIRECT_REASON: Final = "E-STOP from the laptop (direct)"
 ENGINE_LOST_REASON: Final = "engine lost: its pipe to the safety process closed"
 ENGINE_SILENT_REASON: Final = "engine lost: no heartbeat"
 PROCESS_ERROR_REASON: Final = "safety process error"
@@ -105,6 +111,7 @@ _FAILED: Final = "failed"
 _REPORT: Final = "report"
 _ALIVE: Final = "alive"
 _SESSION: Final = "session"
+_DIRECT: Final = "direct"
 
 
 class SafetyProcessError(RuntimeError):
@@ -120,12 +127,17 @@ class SafetyProcessConfig:
         port: Its TTP port.
         heartbeat_timeout_s: Silence after which the engine counts as lost.
         retry_interval_s: Between rounds of mute retries (decision P2).
+        local_token: The laptop's token; with it, the process takes E-STOP presses straight
+            from the UI on a loopback port. Never shown in ``repr``.
+        estop_port: That port; 0 picks a free one (``SafetyProcess.estop_port``).
     """
 
     host: str
     port: int = TTP_TELNET_PORT
     heartbeat_timeout_s: float = HEARTBEAT_TIMEOUT_S
     retry_interval_s: float = MUTE_RETRY_INTERVAL_S
+    local_token: str | None = field(default=None, repr=False)
+    estop_port: int = 0
 
 
 def run_safety_process(
@@ -140,15 +152,31 @@ def run_safety_process(
     except DeviceConnectionError as error:
         reports.send((_FAILED, str(error)))
         return
-    reports.send((_READY, None))
-    safety = _SafetyLoop(config, connection, signals, heartbeats, reports)
+    wake, woken = socket.socketpair()
+    wake.setblocking(False)
+    direct = None
+    estop_port = None
+    if config.local_token is not None:
+        direct = DirectEstop(config.local_token, config.estop_port, wake)
+        try:
+            estop_port = direct.start()
+        except OSError as error:
+            connection.close()
+            reports.send((_FAILED, f"cannot open the direct E-STOP port: {error}"))
+            return
+    reports.send((_READY, estop_port))
+    safety = _SafetyLoop(config, connection, signals, heartbeats, reports, woken=woken)
     try:
         safety.serve()
     except BaseException as error:
         safety.mute(f"{PROCESS_ERROR_REASON}: {error!r}")
         raise
     finally:
+        if direct is not None:
+            direct.close()
         connection.close()
+        wake.close()
+        woken.close()
 
 
 class _SafetyLoop:
@@ -161,8 +189,11 @@ class _SafetyLoop:
         signals: PipeEnd,
         heartbeats: PipeEnd,
         reports: PipeEnd,
+        *,
+        woken: socket.socket,
     ) -> None:
         self._config = config
+        self._woken = woken
         self._connection = connection
         self._signals = signals
         self._heartbeats = heartbeats
@@ -195,7 +226,11 @@ class _SafetyLoop:
             self._look_after_session(sock, ready, now_s)
             # Signals first: a Q must be seen before the EOF of a pipe the engine then closes.
             received, closed = _drain(self._signals) if self._signals in ready else ([], False)
-            if TRIP in received:
+            if self._woken in ready:
+                _drain_socket(self._woken)
+                self._send((_DIRECT, None))  # the engine trips its guard: audio silent
+                self.mute(DIRECT_REASON)
+            elif TRIP in received:
                 self.mute(SIGNALLED_REASON)
             if QUIT in received and quit_by_s is None:
                 quit_by_s = time.monotonic() + QUIT_GRACE_S
@@ -211,7 +246,7 @@ class _SafetyLoop:
                 return  # after a Q, the engine closing its end is a clean shutdown
 
     def _waitables(self, sock: object | None, *, quitting: bool) -> list[object]:
-        waitables: list[object] = [self._signals]
+        waitables: list[object] = [self._signals, self._woken]
         if not quitting:
             waitables.append(self._heartbeats)
         if sock is not None:
@@ -256,6 +291,14 @@ class _SafetyLoop:
             self._reports.send(message)
 
 
+def _drain_socket(sock: socket.socket) -> None:
+    """Read every waiting wake byte; presses that arrive together get one round of mutes."""
+    sock.setblocking(False)
+    with contextlib.suppress(BlockingIOError):
+        while sock.recv(4096):
+            pass
+
+
 def _drain(conn: PipeEnd) -> tuple[list[bytes], bool]:
     """Every message waiting on ``conn``, and whether it is closed (EOF or broken).
 
@@ -291,11 +334,17 @@ class SafetyProcess:
         self._trip_outstanding = threading.Event()
         self._session_open = False
         self._lost = False
+        self._estop_port: int | None = None
 
     @property
     def is_alive(self) -> bool:
         """True while the safety process runs."""
         return self._process is not None and self._process.is_alive()
+
+    @property
+    def estop_port(self) -> int | None:
+        """The loopback port of the direct E-STOP line, or None without a ``local_token``."""
+        return self._estop_port
 
     def is_ready(self) -> bool:
         """``EstopSignal``: running, answering and with its session to the Tesira open."""
@@ -416,6 +465,7 @@ class SafetyProcess:
             self._shut_down()
             msg = f"the safety process did not get ready within {timeout_s:g} s: {detail}"
             raise SafetyProcessError(msg)
+        self._estop_port = detail if isinstance(detail, int) else None
 
     def _beat(self) -> None:
         heartbeats = self._heartbeats
@@ -449,6 +499,14 @@ class SafetyProcess:
                 if detail.reason == SIGNALLED_REASON:
                     detail = dataclasses.replace(detail, reason=guard.trip_reason or detail.reason)
                 box.publish(detail)
+            elif kind == _DIRECT:
+                # Its mutes are on their way: the guard's signal must not ask for a second round.
+                # The UI also presses through the API, and that trip may reach the guard first:
+                # its T then gets a second, harmless round of mutes and a second report (review
+                # S2). The pipe still cannot fill: a T is written only while none is outstanding
+                # (``signal``), so at most about two are in flight with the direct line.
+                self._trip_outstanding.set()
+                guard.trip(DIRECT_REASON)
             elif kind == _SESSION:
                 self._session_open = bool(detail)
                 if not self._session_open:

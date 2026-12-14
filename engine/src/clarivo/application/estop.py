@@ -150,19 +150,36 @@ class EstopReports:
 
     def __init__(self, on_report: ReportListener | None = None) -> None:
         """Create an empty box; ``on_report`` is called on every report and must return quickly."""
-        self._on_report = on_report
+        self._listeners: list[ReportListener] = [] if on_report is None else [on_report]
         self._lock = threading.Lock()
         self._report: EstopReport | None = None
         self._ready = threading.Event()
 
+    def add_listener(self, listener: ReportListener) -> Callable[[], None]:
+        """Call ``listener`` on every later report too; it must return quickly.
+
+        Returns:
+            A function that removes the listener again; calling it twice is harmless.
+        """
+        with self._lock:
+            self._listeners.append(listener)
+
+        def remove() -> None:
+            with self._lock:
+                if listener in self._listeners:
+                    self._listeners.remove(listener)
+
+        return remove
+
     def publish(self, report: EstopReport) -> None:
-        """Keep ``report`` as the latest and call the listener; a failing listener is logged."""
+        """Keep ``report`` as the latest and call each listener; a failing listener is logged."""
         with self._lock:
             self._report = report
             self._ready.set()
-        if self._on_report is not None:
+            listeners = tuple(self._listeners)
+        for listener in listeners:
             try:
-                self._on_report(report)
+                listener(report)
             except Exception:  # reason: a broken UI listener must not stop E-STOP reports
                 _LOGGER.exception("E-STOP report listener failed")
 

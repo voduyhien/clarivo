@@ -16,7 +16,9 @@ api = ["websockets>=13", "pydantic>=2.8"]
 
 [project.scripts]
 clarivo-analyze = "clarivo.cli.analyze:main"
+clarivo-engine = "clarivo.cli.engine:main"
 clarivo-plan = "clarivo.cli.plan:main"
+clarivo-schema = "clarivo.api.schema_export:main"
 
 [dependency-groups]
 dev = [

@@ -7,7 +7,9 @@ through them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from clarivo.adapters.safety_process.process import (
     START_TIMEOUT_S,
@@ -23,6 +25,8 @@ from clarivo.adapters.sim.sim_audio import (
 from clarivo.adapters.sim.sim_dsp import SimDsp, SimEmergencyMute
 from clarivo.adapters.sim.sim_mic_array import SimMicArray
 from clarivo.adapters.sim.virtual_room import RoomPaths, VirtualRoom, VirtualRoomConfig
+from clarivo.api.pairing import MIN_LOCAL_TOKEN_CHARACTERS, Pairing
+from clarivo.api.server import ApiServer
 from clarivo.application.estop import EstopReports, ReportListener
 from clarivo.application.safety import DEFAULT_OUTPUT_CEILINGS, OutputCeilings, SafetyGuard
 from clarivo.domain.devices import MicArrayId
@@ -134,3 +138,47 @@ def start_safety_system(
     reports = EstopReports(on_report)
     process.start(guard, reports, start_timeout_s=start_timeout_s)
     return SafetySystem(guard=guard, process=process, reports=reports)
+
+
+@dataclass(frozen=True, slots=True)
+class ApiSettings:
+    """How the engine's API starts (task 3.2).
+
+    Attributes:
+        local_token: The token the desktop shell shares with its UI; never shown in ``repr``.
+        port: Loopback port; 0 picks a free one.
+    """
+
+    local_token: str = field(repr=False)
+    port: int = 0
+
+    def __post_init__(self) -> None:
+        if len(self.local_token) < MIN_LOCAL_TOKEN_CHARACTERS:
+            msg = f"the token must have at least {MIN_LOCAL_TOKEN_CHARACTERS} characters"
+            raise ValueError(msg)
+
+
+def _ignore_port(_: int) -> None:
+    """Default ``on_ready``: nobody to tell."""
+
+
+async def run_api(settings: ApiSettings, *, on_ready: Callable[[int], None] = _ignore_port) -> None:
+    """Serve the API on loopback until cancelled.
+
+    No device is connected yet, so the guard has no safety process: nothing can play until
+    step ② connects the Tesira and starts it (task 3.5), and ``server.info`` gives no direct
+    E-STOP port until then.
+
+    Args:
+        settings: Token and port.
+        on_ready: Called with the port once the API listens.
+    """
+    server = ApiServer(
+        guard=SafetyGuard(), pairing=Pairing(settings.local_token), local_port=settings.port
+    )
+    await server.start()
+    try:
+        on_ready(server.local_port)
+        await asyncio.Future()
+    finally:
+        await server.close()
