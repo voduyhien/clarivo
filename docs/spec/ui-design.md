@@ -327,7 +327,7 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
 | U4 | Màn hình tối thiểu | 1280 × 800; iPad 1024 × 768 cả ngang lẫn dọc | Theo đề xuất (anh chốt 2026-12-14) |
 | U5 | Chuỗi bước ①–⑨ | Luôn hiện; bước bị khoá mờ đi, tooltip nói lý do; dưới 1440 px chỉ hiện số | Theo đề xuất (anh chốt 2026-12-14) |
 | U6 | Phím E-STOP | Esc ở mọi nơi. Esc cũng đóng hộp thoại, nhưng việc đó an toàn vì dừng âm thanh không bao giờ gây hại | Theo đề xuất (anh chốt 2026-12-14) |
-| U7 | Hướng M23 khi đo tại ghế | Mockup chưa ghi hướng mic. Anh chốt: hướng lên trần, hướng về người nói, hay hướng theo zone đang đo | **Còn mở:** đề xuất có ba phương án, anh chưa chọn |
+| U7 | Hướng M23 khi đo tại ghế | Mockup chưa ghi hướng mic. Anh chốt: hướng lên trần, hướng về người nói, hay hướng theo zone đang đo | Anh chốt 2026-12-14: hướng lên trần, cố định cho mọi lần đo tại ghế (cả D và S) |
 | U8 | Ngưỡng lặp lại cho S và D | Mockup dùng 0,5 dB như H (task 1.4). Cần chốt độ phân giải hiển thị (0,1 dB?) và ngưỡng riêng cho đo tại ghế | Theo đề xuất (anh chốt 2026-12-14): 0,5 dB như H, cả khi đo tại ghế; hiển thị 0,1 dB |
 | U9 | Hộp thoại "Sắp phát âm thanh" khi đo từ iPad | Hiện trên laptop và iPad chờ xác nhận, vì iPad không được đổi mức (CLAUDE.md §6) | Theo đề xuất (anh chốt 2026-12-14) |
 | U10 | Báo trạng thái "Đang phát" | Chấm đỏ, chữ thường; chữ đỏ chỉ dành cho "không đạt" | Theo đề xuất (anh chốt 2026-12-14) |
