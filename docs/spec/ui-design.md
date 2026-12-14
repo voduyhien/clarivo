@@ -1,7 +1,7 @@
 # Đặc tả giao diện — Clarivo (task 3.1)
 
 > Hệ thiết kế và mô tả màn hình. Viết trước khi code UI. Mockup tĩnh nằm ở `ui/mockups/` (mở `index.html`).
-> Anh Hiển duyệt mockup trước khi làm 3.3. Mọi số liệu trong mockup là **dữ liệu minh hoạ**.
+> Anh Hiển đã duyệt 4 mockup (Vẽ, Đo, Thiết kế, iPad) ngày 2026-12-14. Mọi số liệu trong mockup là **dữ liệu minh hoạ**.
 > Nguồn: `00-overview.md` §6 và §9, ADR-0003, ADR-0012, ADR-0014, ADR-0015, ADR-0016, glossary.
 
 ## 1. Nguyên tắc
@@ -321,15 +321,15 @@ Mỗi màn hình mô tả: mục đích · bố cục · dữ liệu · hành đ
 
 | Mã | Câu hỏi | Đề xuất | Quyết định |
 |---|---|---|---|
-| U1 | Font | Inter cho chữ, JetBrains Mono cho mã và tag; đóng gói kèm ứng dụng | |
-| U2 | Thang màu tuần tự | Viridis cho mọi heatmap dB và STI | |
-| U3 | Màu nhấn | Xanh lam; đỏ đặc chỉ cho E-STOP | |
-| U4 | Màn hình tối thiểu | 1280 × 800; iPad 1024 × 768 cả ngang lẫn dọc | |
-| U5 | Chuỗi bước ①–⑨ | Luôn hiện; bước bị khoá mờ đi, tooltip nói lý do; dưới 1440 px chỉ hiện số | |
-| U6 | Phím E-STOP | Esc ở mọi nơi. Esc cũng đóng hộp thoại, nhưng việc đó an toàn vì dừng âm thanh không bao giờ gây hại | |
-| U7 | Hướng M23 khi đo tại ghế | Mockup chưa ghi hướng mic. Anh chốt: hướng lên trần, hướng về người nói, hay hướng theo zone đang đo | |
-| U8 | Ngưỡng lặp lại cho S và D | Mockup dùng 0,5 dB như H (task 1.4). Cần chốt độ phân giải hiển thị (0,1 dB?) và ngưỡng riêng cho đo tại ghế | |
-| U9 | Hộp thoại "Sắp phát âm thanh" khi đo từ iPad | Hiện trên laptop và iPad chờ xác nhận, vì iPad không được đổi mức (CLAUDE.md §6) | |
-| U10 | Báo trạng thái "Đang phát" | Chấm đỏ, chữ thường; chữ đỏ chỉ dành cho "không đạt" | |
-| U11 | Chiều thang phân kỳ | Xanh = đo cao hơn dự đoán, cam = đo thấp hơn | |
-| U12 | Cách quy biên ổn định về từng điểm giao ("nhạy nhất") | Đạo hàm của biên theo gain điểm giao, tính từ véc-tơ riêng của L_z; chốt ở Phase 4 | |
+| U1 | Font | Inter cho chữ, JetBrains Mono cho mã và tag; đóng gói kèm ứng dụng | Theo đề xuất (anh chốt 2026-12-14) |
+| U2 | Thang màu tuần tự | Viridis cho mọi heatmap dB và STI | Theo đề xuất (anh chốt 2026-12-14) |
+| U3 | Màu nhấn | Xanh lam; đỏ đặc chỉ cho E-STOP | Theo đề xuất (anh chốt 2026-12-14) |
+| U4 | Màn hình tối thiểu | 1280 × 800; iPad 1024 × 768 cả ngang lẫn dọc | Theo đề xuất (anh chốt 2026-12-14) |
+| U5 | Chuỗi bước ①–⑨ | Luôn hiện; bước bị khoá mờ đi, tooltip nói lý do; dưới 1440 px chỉ hiện số | Theo đề xuất (anh chốt 2026-12-14) |
+| U6 | Phím E-STOP | Esc ở mọi nơi. Esc cũng đóng hộp thoại, nhưng việc đó an toàn vì dừng âm thanh không bao giờ gây hại | Theo đề xuất (anh chốt 2026-12-14) |
+| U7 | Hướng M23 khi đo tại ghế | Mockup chưa ghi hướng mic. Anh chốt: hướng lên trần, hướng về người nói, hay hướng theo zone đang đo | Anh chốt 2026-12-14: hướng lên trần, cố định cho mọi lần đo tại ghế (cả D và S) |
+| U8 | Ngưỡng lặp lại cho S và D | Mockup dùng 0,5 dB như H (task 1.4). Cần chốt độ phân giải hiển thị (0,1 dB?) và ngưỡng riêng cho đo tại ghế | Theo đề xuất (anh chốt 2026-12-14): 0,5 dB như H, cả khi đo tại ghế; hiển thị 0,1 dB |
+| U9 | Hộp thoại "Sắp phát âm thanh" khi đo từ iPad | Hiện trên laptop và iPad chờ xác nhận, vì iPad không được đổi mức (CLAUDE.md §6) | Theo đề xuất (anh chốt 2026-12-14) |
+| U10 | Báo trạng thái "Đang phát" | Chấm đỏ, chữ thường; chữ đỏ chỉ dành cho "không đạt" | Theo đề xuất (anh chốt 2026-12-14) |
+| U11 | Chiều thang phân kỳ | Xanh = đo cao hơn dự đoán, cam = đo thấp hơn | Theo đề xuất (anh chốt 2026-12-14) |
+| U12 | Cách quy biên ổn định về từng điểm giao ("nhạy nhất") | Đạo hàm của biên theo gain điểm giao, tính từ véc-tơ riêng của L_z; chốt ở Phase 4 | Theo đề xuất (anh chốt 2026-12-14); chi tiết tính toán chốt ở Phase 4 |
